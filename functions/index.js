@@ -1041,3 +1041,149 @@ exports.getRFFData = onCall({ secrets: [RFF_SERVICE_ACCOUNT] }, async (request) 
   }
   return { success: true, ...fresh }
 })
+
+// ─── Rename everywhere (user's rule, Nov 2026) ────────────────────────────────
+// A name edited in D-Light Visitors (delight_visitors), PCS (caring_pcs) or the
+// People Directory (people) must apply at once to every copy of that person's
+// name, whoever made the edit — clients can't write all of these (e.g. only Caring
+// may write caring_events), so the server does it. Matched by id (visitorId /
+// pcsEntryId / personId), never by name, so a namesake is never touched.
+// Copies updated: the other source records + pcs_lookup, cell rosters, department
+// and worship team rosters, Caring event participants (incl. marriage partner and
+// dedication parents), the PCS-filled name on applications (a legal name the
+// applicant typed on the form is left as they signed it), and request ribbons
+// (workspace_notifications.candidateName). Past cell / Sunday attendance is name-
+// matched and is carried over by the client (cascadeNameChangeToAttendance).
+// Each write only happens when the stored name differs, so the triggers below
+// settle after one round instead of looping.
+const RENAME_APPLICATION_COLLECTIONS = ['baptism_applications', 'membership_applications', 'dedication_applications', 'marriage_applications']
+const normName = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ')
+
+async function renamePersonEverywhere({ visitorId = '', pcsEntryId = '', personId = '', oldName = '', newName }) {
+  const db = admin.firestore()
+  const toName = String(newName || '').trim()
+  if (!toName) return
+  const toKey = normName(toName)
+  const oldKey = normName(oldName)
+  const differs = (v) => normName(v) !== toKey
+  const writes = []
+  const setName = (ref) => writes.push(ref.update({ name: toName }))
+  const byField = (col, field, value) => (value ? db.collection(col).where(field, '==', value).get().then((s) => s.docs) : Promise.resolve([]))
+  const uniq = (docs) => [...new Map(docs.map((d) => [d.ref.path, d])).values()]
+
+  // Linked ids: every PCS entry / People record / visitor record of this person.
+  const pcsDocs = uniq([
+    ...(pcsEntryId ? [await db.collection('caring_pcs').doc(pcsEntryId).get()].filter((d) => d.exists) : []),
+    ...await byField('caring_pcs', 'visitorId', visitorId),
+    ...await byField('caring_pcs', 'personId', personId),
+  ])
+  const pcsIds = new Set(pcsDocs.map((d) => d.id))
+  const vids = new Set([visitorId, ...pcsDocs.map((d) => d.data().visitorId)].filter(Boolean))
+  const pids = new Set([personId, ...pcsDocs.map((d) => d.data().personId)].filter(Boolean))
+
+  // 1) Source records + pcs_lookup.
+  for (const d of pcsDocs) {
+    if (differs(d.data().name)) {
+      setName(d.ref)
+      writes.push(db.collection('pcs_lookup').doc(d.id).set({ name: toName }, { merge: true }))
+    }
+  }
+  for (const vid of vids) {
+    const v = await db.collection('delight_visitors').doc(vid).get()
+    if (v.exists && differs(v.data().name)) setName(v.ref)
+  }
+  const peopleDocs = uniq([
+    ...(await Promise.all([...pids].map((id) => db.collection('people').doc(id).get()))).filter((d) => d.exists),
+    ...(await Promise.all([...vids].map((vid) => byField('people', 'visitorId', vid)))).flat(),
+  ])
+  for (const d of peopleDocs) if (!d.data().mergedInto && differs(d.data().name)) setName(d.ref)
+
+  // 2) Cell rosters + department / worship team rosters (linked by visitorId).
+  for (const vid of vids) {
+    const [members, dept, worship] = await Promise.all([
+      db.collectionGroup('members').where('visitorId', '==', vid).get(),
+      byField('department_team_members', 'visitorId', vid),
+      byField('worship_team_members', 'visitorId', vid),
+    ])
+    ;[...members.docs, ...dept, ...worship].forEach((d) => { if (differs(d.data().name)) setName(d.ref) })
+  }
+
+  // 3) Caring events — participant, marriage partner, dedication parents.
+  const isThem = (ref) => !!ref && ((ref.pcsEntryId && pcsIds.has(ref.pcsEntryId))
+    || (ref.visitorId && vids.has(ref.visitorId)) || (ref.personId && pids.has(ref.personId)))
+  const fix = (ref) => (isThem(ref) && differs(ref.name) ? { ...ref, name: toName } : ref)
+  const events = await db.collection('caring_events').get()
+  for (const ev of events.docs) {
+    const parts = ev.data().participants
+    if (!Array.isArray(parts)) continue
+    let changed = false
+    const next = parts.map((p) => {
+      let row = fix(p)
+      if (row.spouse) { const s = fix(row.spouse); if (s !== row.spouse) row = { ...row, spouse: s } }
+      if (Array.isArray(row.parents)) {
+        const parents = row.parents.map(fix)
+        if (parents.some((x, i) => x !== row.parents[i])) row = { ...row, parents }
+      }
+      if (row !== p) changed = true
+      return row
+    })
+    if (changed) writes.push(ev.ref.update({ participants: next }))
+  }
+
+  // 4) Applications: the PCS-filled name (prefill) — whole-name fields that held the
+  //    old name, and first/last name parts that together spelled it. What the
+  //    applicant typed themselves (applicant.*) is their signed legal name — kept.
+  const appIds = []
+  if (oldKey) {
+    const [first, ...rest] = toName.split(/\s+/)
+    for (const col of RENAME_APPLICATION_COLLECTIONS) {
+      const apps = uniq((await Promise.all([...pcsIds].map((id) => byField(col, 'pcsEntryId', id)))).flat())
+      for (const a of apps) {
+        appIds.push(a.id)
+        const pre = a.data().prefill || {}
+        const patch = {}
+        Object.entries(pre).forEach(([k, v]) => { if (typeof v === 'string' && normName(v) === oldKey) patch[`prefill.${k}`] = toName })
+        const parts = normName([pre.firstName, pre.middleName, pre.lastName].filter(Boolean).join(' '))
+        if (parts && parts === oldKey) {
+          patch['prefill.firstName'] = first
+          patch['prefill.lastName'] = rest.join(' ')
+          if (pre.middleName) patch['prefill.middleName'] = ''
+        }
+        if (Object.keys(patch).length) writes.push(a.ref.update(patch))
+      }
+    }
+  }
+
+  // 5) Request ribbons (Cell Leader / Deacon / Baptism sign-off) naming them.
+  if (oldKey) {
+    const notifs = uniq([
+      ...(await Promise.all([...pcsIds].map((id) => byField('workspace_notifications', 'candidatePcsId', id)))).flat(),
+      ...(await Promise.all(appIds.map((id) => byField('workspace_notifications', 'applicationId', id)))).flat(),
+    ])
+    notifs.forEach((n) => { if (normName(n.data().candidateName) === oldKey) writes.push(n.ref.update({ candidateName: toName })) })
+  }
+
+  await Promise.all(writes)
+  if (writes.length) console.log(`renamePersonEverywhere: "${oldName}" -> "${toName}": ${writes.length} update(s)`)
+}
+
+/**
+ * One trigger per source collection. Uses the record's CURRENT name (re-read), not
+ * the event's — if a second rename landed before this ran, its own trigger carries
+ * the newest name and this one stands down, so an older name never wins.
+ */
+function renameTrigger(collection, idsOf) {
+  return onDocumentUpdated(`${collection}/{id}`, async (event) => {
+    const before = event.data?.before?.data() || {}
+    const after = event.data?.after?.data() || {}
+    if (!String(after.name || '').trim() || normName(before.name) === normName(after.name)) return
+    if (after.mergedInto) return
+    const current = await event.data.after.ref.get()
+    if (!current.exists || normName(current.data().name) !== normName(after.name)) return
+    await renamePersonEverywhere({ ...idsOf(event.params.id, after), oldName: before.name, newName: after.name })
+  })
+}
+
+exports.renameFromPcs = renameTrigger('caring_pcs', (id, d) => ({ pcsEntryId: id, visitorId: d.visitorId || '', personId: d.personId || '' }))
+exports.renameFromVisitor = renameTrigger('delight_visitors', (id, d) => ({ visitorId: id, personId: d.personId || '' }))
+exports.renameFromPeople = renameTrigger('people', (id, d) => ({ personId: id, visitorId: d.visitorId || '' }))

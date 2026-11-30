@@ -33,3 +33,45 @@ export function participantTitle(type, p) {
   if (type === 'dedication') return p.childName || ''
   return p.name || ''
 }
+
+// ── Baptism serial numbers run continuously across every batch (Nov 2026, user's
+// call): batches in date order (oldest first), #01 onward, never restarting per
+// batch. A batch's first serial = how many people are on all the batches before
+// it + 1 — counted from the participants themselves, never from stored serials,
+// so stale or per-batch numbers can't offset it. `baptismSerialRenumbering`
+// re-indexes every stored serial the same way.
+
+const baptismBatchOrder = (a, b) =>
+  String(a.date || '').localeCompare(String(b.date || ''))
+  || String(a.batchCode || '').localeCompare(String(b.batchCode || ''))
+  || String(a.createdAt?.toISOString?.() || '').localeCompare(String(b.createdAt?.toISOString?.() || ''))
+
+/**
+ * First serial for a baptism batch: participants on every OTHER baptism batch that
+ * comes before it (by date, then batch code) + 1. `batch` = { id?, date, batchCode }.
+ */
+export function baptismSerialStart(events, batch) {
+  const before = (events || []).filter((e) => e.type === 'baptism' && e.id !== batch?.id
+    && baptismBatchOrder(e, { createdAt: null, ...batch }) < 0)
+  return before.reduce((sum, e) => sum + (e.participants?.length || 0), 0) + 1
+}
+
+/** Baptism participants of one batch numbered start, start+1, … in row order. */
+export function numberBaptismBatch(participants, events, batch) {
+  const start = baptismSerialStart(events, batch)
+  return participants.map((p, i) => ({ ...p, serialNo: start + i }))
+}
+
+/**
+ * Re-index every baptism serial in batch order (oldest batch first, row order within
+ * a batch). Returns only the events whose numbers change: [{ event, participants }].
+ */
+export function baptismSerialRenumbering(events) {
+  let n = 0
+  const out = []
+  for (const ev of (events || []).filter((e) => e.type === 'baptism').sort(baptismBatchOrder)) {
+    const participants = (ev.participants || []).map((p) => ({ ...p, serialNo: ++n }))
+    if (participants.some((p, i) => Number(ev.participants[i].serialNo) !== p.serialNo)) out.push({ event: ev, participants })
+  }
+  return out
+}

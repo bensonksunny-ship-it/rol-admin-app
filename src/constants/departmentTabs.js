@@ -6,7 +6,9 @@ export function getDepartmentHubTabs(slug) {
     case 'cell':
       return ['summary', 'cellGroups', 'reports', 'shepherdCare', 'midweek', 'finance', 'operations']
     case 'caring':
-      return ['summary', 'pcs', 'events', 'finance', 'operations']
+      // applicationQuestions: Cell Leader / Deacon review questions (Application
+      // Questions & Instructions) — hidden from the Caring Assistant.
+      return ['summary', 'pcs', 'events', 'applicationQuestions', 'finance', 'operations']
     case 'sunday-ministry':
       return ['summary', 'sunday', 'sundayReportsHistory', 'sundayCrew', 'finance', 'operations']
     case 'worship':

@@ -1,16 +1,18 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useAuth } from '../../context/AuthContext'
 import { canMakeCaringDecisions } from '../../utils/access'
 import {
   subscribeCaringEvents, saveCaringEvent, deleteCaringEvent, getPCSEntries, getDepartmentChildren,
   setCaringEventStatus, subscribeSubmittedDedicationApplications, revealDedicationApplication, getDedicationSecretName,
-  getMemberProfile, subscribeDelightVisitors,
+  getMemberProfile, subscribeDelightVisitors, updateCaringEventParticipants,
 } from '../../services/firestore'
+import { renameEventParticipants, liveNameLookup } from '../../utils/caringEventNames'
 import { downloadBaptismCertificates, printBaptismCertificates, baptismRegNo, parentsLine } from '../../utils/baptismCertificate'
 import { dedicationFieldValue } from '../../constants/dedicationForm'
 import {
   CARING_EVENT_TYPES, caringEventType, suggestBatchCode, serialLabel, participantTitle, CARING_EVENT_DEFAULT_VENUE,
+  numberBaptismBatch, baptismSerialRenumbering,
 } from '../../constants/caringEvents'
 import { openCaringEventCertificates } from '../../utils/caringEventCertificates'
 import { formatShortDate } from '../../utils/date'
@@ -105,6 +107,8 @@ function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], rive
     ;[next[idx], next[j]] = [next[j], next[idx]]
     return next
   })
+  // What the serials will be on save (baptism: continuing from the other batches).
+  const baptismPreview = form.type === 'baptism' ? numberBaptismBatch(participants, events, { id: initial?.id, date: form.date, batchCode: form.batchCode }) : []
   const chosenIds = participants.flatMap((p) => [
     p.pcsEntryId, p.spouse?.pcsEntryId, ...(p.parents || []).map((x) => x.pcsEntryId),
     p.visitorId, p.spouse?.visitorId,
@@ -118,7 +122,10 @@ function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], rive
     if (form.type === 'marriage' && participants.some((p) => !p.spouse?.name)) { setError('Every marriage row needs both partners.'); return }
     setSaving(true)
     try {
-      const numbered = participants.map((p, i) => ({ ...p, serialNo: i + 1 }))
+      // Baptism: serials continue across all batches; other events number 1..n in row order.
+      const numbered = form.type === 'baptism'
+        ? numberBaptismBatch(participants, events, { id: initial?.id, date: form.date, batchCode: form.batchCode })
+        : participants.map((p, i) => ({ ...p, serialNo: i + 1 }))
       const { warnings } = await saveCaringEvent({ ...form, id: initial?.id, participants: numbered }, { previous: isEdit ? initial : null, savedBy })
       if (warnings.length) {
         const names = numbered.filter((p) => warnings.includes(p.key)).map((p) => participantTitle(form.type, p))
@@ -212,12 +219,12 @@ function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], rive
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <p className="text-sm font-bold text-slate-800">Participants <span className="text-slate-400 font-normal">({participants.length})</span></p>
-              <p className="text-[11px] text-slate-400">Serial numbers follow this order</p>
+              <p className="text-[11px] text-slate-400">{form.type === 'baptism' ? 'Serials continue from the earlier baptism batches, in this order' : 'Serial numbers follow this order'}</p>
             </div>
             {participants.map((p, i) => (
               <div key={p.key} className="rounded-xl border border-slate-200 p-3 space-y-2">
                 <div className="flex items-start gap-2">
-                  <span className="text-xs font-black text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-md px-1.5 py-0.5 mt-0.5">{serialLabel(i + 1)}</span>
+                  <span className="text-xs font-black text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-md px-1.5 py-0.5 mt-0.5">{serialLabel(form.type === 'baptism' ? baptismPreview[i].serialNo : i + 1)}</span>
                   <div className="flex-1 min-w-0">
                     {form.type === 'dedication' ? (
                       p.isSurprise
@@ -321,7 +328,7 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
   // Deleting an event (and unwinding what it wrote into PCS) is the Caring Director's call.
   const { userProfile: authProfile } = useAuth()
   const canDelete = canMakeCaringDecisions(authProfile)
-  const [events, setEvents] = useState(null)
+  const [rawEvents, setEvents] = useState(null) // as stored; `events` below shows current names
   const [loadError, setLoadError] = useState('')
   const [pcsEntries, setPcsEntries] = useState([])
   const [delightVisitors, setDelightVisitors] = useState([])
@@ -387,7 +394,64 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
     }).map((v) => ({ id: `dl_${v.id}`, isVisitor: true, visitorId: v.id, name: v.name, phone: v.phone, year: v.year }))
   }, [delightVisitors, pcsEntries])
 
+  // Names on an event are copies taken when each person was added. Show everyone
+  // under their current PCS / D-Light name (a rename in Visitors / PCS / People
+  // Directory applies here too), and — for Caring, who may write events — correct
+  // the stored copies once, for renames made by someone who couldn't.
+  const nameFor = useMemo(() => liveNameLookup(pcsEntries, delightVisitors), [pcsEntries, delightVisitors])
+  // Baptism serials run continuously across batches (oldest first) — see
+  // baptismSerialRenumbering. Batches whose stored serials are off (older per-batch
+  // numbering, a batch added out of date order, a removed participant) SHOW the
+  // correct numbers straight away, and Caring's open of this tab re-saves them,
+  // which also rewrites the serial in each participant's PCS profile.
+  const renumbering = useMemo(() => baptismSerialRenumbering(rawEvents || []), [rawEvents])
+  const events = useMemo(() => {
+    if (rawEvents === null) return null
+    const fixed = new Map(renumbering.map((r) => [r.event.id, r.participants]))
+    return rawEvents.map((ev) => {
+      const base = fixed.get(ev.id) || ev.participants
+      const participants = renameEventParticipants(base, nameFor) || base
+      return participants !== ev.participants ? { ...ev, participants } : ev
+    })
+  }, [rawEvents, nameFor, renumbering])
+  const healed = useRef(new Set())
+  useEffect(() => {
+    if (!canEdit || !pcsEntries.length || !rawEvents) return
+    const pendingSerials = new Set(renumbering.map((x) => x.event.id))
+    rawEvents.forEach((ev) => {
+      // A batch waiting for its serial re-save (below) is name-fixed after it, so
+      // this plain write can't put the old serials back.
+      if (pendingSerials.has(ev.id)) return
+      const next = renameEventParticipants(ev.participants, nameFor)
+      if (!next || healed.current.has(ev.id)) return
+      healed.current.add(ev.id)
+      updateCaringEventParticipants(ev.id, next).catch((err) => console.error('updateCaringEventParticipants', err))
+    })
+  }, [canEdit, pcsEntries, rawEvents, nameFor, renumbering])
+
   const shown = useMemo(() => (events || []).filter((e) => filter === 'all' || e.type === filter), [events, filter])
+
+  const [renumberBusy, setRenumberBusy] = useState(false)
+  const renumberTried = useRef('')
+  const renumberRunning = useRef(false) // each save re-fires this effect via the live snapshot
+  useEffect(() => {
+    if (!canEdit || !renumbering.length || renumberRunning.current) return
+    // One attempt per distinct set of corrections (no retry loop on a failure).
+    const sig = JSON.stringify(renumbering.map((r) => [r.event.id, r.participants.map((p) => p.serialNo)]))
+    if (renumberTried.current === sig) return
+    renumberTried.current = sig
+    renumberRunning.current = true
+    ;(async () => {
+      setRenumberBusy(true)
+      try {
+        for (const { event, participants } of renumbering) {
+          await saveCaringEvent({ ...event, participants }, { previous: event, savedBy })
+        }
+      } catch (err) { console.error('renumber baptism serials failed:', err) }
+      renumberRunning.current = false
+      setRenumberBusy(false)
+    })()
+  }, [canEdit, renumbering, savedBy])
 
   const remove = async (event) => {
     const t = caringEventType(event.type)
@@ -452,6 +516,10 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
           </button>
         ))}
       </div>
+
+      {renumberBusy && (filter === 'all' || filter === 'baptism') && (
+        <p className="text-xs text-slate-500">Updating baptism serial numbers across all batches…</p>
+      )}
 
       {loadError && <p className="text-sm text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">{loadError}</p>}
 

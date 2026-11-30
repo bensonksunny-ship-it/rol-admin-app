@@ -10,6 +10,7 @@ import {
 } from '../../services/firestore'
 import { APPLICATION_TYPES, APPLICATION_TYPE_KEYS, isOfficeReady, needsOfficePrep } from '../../utils/pastoralApplications'
 import { DEPARTMENT_LIST } from '../../constants/departments'
+import ApplicationQuestionsLink from '../../components/ApplicationQuestionsLink'
 import { formatDMY, formatDisplayDate } from '../../utils/date'
 import DateInput from '../../components/DateInput'
 
@@ -57,6 +58,7 @@ export default function ControlCenter({ canEdit, userProfile, onOpenTab }) {
         <FollowUpSection canEdit={canEdit} who={who} />
         <BoardMeetingsSection />
       </div>
+      <ApplicationQuestionsLink />
     </div>
   )
 }

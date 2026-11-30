@@ -34,6 +34,7 @@ import CellUserManagement from './pages/CellUserManagement'
 import SundayMinistryPastor from './pages/SundayMinistryPastor'
 import SeniorPastorHub from './pages/SeniorPastorHub'
 import FirstLadyHub from './pages/FirstLadyHub'
+import ApplicationQuestionsSettings from './pages/ApplicationQuestionsSettings'
 import EntryPage from './pages/accounts/EntryPage'
 import SundayCashCountPage from './pages/SundayCashCountPage'
 import DLightMembers from './pages/DLightMembers'
@@ -131,6 +132,7 @@ function App() {
               <Route path="sunday-ministry-pastor" element={<SundayMinistryPastor />} />
               <Route path="senior-pastor" element={<SeniorPastorHub />} />
               <Route path="first-lady" element={<FirstLadyHub />} />
+              <Route path="settings/application-questions" element={<ApplicationQuestionsSettings />} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

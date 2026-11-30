@@ -2,11 +2,14 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { getInterviewCandidate, submitMembershipInterviewRecord } from '../../services/firestore'
 import {
-  INTERVIEW_HEADER, INTERVIEW_QUESTIONS, INTERVIEW_ANSWERS, INTERVIEW_BENEFITS,
+  INTERVIEW_HEADER, INTERVIEW_BENEFITS,
   INTERVIEW_STATUSES, INTERVIEW_CONNECTION_LEVELS, INTERVIEW_RECOMMENDATIONS, interviewAdvancesPipeline,
 } from '../../constants/membershipInterview'
 import useModalOpenGuard from '../../hooks/useModalOpenGuard'
 import { getMemberDisplayName } from '../../utils/displayName'
+import useApplicationReviewTemplate from '../../hooks/useApplicationReviewTemplate'
+import { fillInstructions, missingRequired, deaconAnswerValue } from '../../constants/applicationReviewTemplates'
+import ReviewQuestionFields from '../ReviewQuestionFields'
 
 const fmtDateTime = (s) => {
   const dt = s ? new Date(s) : null
@@ -35,13 +38,17 @@ export default function ConductInterviewModal({ request, myName, myPcsId, onClos
     getInterviewCandidate(request.candidatePcsId).then(setCandidate).catch(() => setCandidate(false))
   }, [request.candidatePcsId])
 
+  // Part 1 instructions + questions: Application Questions settings ('membershipDeacon').
+  const { instructions, questions } = useApplicationReviewTemplate('membershipDeacon')
   const setAnswer = (key, patch) => setAnswers((a) => ({ ...a, [key]: { ...a[key], ...patch } }))
-  const unanswered = INTERVIEW_QUESTIONS.filter((q) => !answers[q.key]?.answer)
+  const values = Object.fromEntries(Object.entries(answers).map(([k, a]) => [k, a?.answer]))
+  const noteValues = Object.fromEntries(Object.entries(answers).map(([k, a]) => [k, a?.note || '']))
+  const unanswered = missingRequired(questions, values)
   const advances = interviewAdvancesPipeline({ status, recommendation })
 
   const submit = async () => {
     setError('')
-    if (unanswered.length) { setError(`Please answer: ${unanswered.map((q) => q.title).join(', ')}`); return }
+    if (unanswered.length) { setError(`Please answer: ${unanswered.map((q) => q.title || q.text).join(', ')}`); return }
     if (!connection) { setError("Choose the applicant's connection."); return }
     if (!recommendation) { setError('Choose your recommendation.'); return }
     setBusy(true)
@@ -49,8 +56,14 @@ export default function ConductInterviewModal({ request, myName, myPcsId, onClos
       const record = {
         conductedByDeaconId: request.deaconPcsId || myPcsId || '',
         conductedByDeaconName: request.deaconName || myName || '',
-        part1Answers: Object.fromEntries(INTERVIEW_QUESTIONS.map((q) => [q.key, {
-          question: q.title, answer: answers[q.key].answer, note: String(answers[q.key].note || '').trim(),
+        // { question, prompt, type, answer, answerLabel, note } per question (all MCQ);
+        // the default two options still save `answer` as 'positive' / 'guidance' like
+        // older records, and answerLabel keeps the option exactly as picked.
+        part1Answers: Object.fromEntries(questions.filter((q) => answers[q.key]?.answer !== undefined).map((q) => [q.key, {
+          question: q.title || q.text, prompt: q.text, type: q.type,
+          answer: deaconAnswerValue(answers[q.key].answer),
+          answerLabel: String(answers[q.key].answer || ''),
+          note: String(answers[q.key].note || '').trim(),
         }])),
         status, connectionLevel: connection, deaconRemarks: remarks, recommendation,
       }
@@ -95,26 +108,12 @@ export default function ConductInterviewModal({ request, myName, myPcsId, onClos
           {/* Part 1 */}
           <section className="space-y-3">
             {partTitle(1, 'Friendly conversation')}
-            {INTERVIEW_QUESTIONS.map((q, i) => {
-              const a = answers[q.key] || {}
-              return (
-                <div key={q.key} className="rounded-xl border border-slate-200 p-4 space-y-3">
-                  <p className="text-sm text-slate-800"><b>{i + 1}. {q.title}:</b> {q.text}</p>
-                  <div className="flex flex-wrap gap-2" role="group" aria-label={q.title}>
-                    {INTERVIEW_ANSWERS.map((opt) => (
-                      <button key={opt.value} type="button" aria-pressed={a.answer === opt.value} onClick={() => setAnswer(q.key, { answer: opt.value })}
-                        className={`min-h-[40px] px-4 rounded-lg border text-sm font-semibold transition-colors ${a.answer === opt.value
-                          ? (opt.value === 'positive' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-amber-500 text-white border-amber-500')
-                          : 'bg-white text-slate-700 border-slate-300 hover:border-slate-400'}`}>
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                  <input value={a.note || ''} onChange={(e) => setAnswer(q.key, { note: e.target.value })} placeholder="Notes (optional)"
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500" />
-                </div>
-              )
-            })}
+            {instructions.trim() && (
+              <p className="text-sm text-indigo-900 bg-indigo-50/70 border border-indigo-200 rounded-xl px-4 py-3 whitespace-pre-line">💡 {fillInstructions(instructions, name)}</p>
+            )}
+            <ReviewQuestionFields questions={questions} answers={values} accent="indigo"
+              onChange={(key, value) => setAnswer(key, { answer: value })}
+              notes={noteValues} onNoteChange={(key, note) => setAnswer(key, { note })} />
           </section>
 
           {/* Part 2 */}

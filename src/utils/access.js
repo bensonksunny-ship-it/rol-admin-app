@@ -177,3 +177,13 @@ export function isSpOfficeOnly(user) {
     : (Array.isArray(user.departments) ? user.departments : []).map((d) => String(d || '').trim())
   return depts.length > 0 && depts.every((d) => d === 'SP Office')
 }
+
+// Application Questions & Instructions settings (/settings/application-questions):
+// Founder, Senior Pastor, Caring (incl. the Caring Assistant / Associate), First
+// Lady and SP Office. Mirrors the settings/application_review_templates rule in firestore.rules.
+export function canEditApplicationQuestions(user) {
+  if (!user) return false
+  if (isFounder(user) || user.role === 'Senior Pastor' || user.role === 'First Lady') return true
+  if (getDepartmentRole(user, 'Caring')) return true
+  return !!getDepartmentRole(user, 'First Lady') || !!getDepartmentRole(user, 'SP Office')
+}

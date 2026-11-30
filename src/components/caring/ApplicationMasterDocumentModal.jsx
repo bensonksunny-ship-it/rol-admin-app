@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { isYesAnswer, answerText } from '../../constants/applicationReviewTemplates'
 import { createPortal } from 'react-dom'
 import MembershipApplicationPreview from './MembershipApplicationPreview'
 import ApplicationReceiptSheet from './ApplicationReceiptSheet'
@@ -119,7 +120,14 @@ export default function ApplicationMasterDocumentModal({ entry, application, cel
   const legacyDecl = mp.baptismSelfDeclaration?.isDeclared ? mp.baptismSelfDeclaration : null
   const declaredAt = wb.selfDeclarationSigned ? (wb.signedAt || application?.declarationResponse?.signedAt) : legacyDecl ? (legacyDecl.signedAt || legacyDecl.declaredAt) : null
   const answerOf = (a) => (a && typeof a === 'object' ? a.answer : a)
-  const answerLabel = (v) => INTERVIEW_ANSWERS.find((a) => a.value === v)?.label || '—'
+  const answerLabel = (v) => typeof v === 'boolean' ? (v ? 'Yes' : 'No') : (INTERVIEW_ANSWERS.find((a) => a.value === v)?.label || String(v ?? '').trim() || '—')
+  // Part 1 answers in the original question order, then any added later via
+  // Application Questions settings (Firestore returns map keys sorted).
+  const part1Keys = (pa) => {
+    const known = INTERVIEW_QUESTIONS.map((q) => q.key).filter((k) => k in (pa || {}))
+    return [...known, ...Object.keys(pa || {}).filter((k) => !known.includes(k))]
+  }
+  const part1Title = (pa, k) => (pa[k] && typeof pa[k] === 'object' && pa[k].question) || INTERVIEW_QUESTIONS.find((q) => q.key === k)?.title || k
 
   const exportPdf = async () => {
     setExporting(true); setError('')
@@ -201,7 +209,14 @@ export default function ApplicationMasterDocumentModal({ entry, application, cel
               {mp.cellLeaderVerification?.scheduledCall?.at && (
                 <p className="text-xs mb-2">🗓 Call: {scheduleSummary(mp.cellLeaderVerification.scheduledCall)}{scheduleWhere(mp.cellLeaderVerification.scheduledCall) ? ` · ${scheduleWhere(mp.cellLeaderVerification.scheduledCall)}` : ''}</p>
               )}
-              {'acceptedJesus' in (cl || {}) ? (
+              {Array.isArray(cl?.questions) && cl.questions.length > 0 ? (
+                // Saved with the questions as worded then (Application Questions settings).
+                <ul className="text-sm space-y-0.5">
+                  {cl.questions.map((q) => (
+                    <li key={q.key}>{isYesAnswer(q.answer) ? '✔' : /^\s*no\b/i.test(String(q.answer || '')) || q.answer === false ? '✖' : '•'} {q.question}: {answerText(q.type, q.answer)}</li>
+                  ))}
+                </ul>
+              ) : 'acceptedJesus' in (cl || {}) ? (
                 <ul className="text-sm space-y-0.5">
                   {CELL_CALL_ITEMS.map(([k, label]) => <li key={k}>{cl[k] ? '✔' : '✖'} {label}: {cl[k] ? 'Yes' : 'No'}</li>)}
                 </ul>
@@ -220,10 +235,10 @@ export default function ApplicationMasterDocumentModal({ entry, application, cel
               )}
               {iv.part1Answers && Object.keys(iv.part1Answers).length > 0 && (
                 <ul className="text-sm space-y-0.5 mb-3">
-                  {INTERVIEW_QUESTIONS.map((q) => (
+                  {part1Keys(iv.part1Answers).map((k) => (
                     // Saved as { question, answer, note } (older records: the answer string).
-                    <li key={q.key}>{answerOf(iv.part1Answers[q.key]) === 'positive' ? '✔' : '•'} {q.title}: {answerLabel(answerOf(iv.part1Answers[q.key]))}
-                      {iv.part1Answers[q.key]?.note ? <span className="opacity-70"> · {iv.part1Answers[q.key].note}</span> : null}</li>
+                    <li key={k}>{answerOf(iv.part1Answers[k]) === 'positive' || isYesAnswer(answerOf(iv.part1Answers[k])) ? '✔' : '•'} {part1Title(iv.part1Answers, k)}: {iv.part1Answers[k]?.answerLabel || answerLabel(answerOf(iv.part1Answers[k]))}
+                      {iv.part1Answers[k]?.note ? <span className="opacity-70"> · {iv.part1Answers[k].note}</span> : null}</li>
                   ))}
                 </ul>
               )}

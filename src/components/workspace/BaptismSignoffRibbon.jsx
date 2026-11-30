@@ -3,13 +3,13 @@ import { createPortal } from 'react-dom'
 import { ChevronRight } from 'lucide-react'
 import { subscribeMyBaptismSignoffs, submitBaptismCellSignoff } from '../../services/firestore'
 import { RIBBON_BAR } from '../../constants/ribbon'
+import useApplicationReviewTemplate from '../../hooks/useApplicationReviewTemplate'
+import { fillInstructions, missingRequired, questionSnapshot } from '../../constants/applicationReviewTemplates'
+import ReviewQuestionFields from '../ReviewQuestionFields'
 
-// Baptism Stage 2 readiness checklist — all three ticked to sign off.
-const CHECKS = [
-  { key: 'attendsCell', text: 'Attends our cell group regularly' },
-  { key: 'discussedAtCell', text: 'We talked about baptism together at our cell meeting' },
-  { key: 'understandsAndReady', text: 'Understands what baptism means and is ready to take it' },
-]
+// Baptism Stage 2 readiness checklist — instructions + questions come from
+// Application Questions settings ('baptismCellLeader'); every required question
+// answered (Yes / No ones ticked) to sign off as ready.
 
 const fmtDay = (iso) => {
   const d = iso ? new Date(iso) : null
@@ -24,7 +24,9 @@ function SignoffModal({ r, myName, uid, onClose }) {
   const [error, setError] = useState('')
   const [doneLink, setDoneLink] = useState('') // set after a "ready" sign-off
   const [copied, setCopied] = useState(false)
-  const allTicked = CHECKS.every((c) => checks[c.key])
+  const { instructions, questions } = useApplicationReviewTemplate('baptismCellLeader')
+  const missing = missingRequired(questions, checks)
+  const allTicked = missing.length === 0
   const first = String(r.candidateName || 'the candidate').split(' ')[0]
 
   useEffect(() => {
@@ -37,7 +39,7 @@ function SignoffModal({ r, myName, uid, onClose }) {
     if (!ready && !notes.trim()) { setError('Please add a short note on what is still needed.'); return }
     setBusy(true); setError('')
     try {
-      await submitBaptismCellSignoff(r, { ready, checks, notes, by: myName, uid })
+      await submitBaptismCellSignoff(r, { ready, checks, questions: questionSnapshot(questions, checks), notes, by: myName, uid })
       if (ready) setDoneLink(`${window.location.origin}/baptism-exam?token=${r.applicationId}`)
       else onClose()
     } catch (e) {
@@ -87,14 +89,10 @@ function SignoffModal({ r, myName, uid, onClose }) {
             </div>
             <div>
               <p className="text-sm font-bold text-slate-800">Readiness checklist</p>
-              <p className="text-xs text-slate-500">Confirm after a shared cell meeting with {first}.</p>
-              <div className="space-y-2 mt-2">
-                {CHECKS.map((c, i) => (
-                  <label key={c.key} className={`flex items-start gap-3 rounded-xl border px-3 py-2.5 cursor-pointer ${checks[c.key] ? 'border-emerald-300 bg-emerald-50/60' : 'border-slate-200 hover:bg-slate-50'}`}>
-                    <input type="checkbox" checked={!!checks[c.key]} onChange={(e) => setChecks((v) => ({ ...v, [c.key]: e.target.checked }))} className="mt-0.5 w-4 h-4 accent-emerald-600" />
-                    <span className="text-sm text-slate-700">{i + 1}. {c.text}</span>
-                  </label>
-                ))}
+              {instructions.trim() && <p className="text-xs text-slate-500 whitespace-pre-line">{fillInstructions(instructions, first)}</p>}
+              <div className="mt-2">
+                <ReviewQuestionFields questions={questions} answers={checks} accent="violet"
+                  onChange={(key, value) => setChecks((v) => ({ ...v, [key]: value }))} />
               </div>
             </div>
             <label className="block">
@@ -103,6 +101,7 @@ function SignoffModal({ r, myName, uid, onClose }) {
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-violet-200" />
             </label>
             {error && <p className="text-sm text-red-600">{error}</p>}
+            {!allTicked && <p className="text-[11px] text-slate-400 text-center">Answer every required question to sign off as ready.</p>}
             <button type="button" disabled={busy || !allTicked} onClick={() => send(true)}
               className="w-full min-h-[44px] rounded-xl bg-violet-600 text-white text-sm font-bold hover:bg-violet-700 disabled:opacity-50">
               {busy ? 'Saving…' : '✓ Ready for baptism — sign off'}

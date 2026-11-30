@@ -23,9 +23,11 @@ import {
   runTransaction,
   FieldPath,
 } from 'firebase/firestore'
+import { isYesAnswer } from '../constants/applicationReviewTemplates'
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage'
 import { auth, db, storage, functions, httpsCallable } from '../lib/firebase'
 import { ROLES, deriveRoleFromPositions, departmentNameVariants } from '../constants/roles'
+import { renameEventParticipants } from '../utils/caringEventNames'
 import { categorizeMemberByAttendance } from '../utils/cellMemberCategory'
 import { unlockDocId } from '../utils/financeEntryLock'
 import { normalizeEngagementType } from '../utils/pcsEngagement'
@@ -6635,6 +6637,31 @@ export async function savePastoralRoster(data, updatedBy) {
   }, { merge: true })
 }
 
+// Application Questions & Instructions (/settings/application-questions): one doc,
+// { baptismCellLeader, membershipCellLeader, membershipDeacon } each
+// { instructions, questions[] } (constants/applicationReviewTemplates.js). Read by
+// every signed-in user (the reviewer forms load it); written by Founder, Senior
+// Pastor, Caring (not the Caring Assistant), First Lady and SP Office — see the
+// settings/application_review_templates rule.
+const APPLICATION_REVIEW_TEMPLATES_DOC = ['settings', 'application_review_templates']
+
+export function subscribeApplicationReviewTemplates(onChange, onError) {
+  if (!db) { onChange({}); return () => {} }
+  return onSnapshot(
+    doc(db, ...APPLICATION_REVIEW_TEMPLATES_DOC),
+    (snap) => onChange(snap.exists() ? snap.data() : {}),
+    (err) => { console.error('subscribeApplicationReviewTemplates:', err); onError?.(err) }
+  )
+}
+
+/** Saves one or more templates ({ [templateKey]: { instructions, questions } }). */
+export async function saveApplicationReviewTemplates(templates, updatedBy) {
+  if (!db) throw new Error('Database unavailable')
+  const stamp = { updatedBy: updatedBy || 'unknown', updatedAt: Timestamp.now() }
+  const data = Object.fromEntries(Object.entries(templates).map(([k, t]) => [k, { ...t, ...stamp }]))
+  await setDoc(doc(db, ...APPLICATION_REVIEW_TEMPLATES_DOC), { ...data, ...stamp }, { merge: true })
+}
+
 // Global "Senior Pastor" designation — replaces the hardcoded SENIOR_PASTOR_NAME
 // fallback in utils/seniorPastor.js (see useSeniorPastor) once a Founder assigns one
 // from a PCS entry (DepartmentHub.jsx's PCS "⋮ More options" menu). Single settings
@@ -8983,7 +9010,7 @@ export function subscribeMyBaptismSignoffs({ uid, email }, onChange) {
  * Stage 2 flagged with their note (Caring can re-send later). The application and
  * the ribbon change in one batch. Rules: only the leader the request was sent to.
  */
-export async function submitBaptismCellSignoff(notif, { ready, checks = {}, notes = '', by = '', uid = '' }) {
+export async function submitBaptismCellSignoff(notif, { ready, checks = {}, questions = null, notes = '', by = '', uid = '' }) {
   if (!db || !notif?.id || !notif.applicationId) throw new Error('Missing request')
   const at = nowIso()
   const cleanNotes = String(notes || '').trim()
@@ -8993,6 +9020,8 @@ export async function submitBaptismCellSignoff(notif, { ready, checks = {}, note
       status: ready ? 'completed' : 'not_ready',
       at, by: by || notif.cellLeaderName || 'Cell Leader', uid: uid || '',
       checks, notes: cleanNotes,
+      // The questions as worded when answered (Application Questions settings).
+      ...(questions ? { questions } : {}),
     },
     'cellLeaderRequest.status': ready ? 'Completed' : 'Declined',
     'cellLeaderRequest.respondedAt': at,
@@ -9465,6 +9494,44 @@ export async function deleteCaringEvent(event) {
   if (!db || !event?.id) return
   await undoCaringEventSync(event)
   await deleteDoc(doc(db, CARING_EVENTS, event.id))
+}
+
+/**
+ * Rename one person on every Caring event they're on (participant, marriage partner,
+ * dedication parent), matched by pcsEntryId / visitorId / personId. Part of the
+ * rename cascade (cascadeNameChangeToAttendance). Only Caring + Founder may write
+ * events: for anyone else this quietly does nothing, and the Events tab corrects
+ * the names the next time Caring opens it (CaringEventsTab self-heal). Returns the
+ * number of events changed.
+ */
+export async function renamePersonInCaringEvents({ visitorId = '', pcsEntryId = '', personId = '', newName }) {
+  const toName = String(newName || '').trim()
+  if (!db || !toName || (!visitorId && !pcsEntryId && !personId)) return 0
+  try {
+    const pcsIds = new Set([pcsEntryId].filter(Boolean))
+    if (visitorId) {
+      const snap = await getDocs(query(collection(db, CARING_PCS_COLLECTION), where('visitorId', '==', visitorId))).catch(() => null)
+      snap?.docs.forEach((d) => pcsIds.add(d.id))
+    }
+    const isThem = (ref) => (ref.pcsEntryId && pcsIds.has(ref.pcsEntryId))
+      || (visitorId && ref.visitorId === visitorId) || (personId && ref.personId === personId)
+    const events = await getDocs(collection(db, CARING_EVENTS))
+    let changed = 0
+    for (const d of events.docs) {
+      const next = renameEventParticipants(d.data().participants, (ref) => (isThem(ref) ? toName : ''))
+      if (next) { await updateDoc(d.ref, { participants: next }); changed++ }
+    }
+    return changed
+  } catch (err) {
+    if (err?.code !== 'permission-denied') console.error('renamePersonInCaringEvents:', err)
+    return 0
+  }
+}
+
+/** Caring: write corrected participant names onto an event (no PCS re-sync). */
+export async function updateCaringEventParticipants(eventId, participants) {
+  if (!db || !eventId || !Array.isArray(participants)) return
+  await updateDoc(doc(db, CARING_EVENTS, eventId), { participants })
 }
 
 /** Set a Caring event's status ('scheduled' | 'completed') without re-syncing PCS. */
@@ -10071,9 +10138,11 @@ async function namesUsedByOthers(visitorId, rowIds) {
  * are discovered from their cell attendee rows). Returns counts + the old names used.
  * Throws on a write failure so the caller can tell the user.
  */
-export async function cascadeNameChangeToAttendance({ visitorId = '', cellRowIds = [], cellRows: extraRows = [], oldNames = [], newName }) {
+export async function cascadeNameChangeToAttendance({ visitorId = '', pcsEntryId = '', personId = '', cellRowIds = [], cellRows: extraRows = [], oldNames = [], newName }) {
   const toName = String(newName || '').trim()
-  if (!db || !toName) return { cellReports: 0, sundayReports: 0, oldNames: [] }
+  if (!db || !toName) return { cellReports: 0, sundayReports: 0, caringEvents: 0, oldNames: [] }
+  // 0) Caring events (Baptism / Dedication / Marriage) — matched by id, not name.
+  const caringEvents = await renamePersonInCaringEvents({ visitorId, pcsEntryId, personId, newName: toName })
   const toKey = nameNorm(toName)
 
   // The person's cell roster rows → { rowId, cellId }.
@@ -10162,7 +10231,7 @@ export async function cascadeNameChangeToAttendance({ visitorId = '', cellRowIds
   }
 
   if (cellError) throw cellError
-  return { cellReports, sundayReports, oldNames: [...fromNorms] }
+  return { cellReports, sundayReports, caringEvents, oldNames: [...fromNorms] }
 }
 
 /**
@@ -10693,7 +10762,7 @@ export function subscribeMyCellLeaderApprovals({ uid, email }, onChange) {
 }
 
 /** Cell leader's submission: 3 answers (+ notes) → stage 5 complete on the candidate. */
-export async function submitCellLeaderApproval(notif, { answers, notes = '', by = '', uid = '' }) {
+export async function submitCellLeaderApproval(notif, { answers, questions = null, notes = '', by = '', uid = '' }) {
   if (!db || !notif?.id || !notif.candidatePcsId) throw new Error('Missing request')
   const at = nowIso()
   const cleanNotes = String(notes || '').trim()
@@ -10717,9 +10786,14 @@ export async function submitCellLeaderApproval(notif, { answers, notes = '', by 
   batch.update(doc(db, CARING_PCS_COLLECTION, notif.candidatePcsId), {
     'membershipPipeline.stages.cellLeaderApproval': {
       status: 'completed', completedAt: at, by: by || 'Cell Leader', approvedBy: by || notif.cellLeaderName || 'Cell Leader',
-      enjoyingCellGroup: !!answers?.enjoyingCellGroup,
-      acceptedJesus: !!answers?.acceptedJesus,
-      desireToGrowAtROL: !!answers?.desireToGrowAtROL,
+      // MCQ answers are option labels: a flag is true when "Yes …" was picked.
+      enjoyingCellGroup: isYesAnswer(answers?.enjoyingCellGroup),
+      acceptedJesus: isYesAnswer(answers?.acceptedJesus),
+      desireToGrowAtROL: isYesAnswer(answers?.desireToGrowAtROL),
+      // Every answer + the questions as worded then (Application Questions settings);
+      // the three flags above stay for older readers.
+      answers: answers || {},
+      ...(questions ? { questions } : {}),
       cellLeaderId: uid || '',
       ...(cleanNotes ? { notes: cleanNotes } : {}),
     },

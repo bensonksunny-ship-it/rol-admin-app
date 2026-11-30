@@ -167,7 +167,7 @@ function EditPersonModal({ p, cellGroups, onClose, onSaved, userEmail }) {
       const renamedFrom = [p.name, ...(p.cells || []).map((c) => c.name)]
         .filter((n) => n && String(n).trim().toLowerCase() !== personData.name.toLowerCase())
       if (renamedFrom.length) {
-        cascadeNameChangeToAttendance({ visitorId: visitorId || '', cellRows: (p.cells || []).map((c) => ({ rowId: c.id, cellId: c.cellId })), oldNames: renamedFrom, newName: personData.name })
+        cascadeNameChangeToAttendance({ visitorId: visitorId || '', pcsEntryId: p.pcs?.id || '', personId: p.personId || '', cellRows: (p.cells || []).map((c) => ({ rowId: c.id, cellId: c.cellId })), oldNames: renamedFrom, newName: personData.name })
           .catch((err) => {
             console.error('cascadeNameChangeToAttendance failed:', err)
             alert(`${personData.name}'s name was saved, but past cell/Sunday attendance could not be moved to the new name (${err?.code || err?.message || 'error'}).`)

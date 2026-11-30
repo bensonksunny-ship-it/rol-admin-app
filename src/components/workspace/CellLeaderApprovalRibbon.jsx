@@ -5,13 +5,12 @@ import { subscribeMyCellLeaderApprovals, submitCellLeaderApproval, scheduleCellL
 import ScheduleMeetingModal from './ScheduleMeetingModal'
 import { scheduleSummary, scheduleWhere } from '../../utils/meetingSchedule'
 import { RIBBON_BAR } from '../../constants/ribbon'
+import useApplicationReviewTemplate from '../../hooks/useApplicationReviewTemplate'
+import { fillInstructions, missingRequired, questionSnapshot } from '../../constants/applicationReviewTemplates'
+import ReviewQuestionFields from '../ReviewQuestionFields'
 
-// Stage 5 call checklist — all three must be confirmed to submit.
-const QUESTIONS = [
-  { key: 'enjoyingCellGroup', text: 'Are you enjoying being part of our cell group?' },
-  { key: 'acceptedJesus', text: 'Have you accepted Jesus as your Lord and Saviour?' },
-  { key: 'desireToGrowAtROL', text: 'Would you like to continue growing with our River of Life church family?' },
-]
+// Stage 5 call checklist — instructions + questions come from Application Questions
+// settings ('membershipCellLeader'); every required question answered to submit.
 
 /** Indian mobile → "+91…" for tel: links; anything else passed through. */
 const telHref = (phone) => {
@@ -21,14 +20,15 @@ const telHref = (phone) => {
   return `tel:${digits.length === 10 ? `+91${digits}` : digits}`
 }
 
-/** Focused review: who to call, the 3 questions, notes, submit. Also opened from the
+/** Focused review: who to call, the checklist questions, notes, submit. Also opened from the
  *  Action Required popup (ActionRequiredModal). */
 export function CellLeaderReviewModal({ r, myName, uid, onClose }) {
   const [answers, setAnswers] = useState({})
   const [notes, setNotes] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const allTicked = QUESTIONS.every((q) => answers[q.key])
+  const { instructions, questions } = useApplicationReviewTemplate('membershipCellLeader')
+  const allTicked = missingRequired(questions, answers).length === 0
 
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose() }
@@ -39,7 +39,7 @@ export function CellLeaderReviewModal({ r, myName, uid, onClose }) {
   const submit = async () => {
     setBusy(true); setError('')
     try {
-      await submitCellLeaderApproval(r, { answers, notes, by: myName, uid })
+      await submitCellLeaderApproval(r, { answers, questions: questionSnapshot(questions, answers), notes, by: myName, uid })
       onClose() // the live feed drops the ribbon once it's completed
     } catch (e) {
       console.error('submitCellLeaderApproval', e)
@@ -84,14 +84,10 @@ export function CellLeaderReviewModal({ r, myName, uid, onClose }) {
 
           <div>
             <p className="text-sm font-bold text-slate-800">Call checklist</p>
-            <p className="text-xs text-slate-500">Call {String(r.candidateName || 'the applicant').split(' ')[0]} and tick each question they agree with.</p>
-            <div className="space-y-2 mt-2">
-              {QUESTIONS.map((q, i) => (
-                <label key={q.key} className={`flex items-start gap-3 rounded-xl border px-3 py-2.5 cursor-pointer ${answers[q.key] ? 'border-emerald-300 bg-emerald-50/60' : 'border-slate-200 hover:bg-slate-50'}`}>
-                  <input type="checkbox" checked={!!answers[q.key]} onChange={(e) => setAnswers((a) => ({ ...a, [q.key]: e.target.checked }))} className="mt-0.5 w-4 h-4 accent-emerald-600" />
-                  <span className="text-sm text-slate-700">{i + 1}. {q.text}</span>
-                </label>
-              ))}
+            {instructions.trim() && <p className="text-xs text-slate-500 whitespace-pre-line">{fillInstructions(instructions, r.candidateName)}</p>}
+            <div className="mt-2">
+              <ReviewQuestionFields questions={questions} answers={answers} accent="sky"
+                onChange={(key, value) => setAnswers((a) => ({ ...a, [key]: value }))} />
             </div>
           </div>
 
@@ -106,7 +102,7 @@ export function CellLeaderReviewModal({ r, myName, uid, onClose }) {
             className="w-full min-h-[44px] rounded-xl bg-sky-600 text-white text-sm font-bold hover:bg-sky-700 disabled:opacity-50">
             {busy ? 'Submitting…' : 'Submit Cell Leader Approval'}
           </button>
-          {!allTicked && <p className="text-[11px] text-slate-400 text-center">Tick all 3 questions to submit.</p>}
+          {!allTicked && <p className="text-[11px] text-slate-400 text-center">Answer every required question to submit.</p>}
         </div>
       </div>
     </div>,

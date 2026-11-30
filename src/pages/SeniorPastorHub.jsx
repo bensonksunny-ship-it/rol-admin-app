@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { DEPARTMENT_LIST } from '../constants/departments'
+import ApplicationQuestionsLink from '../components/ApplicationQuestionsLink'
 import { getDepartmentEntries, getPastorRemarks, setPastorRemarks } from '../services/firestore'
 
 const TILE_COLORS = [
@@ -110,6 +111,8 @@ export default function SeniorPastorHub() {
         <h1 className="text-xl sm:text-2xl font-bold text-slate-800">Senior Pastor hub</h1>
         <p className="text-slate-500 mt-1">View all departments and add your remarks. Reports and planning from department heads are reflected here.</p>
       </div>
+
+      <ApplicationQuestionsLink />
 
       {loadError && (
         <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-lg p-3 text-sm">

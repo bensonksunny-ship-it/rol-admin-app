@@ -8,6 +8,7 @@ import { findPcsCellMember } from '../../utils/pcsEngagement'
 import { baptismExamLink } from '../../utils/baptismProgress'
 import { eventForApplication } from '../../utils/pastoralApplications'
 import { applicationName } from '../../utils/applicationProgress'
+import { baptismSerialStart } from '../../constants/caringEvents'
 
 const fmtD = (d) => {
   const dt = d instanceof Date ? d : d ? new Date(d) : null
@@ -241,7 +242,8 @@ export default function BaptismStageActions({ app, cur, events = [], rights }) {
         </select>
         <button type="button" disabled={!!busy || !ev} className={PRIMARY}
           onClick={() => run('link', async () => {
-            const serialNo = Math.max(0, ...(ev.participants || []).map((p) => Number(p.serialNo) || 0)) + 1
+            // Continuous across batches: everyone on earlier batches + this batch's people + 1.
+            const serialNo = baptismSerialStart(events, ev) + (ev.participants || []).length
             const person = pcs
               ? { pcsEntryId: pcs.id, visitorId: pcs.visitorId || '', personId: pcs.personId || '', name: pcs.name || '', membershipNumber: pcs.membershipNumber || '' }
               : { name }

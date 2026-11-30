@@ -23,6 +23,7 @@ import DepartmentAlertRibbons from '../components/workspace/DepartmentAlertRibbo
 import AccountsExpenseApprovalRibbon from '../components/finance/AccountsExpenseApprovalRibbon'
 import TodoAlertRibbons from '../components/workspace/TodoAlertRibbons'
 import ActionRequiredModal from '../components/workspace/ActionRequiredModal'
+import ApplicationQuestionsLink from '../components/ApplicationQuestionsLink'
 import { markWorkspaceLanding } from '../utils/autoPopupQueue'
 
 function greeting(date = new Date()) {
@@ -128,6 +129,8 @@ export default function MyWorkspace() {
         canDecide: isFounder || (canCaring && canMakeCaringDecisions(userProfile)),
       }} />
       </div>
+      {/* Settings for the Cell Leader / Deacon review questions (renders only for editors). */}
+      <ApplicationQuestionsLink />
     </>
   )
   const {

@@ -70,7 +70,7 @@ import { createPortal } from 'react-dom'
 import MembershipApplicationModal from './MembershipApplicationModal'
 import BaptismApplicationModal from './BaptismApplicationModal'
 import MarriageApplicationModal from './MarriageApplicationModal'
-import { Pencil, Download, CheckCircle2, Trash2, ChevronLeft } from 'lucide-react'
+import { Pencil, Download, CheckCircle2, Trash2, ChevronLeft, ChevronDown } from 'lucide-react'
 import { downloadPastoralClosureLetter } from '../../utils/pastoralClosureLetter'
 import DeaconOfficeCard from './DeaconOfficeCard'
 import { baptismCertificateEligibility, parentsLine, baptismRegNo, downloadBaptismCertificates, printBaptismCertificates } from '../../utils/baptismCertificate'
@@ -110,6 +110,8 @@ const PCS_FILTER_CHIPS = [
  * owned by DepartmentHub and passed in; state used only by this screen lives here.
  */
 export default function PcsTab({
+  openEntryId = null,
+  onOpenEntryHandled,
   allCellMembers,
   canEdit,
   cellGroups,
@@ -216,6 +218,8 @@ export default function PcsTab({
   const [pcsMarriageOpenFor, setPcsMarriageOpenFor] = useState(null) // PCS entry id whose Marriage Application modal is open
   const [pcsClosureLetterBusy, setPcsClosureLetterBusy] = useState(false)
   const [pcsCertBusy, setPcsCertBusy] = useState(false)
+  // Spiritual → green "Baptised" badge: the PCS entry id whose baptism details are open.
+  const [pcsBaptismOpenId, setPcsBaptismOpenId] = useState(null)
   const [pcsAppViewing, setPcsAppViewing] = useState(null) // { type, app }
   const [pcsDupesSnapshot, setPcsDupesSnapshot] = useState(null) // duplicate groups shown in the merge modal
   const [pcsAppreciationOpenFor, setPcsAppreciationOpenFor] = useState(null) // PCS entry id whose Appreciation Summary is open  // PCS entry id whose Baptism Application modal is open
@@ -387,6 +391,22 @@ export default function PcsTab({
     }
   }
 
+  // Opened from Caring → Summary's breakdown pop-up (a name was tapped): open that
+  // profile once the entry is loaded, then tell the Hub the request is handled.
+  const chipClickRef = useRef(handleChipClick)
+  useEffect(() => { chipClickRef.current = handleChipClick })
+  useEffect(() => {
+    if (!openEntryId) return
+    const entry = pcsEntries.find((e) => e.id === openEntryId)
+    if (!entry) return
+    const t = setTimeout(() => {
+      if (pcsExpandedId !== entry.id) chipClickRef.current(entry)
+      onOpenEntryHandled?.()
+    }, 0)
+    return () => clearTimeout(t)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openEntryId, pcsEntries])
+
   // Discard Profile — for a wrong record (duplicate / entered by mistake), not for
   // someone who stopped attending (that is Remove from PCS). Non-Founders file a
   // request and the profile is locked as "Under Review of the Pastoral Office";
@@ -506,7 +526,7 @@ export default function PcsTab({
     if (typed === null) return
     const oldNames = typed.split(',').map(s => s.trim()).filter(Boolean)
     try {
-      const r = await cascadeNameChangeToAttendance({ visitorId: entry.visitorId || '', oldNames, newName: entry.name })
+      const r = await cascadeNameChangeToAttendance({ visitorId: entry.visitorId || '', pcsEntryId: entry.id, personId: entry.personId || '', oldNames, newName: entry.name })
       if (!r.oldNames.length) {
         alert(`No earlier name was found for ${entry.name}. Type the old name and try again.`)
         return
@@ -1173,9 +1193,10 @@ export default function PcsTab({
           </div>
         )
       }
+      // Each section is a Bento card (soft fill, hairline border) with its coloured title.
       const Section = ({ title, color, badge, grid = true, children }) => (
-        <section className="mb-5">
-          <div className="flex items-center justify-between gap-2 pb-1 mb-1.5 border-b-[1.5px]" style={{ borderColor: color }}>
+        <section className="mb-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 px-4 pt-3 pb-2">
+          <div className="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b-[1.5px]" style={{ borderColor: color }}>
             <p className="text-[10px] font-extrabold uppercase tracking-[0.15em]" style={{ color }}>{title}</p>
             {badge}
           </div>
@@ -1385,13 +1406,13 @@ export default function PcsTab({
             )
           })()}
           {/* overflow-visible (not hidden): the status header below must be able to stick. */}
-          <div className="@container w-full max-w-[794px] mx-auto bg-white rounded-xl shadow-sm">
+          <div className="@container w-full max-w-4xl mx-auto bg-white rounded-2xl shadow-sm">
 
             {/* ── Member status header — first in the card, sticky while scrolling.
                 top offset = whatever bar is pinned above it: none in the phone
                 panel (its own scroller), the 3rem fixed top bar on tablets, the
                 89px desktop department nav (two rows) on lg+. ── */}
-            <div className={`sticky top-0 ${onClose ? '' : 'md:top-[calc(3rem_+_env(safe-area-inset-top,24px))] lg:top-[89px]'} z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 @xl:px-6 py-3 shadow-sm rounded-t-xl flex items-center justify-between gap-3`}>
+            <div className={`sticky top-0 ${onClose ? '' : 'md:top-[calc(3rem_+_env(safe-area-inset-top,24px))] lg:top-[89px]'} z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 @xl:px-6 py-3 shadow-sm rounded-t-2xl flex items-center justify-between gap-3`}>
               <div className="flex items-center gap-3 min-w-0">
                 <div className={`w-12 h-12 rounded-full flex-shrink-0 flex items-center justify-center text-xl font-black text-white shadow ${f.membershipNumber ? 'bg-gradient-to-br from-amber-400 to-orange-500' : 'bg-[#1e3a5f]'}`}>
                   {pcsPhotoPreview
@@ -1476,7 +1497,7 @@ export default function PcsTab({
             )}
 
             {/* ── Body: two columns on A4 width, one column when narrow ── */}
-            <div className="px-5 @xl:px-8 py-6 grid grid-cols-1 @xl:grid-cols-2 gap-x-8">
+            <div className="px-5 @xl:px-8 py-6 grid grid-cols-1 @xl:grid-cols-2 gap-x-5">
 
               {/* Main stack — contact & personal, family, church journey, spiritual, membership */}
               <div className="min-w-0">
@@ -1631,23 +1652,99 @@ export default function PcsTab({
                       const on = formatShortDate(f.baptismDate)
                       const at = [f.baptismChurch, f.baptismPlace].filter(Boolean).join(', ')
                       const partial = !on || !at
+                      const open = pcsBaptismOpenId === entry.id
+                      const officiant = pcsExpandedProfile?.baptismOfficiant || ''
                       return (
                         <div className="col-span-2 py-1.5">
-                          <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-700">
-                            <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
-                            {on || at ? `Baptised${on ? ` on ${on}` : ''}${at ? ` at ${at}` : ''}` : 'Baptised: Yes'}
-                          </p>
-                          {/* Written by a Caring Events baptism record */}
-                          {(f.baptismBatch || f.baptismSerialNo) && (
-                            <p className="text-[11px] text-slate-500 mt-0.5">
-                              Batch {f.baptismBatch || '—'}{f.baptismSerialNo ? ` · Serial #${String(f.baptismSerialNo).padStart(2, '0')}` : ''}
-                            </p>
-                          )}
-                          {partial && !isPendingDiscard && (
-                            <p className="text-[11px] text-slate-400 mt-0.5">
-                              Baptism {!on && !at ? 'date and church are' : !on ? 'date is' : 'church is'} not recorded.{' '}
-                              {canEdit && <button type="button" onClick={() => setPcsEditingId(entry.id)} className="font-semibold text-violet-700 hover:underline">Add in Edit</button>}
-                            </p>
+                          {/* Compact green badge; the details + certificate actions open on click. */}
+                          <button type="button" aria-expanded={open} aria-controls={`baptism-details-${entry.id}`}
+                            onClick={() => setPcsBaptismOpenId(open ? null : entry.id)}
+                            className="inline-flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm font-semibold hover:bg-emerald-100 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-emerald-400">
+                            <span className="w-5 h-5 rounded-full bg-emerald-500 text-white flex items-center justify-center flex-shrink-0">
+                              <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={3} />
+                            </span>
+                            Baptised
+                            <ChevronDown className={`w-4 h-4 text-emerald-500 transition-transform ${open ? 'rotate-180' : ''}`} />
+                          </button>
+                          {open && (
+                            <div id={`baptism-details-${entry.id}`} className="mt-2 p-3 rounded-xl border border-emerald-100 bg-emerald-50/40 space-y-1.5">
+                              <p className="text-sm text-slate-700">
+                                {on || at ? `${on || 'Date not recorded'}${at ? ` at ${at}` : ''}` : 'Baptism date and church not recorded.'}
+                              </p>
+                              {/* Written by a Caring Events baptism record */}
+                              {(f.baptismBatch || f.baptismSerialNo) && (
+                                <p className="text-[11px] text-slate-500">
+                                  Batch {f.baptismBatch || '—'}{f.baptismSerialNo ? ` · Serial #${String(f.baptismSerialNo).padStart(2, '0')}` : ''}
+                                </p>
+                              )}
+                              {officiant && <p className="text-[11px] text-slate-500">Officiated by {officiant}</p>}
+                              {partial && !isPendingDiscard && (on || at) && (
+                                <p className="text-[11px] text-slate-400">
+                                  Baptism {!on ? 'date is' : 'church is'} not recorded.
+                                </p>
+                              )}
+                              {!pcsExpandedLoading && (() => {
+                                // Certificate of Baptism on the official template (utils/baptismCertificate.js).
+                                // Only for ROLCC in-house baptisms — external ones get an info badge instead.
+                                // Parents come from linked parent profiles (adult-child links), birthplace
+                                // from Native Place; blanks stay as lines to fill by hand.
+                                const elig = baptismCertificateEligibility({
+                                  baptised: f.baptised, baptismChurch: f.baptismChurch,
+                                  baptismBatch: f.baptismBatch, baptismEventId: pcsExpandedProfile?.baptismEventId,
+                                })
+                                if (!elig.ok) {
+                                  if (elig.reason === 'not_baptised') return null
+                                  return (
+                                    <div className="pt-1">
+                                      <span className="inline-block text-[11px] font-bold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                                        {elig.reason === 'external'
+                                          ? `Baptized Externally: ${elig.church}`
+                                          : 'Baptism church not recorded'}
+                                      </span>
+                                      <p className="text-[11px] text-slate-400 mt-1">
+                                        {elig.reason === 'external'
+                                          ? 'Baptized at another church (Certificate not issued by ROLCC).'
+                                          : 'Set the Baptism Church to River of Life Christian Church to issue a ROLCC certificate.'}
+                                      </p>
+                                    </div>
+                                  )
+                                }
+                                const cert = () => [{
+                                  inHouse: true,
+                                  name: f.name || entry.name,
+                                  // Father & mother from the profile; else linked parent profiles
+                                  parents: parentsLine(f.fatherName, f.motherName) || (pcsExpandedProfile?.parents || []).map(x => x?.name).filter(Boolean).join(' & '),
+                                  gender: f.gender || '',
+                                  birthplace: f.nativity || '',
+                                  baptismDate: f.baptismDate || '',
+                                  officiant: pcsExpandedProfile?.baptismOfficiant || '',
+                                  regNo: baptismRegNo(f.baptismBatch, f.baptismSerialNo),
+                                }]
+                                const run = async (fn) => {
+                                  setPcsCertBusy(true)
+                                  try { await fn(cert()) } catch (e) { console.error('Baptism certificate', e); alert('Could not create the certificate. Please try again.') }
+                                  setPcsCertBusy(false)
+                                }
+                                return (
+                                  <div className="pt-1 flex gap-2">
+                                    <button type="button" disabled={pcsCertBusy} onClick={() => run(downloadBaptismCertificates)}
+                                      className="flex-1 min-h-[40px] rounded-xl bg-[#1e3a5f] text-white text-sm font-bold hover:bg-[#16304f] disabled:opacity-60">
+                                      {pcsCertBusy ? 'Preparing…' : 'Download Baptism Certificate'}
+                                    </button>
+                                    <button type="button" disabled={pcsCertBusy} onClick={() => run(printBaptismCertificates)}
+                                      className="min-h-[40px] px-4 rounded-xl border-2 border-[#1e3a5f] text-[#1e3a5f] text-sm font-bold hover:bg-slate-50 disabled:opacity-60">
+                                      Print
+                                    </button>
+                                  </div>
+                                )
+                              })()}
+                              {canEdit && !isPendingDiscard && (
+                                <button type="button" onClick={() => setPcsEditingId(entry.id)}
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-violet-700 hover:underline">
+                                  <Pencil className="w-3 h-3" /> Edit baptism record
+                                </button>
+                              )}
+                            </div>
                           )}
                         </div>
                       )
@@ -1655,61 +1752,6 @@ export default function PcsTab({
                     {row('First Church', f.isFirstChurch === 'yes' ? 'Yes' : f.isFirstChurch === 'no' ? 'No' : null, { optional: true })}
                     {f.isFirstChurch !== 'yes' && row('Previous Church', f.previousChurchName, { optional: true })}
                     {f.isFirstChurch !== 'yes' && row('Previous Church Location', f.previousChurchPlace, { optional: true })}
-                    {baptismRecorded && !pcsExpandedLoading && (() => {
-                      // Certificate of Baptism on the official template (utils/baptismCertificate.js).
-                      // Only for ROLCC in-house baptisms — external ones get an info badge instead.
-                      // Parents come from linked parent profiles (adult-child links), birthplace
-                      // from Native Place; blanks stay as lines to fill by hand.
-                      const elig = baptismCertificateEligibility({
-                        baptised: f.baptised, baptismChurch: f.baptismChurch,
-                        baptismBatch: f.baptismBatch, baptismEventId: pcsExpandedProfile?.baptismEventId,
-                      })
-                      if (!elig.ok) {
-                        if (elig.reason === 'not_baptised') return null
-                        return (
-                          <div className="col-span-2 pt-2">
-                            <span className="inline-block text-[11px] font-bold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
-                              {elig.reason === 'external'
-                                ? `Baptized Externally: ${elig.church}`
-                                : 'Baptism church not recorded'}
-                            </span>
-                            <p className="text-[11px] text-slate-400 mt-1">
-                              {elig.reason === 'external'
-                                ? 'Baptized at another church (Certificate not issued by ROLCC).'
-                                : 'Set the Baptism Church to River of Life Christian Church to issue a ROLCC certificate.'}
-                            </p>
-                          </div>
-                        )
-                      }
-                      const cert = () => [{
-                        inHouse: true,
-                        name: f.name || entry.name,
-                        // Father & mother from the profile; else linked parent profiles
-                        parents: parentsLine(f.fatherName, f.motherName) || (pcsExpandedProfile?.parents || []).map(x => x?.name).filter(Boolean).join(' & '),
-                        gender: f.gender || '',
-                        birthplace: f.nativity || '',
-                        baptismDate: f.baptismDate || '',
-                        officiant: pcsExpandedProfile?.baptismOfficiant || '',
-                        regNo: baptismRegNo(f.baptismBatch, f.baptismSerialNo),
-                      }]
-                      const run = async (fn) => {
-                        setPcsCertBusy(true)
-                        try { await fn(cert()) } catch (e) { console.error('Baptism certificate', e); alert('Could not create the certificate. Please try again.') }
-                        setPcsCertBusy(false)
-                      }
-                      return (
-                        <div className="col-span-2 pt-2 flex gap-2">
-                          <button type="button" disabled={pcsCertBusy} onClick={() => run(downloadBaptismCertificates)}
-                            className="flex-1 min-h-[40px] rounded-xl bg-[#1e3a5f] text-white text-sm font-bold hover:bg-[#16304f] disabled:opacity-60">
-                            {pcsCertBusy ? 'Preparing…' : 'Download Baptism Certificate'}
-                          </button>
-                          <button type="button" disabled={pcsCertBusy} onClick={() => run(printBaptismCertificates)}
-                            className="min-h-[40px] px-4 rounded-xl border-2 border-[#1e3a5f] text-[#1e3a5f] text-sm font-bold hover:bg-slate-50 disabled:opacity-60">
-                            Print
-                          </button>
-                        </div>
-                      )
-                    })()}
                     {!baptismRecorded && !pcsExpandedLoading && (
                       <div className="col-span-2 pt-2 space-y-2">
                         {/* Application → Cell Leader sign-off → MCQ exam, once an application exists */}
@@ -2753,7 +2795,7 @@ export default function PcsTab({
                   const prevRosterName = findPcsCellMember(entry, allCellMembers)?.name
                   const oldNames = [entry.name, prevRosterName].filter(n => n && String(n).trim().toLowerCase() !== String(name || '').trim().toLowerCase())
                   if (oldNames.length && String(name || '').trim()) {
-                    cascadeNameChangeToAttendance({ visitorId: entry.visitorId || '', oldNames, newName: name })
+                    cascadeNameChangeToAttendance({ visitorId: entry.visitorId || '', pcsEntryId: entry.id, personId: entry.personId || '', oldNames, newName: name })
                       .catch(err => {
                         console.error('cascadeNameChangeToAttendance failed:', err)
                         alert(`${name}'s name was saved, but their past cell/Sunday attendance could not be moved to the new name (${err?.code || err?.message || 'error'}). Use "Restore attendance after name change" in the ⋮ menu, or ask the Founder.`)
@@ -4289,7 +4331,7 @@ function PcsProfileModal({ onClose, children }) {
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
     >
       <div role="dialog" aria-modal="true" aria-label="Member profile"
-        className="w-full max-w-[794px] max-h-[calc(100vh-2rem)] overflow-y-auto overscroll-contain rounded-xl shadow-2xl bg-white">
+        className="w-full max-w-4xl max-h-[calc(100vh-2rem)] overflow-y-auto overscroll-contain rounded-2xl shadow-2xl bg-white">
         {children}
       </div>
     </div>

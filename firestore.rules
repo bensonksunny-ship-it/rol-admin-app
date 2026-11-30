@@ -305,6 +305,19 @@ service cloud.firestore {
       allow read: if isSignedIn();
       allow write: if isFullAccess();
     }
+    // Application Questions & Instructions (/settings/application-questions): the
+    // review questions Cell Leaders / Deacons answer on Baptism + Membership
+    // applications. Readable by everyone signed in (the reviewer forms load it, via
+    // the rule above); also writable by the Senior Pastor, Caring (not the Caring
+    // Assistant), First Lady and SP Office — same list as canEditApplicationQuestions
+    // in utils/access.js. Rules OR across matches, so the Founder keeps write too.
+    match /settings/application_review_templates {
+      allow write: if isSignedIn() && (
+        getUserRole() in ['Senior Pastor', 'SeniorPastor', 'senior pastor', 'Senior pastor']
+        || canAccessDept('Caring') // incl. the Caring Assistant / Associate
+        || isFirstLady() || deptAccessNoFull('First Lady')
+        || isSpOffice());
+    }
 
     match /tasks/{taskId} {
       // Cell also needs read access to its own cellAssignConsult requests once they've moved

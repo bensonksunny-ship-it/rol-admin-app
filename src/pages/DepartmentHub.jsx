@@ -127,6 +127,7 @@ import { getMemberDisplayName } from '../utils/displayName'
 import { findDuplicateCellMembers, normalizeMemberName, cellConflictMessage, looseNameKey } from '../utils/cellDuplicates'
 import { APPLICATION_TYPE_KEYS } from '../utils/pastoralApplications'
 import CaringEventsTab from '../components/caring/CaringEventsTab'
+import ApplicationQuestionsSettings from './ApplicationQuestionsSettings'
 import { canRevealSurpriseNames } from '../constants/dedicationForm'
 import { ROLES, EXPENSE_CATEGORIES, normalizeDepartmentName } from '../constants/roles'
 import { SAVINGS_FUNDS } from '../constants/savingsFunds'
@@ -156,6 +157,7 @@ import MediaHub from '../components/MediaHub'
 import AdvancePayoutTab from '../components/AdvancePayoutTab'
 import AdvancePayoutReviewer from '../components/AdvancePayoutReviewer'
 import DeptExpenseTab from '../components/DeptExpenseTab'
+import CaringSummaryModal from '../components/caring/CaringSummaryModal'
 import FinanceTabBar from '../components/finance/FinanceTabBar'
 import OperationsTabBar from '../components/OperationsTabBar'
 import { getOperationsChildren, filterTabsForUser, isCaringAssistantView } from '../utils/departmentSubpages'
@@ -518,6 +520,10 @@ function upcomingSundaysList(count = 5) {
   }
   return result
 }
+
+// Caring → Summary cards that open a breakdown pop-up: pointer, lift + ring on hover
+// (each card adds its own hover:ring-<colour>), keyboard focus ring.
+const SUMMARY_CARD_HOVER = 'cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:ring-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400'
 
 export default function DepartmentHub() {
   const { slug } = useParams()
@@ -1138,7 +1144,12 @@ export default function DepartmentHub() {
     (slug === 'cell' && !!openPcsReferralTaskId)
 
   const [monthlyExpenseTotal, setMonthlyExpenseTotal] = useState(0)
+  const [monthlyExpenseEntries, setMonthlyExpenseEntries] = useState([])
   const [loadingMonthlyExpense, setLoadingMonthlyExpense] = useState(true)
+  // Caring → Summary: which card's breakdown pop-up is open (CaringSummaryModal), and
+  // a PCS profile to open once the PCS tab mounts (from a name tapped in that pop-up).
+  const [caringSummaryModal, setCaringSummaryModal] = useState(null)
+  const [pcsOpenRequestId, setPcsOpenRequestId] = useState(null)
   const [delightVisitorForm, setDelightVisitorForm] = useState({
     name: '',
     dob: '',
@@ -2108,13 +2119,13 @@ export default function DepartmentHub() {
     const isMedia = department.name === 'Media'
     const unsub = subscribeFinanceExpenseByDept(department.name, (entries) => {
       const list = entries || []
-      const total = list
-        .filter((e) => {
-          const d = e.date instanceof Date ? e.date : e.date?.toDate?.()
-          return d && d.getFullYear() === y && d.getMonth() === m
-        })
-        .reduce((sum, e) => sum + (Number(e.amount) || 0), 0)
+      const thisMonth = list.filter((e) => {
+        const d = e.date instanceof Date ? e.date : e.date?.toDate?.()
+        return d && d.getFullYear() === y && d.getMonth() === m
+      })
+      const total = thisMonth.reduce((sum, e) => sum + (Number(e.amount) || 0), 0)
       setMonthlyExpenseTotal(total)
+      setMonthlyExpenseEntries(thisMonth)
       setLoadingMonthlyExpense(false)
       if (isMedia) setMediaExpenseEntries(list)
     })
@@ -2615,6 +2626,17 @@ export default function DepartmentHub() {
 
   const pending = tasks.filter((t) => t.status !== 'Completed')
   const completed = tasks.filter((t) => t.status === 'Completed')
+  // Non-button cards (the generic Summary / Recent reports boxes) made clickable on
+  // Caring only: they open the tasks & reports breakdown pop-up.
+  const caringSummaryCardProps = (kind) => slug !== 'caring' ? {} : {
+    role: 'button', tabIndex: 0,
+    onClick: () => setCaringSummaryModal(kind),
+    onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setCaringSummaryModal(kind) } },
+  }
+  const completeTaskFromSummary = async (t) => {
+    await updateTask(t.id, { status: 'Completed' })
+    setTasks((prev) => prev.map((x) => (x.id === t.id ? { ...x, status: 'Completed' } : x)))
+  }
 
   async function saveMediaAssignPlan() {
     setMediaAssignSaving(true)
@@ -2927,14 +2949,23 @@ export default function DepartmentHub() {
             <>
               {/* ── Total Expense (This Month) — shown on every department's dashboard
                   (Accounts shows the all-department total in its Hub instead) ── */}
-              {slug !== 'accounts' && (
+              {slug !== 'accounts' && (slug === 'caring' ? (
+              // Caring: tap for this month's expense entries (CaringSummaryModal).
+              <button type="button" onClick={() => setCaringSummaryModal('expense')}
+                className={`w-full text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-rose-300 shadow-sm px-4 py-2.5 flex items-center justify-between ${SUMMARY_CARD_HOVER} hover:ring-rose-200`}>
+                <p className="text-xs font-semibold text-slate-500">Total Expense (This Month)</p>
+                <p className="text-sm font-bold text-slate-700 bg-rose-50 px-2.5 py-1 rounded-lg tabular-nums">
+                  {loadingMonthlyExpense ? '—' : `₹${monthlyExpenseTotal.toLocaleString('en-IN')}`}
+                </p>
+              </button>
+              ) : (
               <div className="bg-white rounded-xl border border-slate-200 border-l-4 border-l-rose-300 shadow-sm px-4 py-2.5 flex items-center justify-between">
                 <p className="text-xs font-semibold text-slate-500">Total Expense (This Month)</p>
                 <p className="text-sm font-bold text-slate-700 bg-rose-50 px-2.5 py-1 rounded-lg tabular-nums">
                   {loadingMonthlyExpense ? '—' : `₹${monthlyExpenseTotal.toLocaleString('en-IN')}`}
                 </p>
               </div>
-              )}
+              ))}
 
               {/* ── Caring Hub ── */}
               {slug === 'caring' && (
@@ -2956,15 +2987,17 @@ export default function DepartmentHub() {
                       <>
                         {/* ── 4-stat insight grid ── */}
                         <div className="grid grid-cols-2 gap-3">
-                          <div className="bg-gradient-to-br from-indigo-50 to-indigo-100 rounded-2xl border border-indigo-200 shadow-sm px-4 py-3">
+                          <button type="button" onClick={() => setCaringSummaryModal('pcs')}
+                            className={`text-left bg-gradient-to-br from-indigo-50 to-indigo-100 rounded-2xl border border-indigo-200 shadow-sm px-4 py-3 ${SUMMARY_CARD_HOVER} hover:ring-indigo-300`}>
                             <p className="text-3xl font-black text-indigo-700">{pcsEntries.length}</p>
                             <p className="text-xs font-semibold text-indigo-500 mt-0.5">Total in PCS</p>
                             {thisYear.length > 0 && (
                               <p className="text-[10px] text-indigo-400 mt-1">+{thisYear.length} added in {currentYear}</p>
                             )}
-                          </div>
+                          </button>
 
-                          <div className="bg-gradient-to-br from-emerald-50 to-emerald-100 rounded-2xl border border-emerald-200 shadow-sm px-4 py-3">
+                          <button type="button" onClick={() => setCaringSummaryModal('members')}
+                            className={`text-left bg-gradient-to-br from-emerald-50 to-emerald-100 rounded-2xl border border-emerald-200 shadow-sm px-4 py-3 ${SUMMARY_CARD_HOVER} hover:ring-emerald-300`}>
                             <div className="flex items-end gap-1">
                               <p className="text-3xl font-black text-emerald-700">{members.length}</p>
                               <p className="text-sm font-bold text-emerald-400 mb-1">/{pcsEntries.length}</p>
@@ -2974,9 +3007,10 @@ export default function DepartmentHub() {
                               <div className="h-full bg-emerald-500 rounded-full transition-all" style={{ width: `${conversionPct}%` }} />
                             </div>
                             <p className="text-[10px] text-emerald-500 mt-0.5">{conversionPct}% conversion</p>
-                          </div>
+                          </button>
 
-                          <div className="bg-gradient-to-br from-violet-50 to-violet-100 rounded-2xl border border-violet-200 shadow-sm px-4 py-3">
+                          <button type="button" onClick={() => setCaringSummaryModal('leaders')}
+                            className={`text-left min-w-0 bg-gradient-to-br from-violet-50 to-violet-100 rounded-2xl border border-violet-200 shadow-sm px-4 py-3 ${SUMMARY_CARD_HOVER} hover:ring-violet-300`}>
                             <p className="text-3xl font-black text-violet-700">{leaders.length}</p>
                             <p className="text-xs font-semibold text-violet-500 mt-0.5">Leaders in PCS</p>
                             {leaders.length > 0 && (
@@ -2984,15 +3018,16 @@ export default function DepartmentHub() {
                                 {leaders[0].leadershipPosition}{leaders.length > 1 ? ` +${leaders.length - 1} more` : ''}
                               </p>
                             )}
-                          </div>
+                          </button>
 
-                          <div className="bg-gradient-to-br from-amber-50 to-amber-100 rounded-2xl border border-amber-200 shadow-sm px-4 py-3">
+                          <button type="button" onClick={() => setCaringSummaryModal('tasks')}
+                            className={`text-left bg-gradient-to-br from-amber-50 to-amber-100 rounded-2xl border border-amber-200 shadow-sm px-4 py-3 ${SUMMARY_CARD_HOVER} hover:ring-amber-300`}>
                             <p className="text-3xl font-black text-amber-600">{pending.length}</p>
                             <p className="text-xs font-semibold text-amber-500 mt-0.5">Pending tasks</p>
                             {pendingBoard > 0 && (
                               <p className="text-[10px] text-amber-400 mt-1">{pendingBoard} board point{pendingBoard !== 1 ? 's' : ''}</p>
                             )}
-                          </div>
+                          </button>
                         </div>
 
                         {/* ── PCS by Year — expandable tile ── */}
@@ -3116,8 +3151,8 @@ export default function DepartmentHub() {
                         {/* ── Quick actions ── */}
                         <div className="grid grid-cols-2 gap-3">
                           <button type="button"
-                            onClick={() => { setActiveTab('pcs'); setSearchParams({ tab: 'pcs' }, { replace: true }) }}
-                            className="bg-white rounded-2xl border border-slate-100 shadow-sm p-4 text-left hover:border-indigo-200 hover:shadow-md transition-all group">
+                            onClick={() => setCaringSummaryModal('pcs')}
+                            className="bg-white rounded-2xl border border-slate-100 shadow-sm p-4 text-left hover:border-indigo-200 hover:shadow-md hover:-translate-y-0.5 transition-all group">
                             <div className="w-9 h-9 rounded-xl bg-indigo-100 group-hover:bg-indigo-200 flex items-center justify-center text-base mb-3 transition-colors">👤</div>
                             <p className="text-sm font-bold text-slate-800">PCS</p>
                             <p className="text-xs text-slate-500 mt-0.5">{pcsEntries.length} people</p>
@@ -3131,8 +3166,8 @@ export default function DepartmentHub() {
                             <p className="text-xs text-slate-500 mt-0.5">Caring team members</p>
                           </button>}
                           <button type="button"
-                            onClick={() => { setOpsSubTab('planning'); setActiveTab('operations'); setSearchParams({ tab: 'operations' }, { replace: true }) }}
-                            className="bg-white rounded-2xl border border-slate-100 shadow-sm p-4 text-left hover:border-amber-200 hover:shadow-md transition-all group">
+                            onClick={() => setCaringSummaryModal('planning')}
+                            className="bg-white rounded-2xl border border-slate-100 shadow-sm p-4 text-left hover:border-amber-200 hover:shadow-md hover:-translate-y-0.5 transition-all group">
                             <div className="w-9 h-9 rounded-xl bg-amber-100 group-hover:bg-amber-200 flex items-center justify-center text-base mb-3 transition-colors">📋</div>
                             <p className="text-sm font-bold text-slate-800">Planning</p>
                             <p className="text-xs text-slate-500 mt-0.5">{pending.length} task{pending.length !== 1 ? 's' : ''}</p>
@@ -3562,7 +3597,7 @@ export default function DepartmentHub() {
                 <SecCoreAnalyticsHub />
               ) : (
                 <>
-                  <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+                  <div {...caringSummaryCardProps('summary')} className={`bg-white rounded-xl border border-slate-200 p-5 shadow-sm ${slug === 'caring' ? `${SUMMARY_CARD_HOVER} hover:ring-slate-300` : ''}`}>
                     <h2 className="font-semibold text-slate-800 mb-3">Summary</h2>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-1">
                       <div>
@@ -3579,7 +3614,8 @@ export default function DepartmentHub() {
                       </div>
                     </div>
                   </div>
-                  <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+                  {/* Not on Caring (user's call, Nov 2026). */}
+                  {slug !== 'caring' && <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
                     <h2 className="px-5 py-4 font-semibold text-slate-800 border-b border-slate-200">Recent reports & entries</h2>
                     {entries.length === 0 ? (
                       <div className="p-4 text-center text-slate-500 text-sm">No entries yet.</div>
@@ -3596,10 +3632,29 @@ export default function DepartmentHub() {
                         ))}
                       </ul>
                     )}
-                  </div>
+                  </div>}
                 </>
               )}
             </>
+          )}
+
+          {/* Caring → Summary card breakdowns (one pop-up pattern for every card). */}
+          {slug === 'caring' && activeTab === 'summary' && caringSummaryModal && (
+            <CaringSummaryModal
+              kind={caringSummaryModal}
+              onClose={() => setCaringSummaryModal(null)}
+              pcsEntries={pcsEntries}
+              monthExpenses={monthlyExpenseEntries}
+              expensesLoading={loadingMonthlyExpense}
+              tasks={tasks}
+              entries={entries}
+              onCompleteTask={canEdit ? completeTaskFromSummary : undefined}
+              onOpenProfile={(e) => { setPcsOpenRequestId(e.id); setActiveTab('pcs'); setSearchParams({ tab: 'pcs' }, { replace: true }) }}
+              onGoPcs={() => { setActiveTab('pcs'); setSearchParams({ tab: 'pcs' }, { replace: true }) }}
+              onGoPlanning={() => { setOpsSubTab('planning'); setActiveTab('operations'); setSearchParams({ tab: 'operations' }, { replace: true }) }}
+              onGoExpenses={isCaringAssistantView(slug, userProfile) ? undefined
+                : () => { setFinanceSubTab('expense'); setActiveTab('finance'); setSearchParams({ tab: 'finance' }, { replace: true }) }}
+            />
           )}
 
           {activeTab === 'directorBoard' && slug === 'sec-core' && (
@@ -6458,8 +6513,14 @@ export default function DepartmentHub() {
             />
           )}
 
+          {/* Application Questions & Instructions — same editor as /settings/application-questions
+              (kept for the SP Office / Senior Pastor / First Lady, who don't open the Caring Hub). */}
+          {activeTab === 'applicationQuestions' && slug === 'caring' && <ApplicationQuestionsSettings embedded />}
+
           {activeTab === 'pcs' && slug === 'caring' && (
             <PcsTab
+              openEntryId={pcsOpenRequestId}
+              onOpenEntryHandled={() => setPcsOpenRequestId(null)}
               allCellMembers={allCellMembers}
               canEdit={canEdit}
               cellGroups={cellGroups}
@@ -10012,7 +10073,7 @@ function PCSDetailSheet({ entry, onClose, onUpdate, onRemove }) {
                 onUpdate({ id: entry.id, name, phone, attendedDate, membershipNumber, leadershipPosition, year: year ? Number(year) : null })
                 // Attendance history is matched by name — carry a rename into it.
                 if (entry.name && String(name || '').trim() && String(entry.name).trim().toLowerCase() !== String(name).trim().toLowerCase()) {
-                  cascadeNameChangeToAttendance({ visitorId: entry.visitorId || '', oldNames: [entry.name], newName: name })
+                  cascadeNameChangeToAttendance({ visitorId: entry.visitorId || '', pcsEntryId: entry.id, personId: entry.personId || '', oldNames: [entry.name], newName: name })
                     .catch((err) => console.error('cascadeNameChangeToAttendance failed:', err))
                 }
                 await Promise.all([
