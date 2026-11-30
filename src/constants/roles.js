@@ -34,6 +34,9 @@ export const POSITION_OPTIONS = [
 /** Position value for the Caring Assistant (Caring). */
 export const CARING_ASSISTANT_POSITION = 'Caring Assistant'
 
+/** Caring posts that get the Caring Assistant's access — 'Associate' under Caring included. */
+export const CARING_ASSISTANT_POSITIONS = [CARING_ASSISTANT_POSITION, 'Associate']
+
 /** Position value for the Sunday Cash Counter (Accounts). */
 export const CASH_COUNTER_POSITION = 'Sunday Cash Counter'
 

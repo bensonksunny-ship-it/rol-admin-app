@@ -9,8 +9,7 @@ import BoardMeetingWorkspaceWidget from '../components/workspace/BoardMeetingWor
 import ApprovalsCard from '../components/workspace/ApprovalsCard'
 import MembershipPipelineWidget from '../components/caring/MembershipPipelineWidget'
 import ApplicationsProgressWidget from '../components/workspace/ApplicationsProgressWidget'
-import ApplicationsReviewWorkspace from '../components/workspace/ApplicationsReviewWorkspace'
-import { getDepartmentRole, isSpOfficeOnly, isCaringAssistantOnly, isDepartmentDirectorInPositions } from '../utils/access'
+import { getDepartmentRole, isSpOfficeOnly, isCaringAssistantOnly, isDepartmentDirectorInPositions, canMakeCaringDecisions } from '../utils/access'
 import { membershipHoldRights } from '../utils/membershipPipeline'
 import DeaconInterviewRibbon from '../components/workspace/DeaconInterviewRibbon'
 import DeclarationRequestRibbon from '../components/workspace/DeclarationRequestRibbon'
@@ -23,6 +22,8 @@ import QuickActionsWidget from '../components/workspace/QuickActionsWidget'
 import DepartmentAlertRibbons from '../components/workspace/DepartmentAlertRibbons'
 import AccountsExpenseApprovalRibbon from '../components/finance/AccountsExpenseApprovalRibbon'
 import TodoAlertRibbons from '../components/workspace/TodoAlertRibbons'
+import ActionRequiredModal from '../components/workspace/ActionRequiredModal'
+import { markWorkspaceLanding } from '../utils/autoPopupQueue'
 
 function greeting(date = new Date()) {
   const h = date.getHours()
@@ -72,12 +73,17 @@ function firstNameOf(userProfile, user) {
 // after that the office secretary can still open My Workspace normally.
 const SP_OFFICE_LANDED_KEY = 'spOfficeLanded'
 let spOfficeLandedThisLoad = false
+// Per-type application ribbons on My Workspace (Membership = the pipeline widget).
+const WORKSPACE_APPLICATION_RIBBONS = ['baptism', 'dedication', 'marriage']
 
 export default function MyWorkspace() {
   const { user, userProfile, isFounder, isSeniorPastor, isCellDirector, canManageDepartment } = useAuth()
   // The office secretary (SP Office is his only position) opens on the SP Office
   // Control Center at sign-in instead of here.
   const navigate = useNavigate()
+  // Start the auto-popup window (D-Light To-Do, Action Required) on landing — in the
+  // state initializer, so it is set before the children's effects ask to open.
+  useState(markWorkspaceLanding)
   const spOfficeOnly = isSpOfficeOnly(userProfile)
   useEffect(() => {
     if (!spOfficeOnly || spOfficeLandedThisLoad) return
@@ -98,21 +104,30 @@ export default function MyWorkspace() {
     || (userProfile?.departments || []).includes('First Lady')
   const isSpOffice = !!getDepartmentRole(userProfile, 'SP Office')
   const showPipeline = canCaring || canPastor || isFirstLady || isSpOffice
-  // Withhold / Cancel on the Membership Onboarding Pipeline rows, Withhold / Delete on
-  // the Baptism Applications ribbon. Of the per-type application ribbons only Baptism
-  // stays (Membership is the pipeline); Dedication / Marriage are off My Workspace.
+  // Withhold / Cancel Application on the Membership Onboarding Pipeline rows and on the
+  // Baptism / Dedication / Marriage ribbons (same layout as the pipeline). Membership
+  // has no ribbon of its own — the pipeline covers it.
   const holdRights = membershipHoldRights(userProfile, {
     isFounder, isSeniorPastor, canCaring, isCaringAssistantOnly: isCaringAssistantOnly(userProfile),
   })
   const by = userProfile?.displayName || userProfile?.email || ''
-  // Founder, Caring staff, Caring Assistant, First Lady: the Baptism ribbon and the
-  // "Applications & Form Requests" review card (moved here from the Caring Hub).
+  // Founder, Caring staff, Caring Assistant, First Lady: the Baptism / Dedication /
+  // Marriage ribbons. Approve / Reject / Link to event happen inside their rows — the
+  // combined "Applications & Form Requests" card was removed (Nov 2026, user's call).
   const showApplications = isFounder || isFirstLady || canCaring
     || isDepartmentDirectorInPositions(userProfile, 'Caring') || isCaringAssistantOnly(userProfile)
   const applications = showApplications && (
     <>
-      <ApplicationsProgressWidget only={['baptism']} rights={{ ...holdRights, by }} />
-      <ApplicationsReviewWorkspace canEdit={canCaring || isCaringAssistantOnly(userProfile)} savedBy={by} />
+      {/* canAct: inline stage actions in the ribbons (Caring staff incl. the Assistant);
+          canDecide: Approve / Reject there — not the Caring Assistant. The id is the
+          Action Required popup's "Approve or reject" scroll target. */}
+      <div id="workspace-applications-review" className="scroll-mt-20">
+      <ApplicationsProgressWidget only={WORKSPACE_APPLICATION_RIBBONS} rights={{
+        ...holdRights, by,
+        canAct: canCaring || isCaringAssistantOnly(userProfile),
+        canDecide: isFounder || (canCaring && canMakeCaringDecisions(userProfile)),
+      }} />
+      </div>
     </>
   )
   const {
@@ -161,16 +176,13 @@ export default function MyWorkspace() {
 
   return (
     <div className="w-full space-y-3 sm:space-y-6 pb-24 sm:pb-8">
+      {/* "People Waiting for Your Action" popup — once per session when anything is pending. */}
+      <ActionRequiredModal notifications={notifications} onNotifAction={handleNotifAction} />
       <div className="flex items-center justify-between gap-4 w-full">
         <div className="min-w-0">
           <p className="text-xs sm:text-sm font-medium text-slate-500 dark:text-slate-400">{hello}</p>
           <h1 className="font-sans text-xl sm:text-2xl font-bold tracking-tight leading-tight text-slate-900 dark:text-slate-50 truncate">
-            {isFounder ? 'Eden Garden' : (
-              <>
-                Welcome back, {firstName || 'there'}{' '}
-                <span className="inline-block animate-greeting-wave" style={{ transformOrigin: '70% 70%' }}>👋</span>
-              </>
-            )}
+            {isFounder ? 'Eden Garden' : `Welcome back, ${firstName || 'there'}`}
           </h1>
         </div>
         <div className="hidden lg:flex flex-shrink-0">

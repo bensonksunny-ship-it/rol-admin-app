@@ -18,8 +18,8 @@ export default function SubmittedApplicationViewer({ type, app, events, onClose,
 
   return createPortal(
     <div className="fixed inset-0 z-[85] bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
-      <div className="w-full sm:max-w-[600px] max-h-[92vh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-5 py-3 flex items-center gap-3">
+      <div className="w-full sm:max-w-3xl lg:max-w-4xl max-h-[92vh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-6 sm:px-8 py-3 flex items-center gap-3">
           <div className="flex-1 min-w-0">
             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{t.label}</p>
             <p className="font-bold text-slate-800 truncate">{t.title(app) || '—'}</p>
@@ -27,7 +27,7 @@ export default function SubmittedApplicationViewer({ type, app, events, onClose,
           <button type="button" onClick={onClose} aria-label="Close" className="w-9 h-9 rounded-full hover:bg-slate-100 flex items-center justify-center text-lg text-slate-500">×</button>
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="p-6 sm:p-8 space-y-5">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className={`font-bold px-2.5 py-0.5 rounded-full border ${status.cls}`}>{status.label}</span>
             {app.formId && <span className="font-bold text-slate-700 border border-slate-300 rounded-md px-2 py-0.5">{app.formId}</span>}
@@ -38,11 +38,11 @@ export default function SubmittedApplicationViewer({ type, app, events, onClose,
           {app.photoDataUrl && <img src={app.photoDataUrl} alt="Applicant" className="w-24 h-28 object-cover rounded-lg border border-slate-200" />}
 
           {t.sections(app).map((s) => (
-            <section key={s.title}>
+            <section key={s.title} className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4">
               <p className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-slate-500 border-b border-slate-200 pb-1">{s.title}</p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 mt-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 mt-3">
                 {s.rows.map(([label, value]) => (
-                  <div key={label} className="min-w-0">
+                  <div key={label} className="min-w-0 rounded-xl bg-white border border-slate-200/80 px-3 py-2">
                     <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{label}</p>
                     <p className="text-sm text-slate-800 break-words">{String(value ?? '').trim() || '—'}</p>
                   </div>
@@ -52,7 +52,7 @@ export default function SubmittedApplicationViewer({ type, app, events, onClose,
           ))}
 
           {docs.length > 0 && (
-            <section>
+            <section className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4">
               <p className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-slate-500 border-b border-slate-200 pb-1">Documents</p>
               <ul className="mt-2 text-sm text-slate-700 list-disc pl-5">{docs.map(([k, v]) => <li key={k}>{k}: {typeof v === 'string' ? v : '✓ provided'}</li>)}</ul>
             </section>

@@ -22,10 +22,11 @@ const fmt = (d) => {
  */
 export default function MembershipPipelineTracker({
   entry, stages, application, cellLeaderName = '', canCaring, canPastor, canFirstLady = false, by, onChanged, compact = false,
+  initialOpenStageKey = null, // open this stage's window on mount (inline action on the pipeline row)
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [openStageKey, setOpenStageKey] = useState(null) // stage whose window is open (click its number)
+  const [openStageKey, setOpenStageKey] = useState(initialOpenStageKey) // stage whose window is open (click its number)
   const cur = currentStage(stages)
   const undoKey = undoableStageKey(stages)
   const doneCount = stages.filter((s) => s.done).length

@@ -11,6 +11,7 @@ import { getMemberDisplayName } from '../../utils/displayName'
 import MembershipPipelineTracker from './MembershipPipelineTracker'
 import ApplicationMasterDocumentModal from './ApplicationMasterDocumentModal'
 import MembershipHoldActions from './MembershipHoldActions'
+import MembershipStageQuickActions from './MembershipStageQuickActions'
 import { scheduleSummary, scheduleWhere } from '../../utils/meetingSchedule'
 import { RIBBON_BAR } from '../../constants/ribbon'
 
@@ -65,11 +66,6 @@ function stageSummaryCard(entry, application, cur) {
 // Row click cycles: one line → current-stage card → full tracker → one line.
 const NEXT_LEVEL = { collapsed: 'summary', summary: 'full', full: 'collapsed' }
 
-// Whole-widget open state (level 0 ribbon ↔ level 1 list) — a per-viewer
-// convenience, so browser storage is fine; unavailable storage just means collapsed.
-const SECTION_KEY = 'rol.membershipPipeline.open'
-const readSectionOpen = () => { try { return localStorage.getItem(SECTION_KEY) === '1' } catch { return false } }
-const writeSectionOpen = (v) => { try { localStorage.setItem(SECTION_KEY, v ? '1' : '0') } catch { /* storage blocked */ } }
 
 const isBaptised = (p) => String(p?.baptised || '').toLowerCase() === 'yes' || !!(p?.baptismDate || p?.baptismChurch || p?.baptismPlace)
 
@@ -98,11 +94,22 @@ export default function MembershipPipelineWidget({ canCaring, canPastor, canFirs
   const [masterDocId, setMasterDocId] = useState(null) // PCS id whose Full Application Record is open
   // Level 0: the whole widget as one blue ribbon; level 1: the candidate list;
   // level 2: a row's own summary → full tracker (levelOf / toggleRow below).
-  const [sectionOpen, setSectionOpenState] = useState(readSectionOpen)
-  const setSectionOpen = (v) => { setSectionOpenState(v); writeSectionOpen(v) }
+  // Always starts collapsed (one line); opens only when clicked.
+  const [sectionOpen, setSectionOpen] = useState(false)
   const levelOf = (id) => expansion[id] || 'collapsed'
-  const setLevel = (id, level) => setExpansion((prev) => ({ ...prev, [id]: level }))
+  // Inline stage action pressed on the summary card: open the full tracker with
+  // that stage's window already open. { [pcsId]: stageKey }; any other level change
+  // clears it so re-opening the row later doesn't pop the window again.
+  const [autoOpenStage, setAutoOpenStage] = useState({})
+  const setLevel = (id, level) => {
+    setAutoOpenStage((p) => (p[id] ? { ...p, [id]: null } : p))
+    setExpansion((prev) => ({ ...prev, [id]: level }))
+  }
   const toggleRow = (id) => setLevel(id, NEXT_LEVEL[levelOf(id)])
+  const openStageInline = (id, key) => {
+    setAutoOpenStage((p) => ({ ...p, [id]: key }))
+    setExpansion((prev) => ({ ...prev, [id]: 'full' }))
+  }
 
   useEffect(() => subscribeApplicationsByStatus('membership', ['pending', 'submitted', 'info_requested', 'declaration_requested', 'revision_requested', 'approved', 'rejected'], setApps, () => setApps([])), [])
   useEffect(() => subscribeMembershipPipelineEntries(setPcsEntries, () => setPcsEntries([])), [])
@@ -233,6 +240,16 @@ export default function MembershipPipelineWidget({ canCaring, canPastor, canFirs
                     {level === 'summary' && <span className="flex-shrink-0 text-xs font-semibold underline underline-offset-2 opacity-90 whitespace-nowrap">Full details ▾</span>}
                   </div>
                 )}
+                {/* The current stage's inline action, under its card (summary level). */}
+                {level === 'summary' && cur && (
+                  <div className="mt-2 cursor-default" onClick={(ev) => ev.stopPropagation()}>
+                    <MembershipStageQuickActions
+                      entry={e} stages={stages} cur={cur} application={application}
+                      canCaring={canCaring} canPastor={canPastor} canFirstLady={canFirstLady}
+                      onOpenStage={(key) => openStageInline(e.id, key)}
+                    />
+                  </div>
+                )}
                 {/* Level 2: full tracker. Clicks inside (incl. its portal modals,
                     which bubble through React) don't change the level. */}
                 {level === 'full' && (
@@ -240,7 +257,14 @@ export default function MembershipPipelineWidget({ canCaring, canPastor, canFirs
                     <MembershipPipelineTracker
                       entry={e} stages={stages} application={application} cellLeaderName={cg?.leader || ''}
                       canCaring={canCaring} canPastor={canPastor} canFirstLady={canFirstLady} by={by}
+                      initialOpenStageKey={autoOpenStage[e.id] || null}
                     />
+                    {cur?.key === 'applicationSubmitted' && (
+                      <MembershipStageQuickActions
+                        entry={e} stages={stages} cur={cur} application={application} linkOnly
+                        canCaring={canCaring} canPastor={canPastor} canFirstLady={canFirstLady}
+                      />
+                    )}
                     <MembershipHoldActions
                       entry={e} stageLabel={cur ? `Stage ${cur.n} of 8: ${cur.label}` : ''}
                       canHold={canHold} canCancel={canCancel} by={by}

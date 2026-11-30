@@ -21,8 +21,9 @@ const telHref = (phone) => {
   return `tel:${digits.length === 10 ? `+91${digits}` : digits}`
 }
 
-/** Focused review: who to call, the 3 questions, notes, submit. */
-function ReviewModal({ r, myName, uid, onClose }) {
+/** Focused review: who to call, the 3 questions, notes, submit. Also opened from the
+ *  Action Required popup (ActionRequiredModal). */
+export function CellLeaderReviewModal({ r, myName, uid, onClose }) {
   const [answers, setAnswers] = useState({})
   const [notes, setNotes] = useState('')
   const [busy, setBusy] = useState(false)
@@ -148,7 +149,7 @@ export default function CellLeaderApprovalRibbon({ uid, email, myName }) {
           </div>
         </div>
       ))}
-      {open && <ReviewModal r={open} myName={myName} uid={uid} onClose={() => setOpen(null)} />}
+      {open && <CellLeaderReviewModal r={open} myName={myName} uid={uid} onClose={() => setOpen(null)} />}
       {scheduling && (
         <ScheduleMeetingModal
           title={scheduling.schedule?.at ? 'Reschedule Call' : 'Schedule Call'}

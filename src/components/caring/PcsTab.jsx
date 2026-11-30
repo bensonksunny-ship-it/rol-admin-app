@@ -78,6 +78,7 @@ import BaptismEntryProgress from './BaptismEntryProgress'
 import { hasMembershipPipeline, resolveMembershipStages, isMembershipWithheld, membershipHoldRights } from '../../utils/membershipPipeline'
 import MembershipPipelineTracker from './MembershipPipelineTracker'
 import WithheldMembershipCard from './WithheldMembershipCard'
+import WithheldApplicationCard from './WithheldApplicationCard'
 import { MEMBERSHIP_DECISIONS } from '../../constants/membershipForm'
 import { openMembershipCertificate } from '../../utils/openMembershipCertificate'
 import { membershipCertificateData } from '../../utils/membershipCertificate'
@@ -1528,6 +1529,12 @@ export default function PcsTab({
                     </div>
                     {familyLinks('Linked Adult Child', adultKids.map(c => ({ key: c.id, name: c.name, pcsId: c.linkedChildMemberId })))}
                     {familyLinks(familyParents.length === 1 ? 'Parent' : 'Parents', familyParents.map(p => ({ key: p.pcsEntryId, name: p.name, pcsId: p.pcsEntryId })))}
+                    {!pcsExpandedLoading && (
+                      <div className="col-span-2 empty:hidden pt-2">
+                        <WithheldApplicationCard type="marriage" pcsEntryId={entry.id}
+                          canResume={membershipHoldRights(userProfile, { isFounder, isSeniorPastor, canCaring: !!canEdit }).canHold} />
+                      </div>
+                    )}
                     {canEdit && !isPendingDiscard && !pcsExpandedLoading && f.maritalStatus !== 'Married' && (
                       <div className="col-span-2 pt-2">
                         <button type="button" {...appTriggerGuard} onClick={() => openApplication(setPcsMarriageOpenFor)}
@@ -1714,6 +1721,12 @@ export default function PcsTab({
                                       : 'bg-violet-50 text-violet-700 border border-violet-200 hover:bg-violet-100'}`}>
                           {f.baptised === 'no' ? 'Baptism Application & QR' : '+ Baptism Application'}
                         </button>
+                      </div>
+                    )}
+                    {!pcsExpandedLoading && (
+                      <div className="col-span-2 empty:hidden pt-2">
+                        <WithheldApplicationCard type="dedication" pcsEntryId={entry.id}
+                          canResume={membershipHoldRights(userProfile, { isFounder, isSeniorPastor, canCaring: !!canEdit }).canHold} />
                       </div>
                     )}
                     {/* Baby Dedication — married members only (same check guards the modal) */}

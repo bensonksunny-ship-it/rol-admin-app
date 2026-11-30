@@ -43,7 +43,7 @@ function deskView(app, events) {
  * Marriage and Baby Dedication applications for Caring / the Senior Pastor to decide:
  * reviews and prints them, keeps office notes, requests missing information, marks
  * each one "Ready for approval", and sends new application links. Approving,
- * rejecting and linking to a Caring event stay with Caring (ApplicationsQueueCard),
+ * rejecting and linking to a Caring event stay with Caring (the application ribbons on My Workspace),
  * which shows the "Ready" mark set here.
  */
 export default function ApplicationsDesk({ canEdit, userProfile }) {

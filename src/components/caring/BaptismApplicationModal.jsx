@@ -136,15 +136,15 @@ export default function BaptismApplicationModal({ entry, prefill, userEmail, onC
 
   return createPortal(
     <div className="fixed inset-0 z-[80] bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
-      <div className="w-full sm:max-w-[560px] max-h-[92vh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl" onClick={e => e.stopPropagation()}>
-        <div className="sticky top-0 bg-[#1e3a5f] text-white px-5 py-4 flex items-center gap-3">
+      <div className="w-full sm:max-w-3xl lg:max-w-4xl max-h-[92vh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl" onClick={e => e.stopPropagation()}>
+        <div className="sticky top-0 bg-[#1e3a5f] text-white px-6 sm:px-8 py-4 flex items-center gap-3">
           <div className="flex-1 min-w-0">
             <p className="font-bold truncate">Baptism Application - {entry.name}</p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" className="w-9 h-9 rounded-full hover:bg-white/15 flex items-center justify-center text-lg">×</button>
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="p-6 sm:p-8 space-y-5">
           {(apps === null || (!app && creating)) ? (
             <p className="text-sm text-slate-400 text-center py-6">{apps === null ? 'Loading…' : 'Preparing the QR code…'}</p>
           ) : !app ? (
@@ -193,7 +193,7 @@ export default function BaptismApplicationModal({ entry, prefill, userEmail, onC
               )}
 
               {app.status === 'submitted' && (
-                <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
+                <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 divide-y divide-slate-200/70">
                   <div className="flex items-center gap-3 p-3">
                     {app.photoDataUrl && <img src={app.photoDataUrl} alt="" className="w-12 h-14 object-cover rounded border border-slate-200" />}
                     <div className="min-w-0">
@@ -201,9 +201,9 @@ export default function BaptismApplicationModal({ entry, prefill, userEmail, onC
                       <p className="text-xs text-slate-400">Fields marked “new” were filled by the applicant.</p>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-2 p-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 p-4">
                     {fields.map(f => (
-                      <div key={f.key} className={`min-w-0 ${f.wide ? 'col-span-2' : ''}`}>
+                      <div key={f.key} className={`min-w-0 rounded-xl bg-white border border-slate-200/80 px-3 py-2 ${f.wide ? 'sm:col-span-2 md:col-span-3' : ''}`}>
                         <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
                           {f.label}{hasValue(app.applicant?.[f.key]) && <span className="ml-1 text-emerald-600">new</span>}
                         </p>
@@ -220,7 +220,7 @@ export default function BaptismApplicationModal({ entry, prefill, userEmail, onC
 
               {/* Formal Batch No. + Serial No. → Form ID "B-<batch> / <serial>" — office
                   processing, so only once the applicant has submitted. */}
-              {app.status === 'submitted' && <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+              {app.status === 'submitted' && <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-2">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Assign Batch &amp; Serial No.</p>
                 {(hasValue(app.applicant?.preferredBatchDate) || hasValue(app.applicant?.baptismPlace)) && (
                   <p className="text-xs text-slate-500">
@@ -255,7 +255,7 @@ export default function BaptismApplicationModal({ entry, prefill, userEmail, onC
                 }} className="px-4 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold disabled:opacity-60">{savingNotes ? 'Saving…' : 'Save notes'}</button>
               )}
 
-              <div className="flex flex-wrap gap-2 pt-1">
+              <div className="flex flex-wrap gap-3 pt-4 border-t border-slate-200/80">
                 <button type="button" onClick={() => openBaptismFormPrint({ ...app, officeNotes: notes })} className="flex-1 min-h-[44px] rounded-xl bg-[#1e3a5f] text-white text-sm font-bold">
                   Print / Export PDF
                 </button>

@@ -21,13 +21,21 @@ export const BAPTISM_STAGES = [
 const SUBMITTED = ['submitted', 'info_requested', 'approved']
 
 /** Best attempt, re-scored from its stored answers (never trusts a stored score). */
+// exam.manualPass = { by, at } — Caring marked it passed by hand (e.g. an oral or
+// paper exam) from the Baptism Applications ribbon on My Workspace.
 export function baptismExamResult(app) {
   const attempts = Array.isArray(app?.exam?.attempts) ? app.exam.attempts : []
-  if (!attempts.length) return null
+  const manual = app?.exam?.manualPass?.at ? app.exam.manualPass : null
+  if (!attempts.length) {
+    return manual ? { attempts: 0, best: { score: '—', total: '—', answers: {} }, passed: true, passedAt: manual.at, manual } : null
+  }
   const scored = attempts.map((a) => ({ ...a, ...scoreBaptismExam(a.answers) }))
   const best = scored.reduce((b, a) => (a.score > b.score ? a : b), scored[0])
   const firstPass = scored.find((a) => a.passed) || null
-  return { attempts: scored.length, best, passed: !!firstPass, passedAt: firstPass?.at || '' }
+  return {
+    attempts: scored.length, best, passed: !!firstPass || !!manual,
+    passedAt: firstPass?.at || manual?.at || '', manual: firstPass ? null : manual,
+  }
 }
 
 /**
@@ -52,7 +60,9 @@ export function resolveBaptismStages(app) {
     : notReady ? { state: 'blocked', note: `Not ready yet${signoff.notes ? `: ${signoff.notes}` : ''}` }
     : req?.status === 'Requested' ? { state: 'current', note: `Sent to ${req.recipientName || req.cellLeaderName || 'the cell leader'}` }
     : { state: 'current', note: 'Cell leader not notified yet' }
-  const examStage = exam?.passed
+  const examStage = exam?.manual
+    ? { state: 'done', note: `Marked passed${exam.manual.by ? ` by ${exam.manual.by}` : ''}` }
+    : exam?.passed
     ? { state: 'done', note: `Passed ${exam.best.score}/${exam.best.total}` }
     : !cellDone ? { state: 'waiting', note: '' }
     : exam ? { state: 'current', note: `Best ${exam.best.score}/${exam.best.total} · ${exam.attempts} attempt${exam.attempts === 1 ? '' : 's'}` }

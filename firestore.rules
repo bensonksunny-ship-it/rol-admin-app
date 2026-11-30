@@ -133,7 +133,8 @@ service cloud.firestore {
     // check runs first, so for everyone else this is a single hasAny.
     function isCaringAssistantOnly() {
       return isSignedIn()
-        && userPositions().hasAny([{'department': 'Caring', 'position': 'Caring Assistant'}])
+        && userPositions().hasAny([{'department': 'Caring', 'position': 'Caring Assistant'},
+                                 {'department': 'Caring', 'position': 'Associate'}])
         && !userPositions().hasAny([
              {'department': 'Caring', 'position': 'Director'},
              {'department': 'Caring', 'position': 'Coordinator'},
@@ -906,6 +907,13 @@ service cloud.firestore {
             && request.resource.data.declarationAccepted == true
             && request.resource.data.diff(resource.data).affectedKeys()
                  .hasOnly(['applicant', 'photoDataUrl', 'signatureDataUrl', 'declarationAccepted', 'status', 'submittedAt']));
+      // Marriage Applications ribbon → Withhold / Continue (only the withheld fields)
+      // and Cancel: Senior Pastor, First Lady, SP Office (Caring + Founder above).
+      allow update: if isSignedIn()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['withheld', 'withheldAt', 'withheldBy', 'withheldReason', 'withheldStage'])
+        && (getUserRole() == 'Senior Pastor' || canAccessDept('First Lady') || isSpOffice());
+      allow delete: if isSignedIn() && (getUserRole() == 'Senior Pastor' || canAccessDept('First Lady') || isSpOffice());
     }
 
     // Membership applications — same token model as baptism_applications above: the
@@ -990,6 +998,13 @@ service cloud.firestore {
             && (request.resource.data.isSurpriseName == false || request.resource.data.childName == '')
             && request.resource.data.diff(resource.data).affectedKeys()
                  .hasOnly(['applicant', 'isSurpriseName', 'publicDisplayName', 'childName', 'status', 'submittedAt']));
+      // Dedication Applications ribbon → Withhold / Continue (only the withheld fields)
+      // and Cancel: Senior Pastor, First Lady, SP Office (Caring + Founder above).
+      allow update: if isSignedIn()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['withheld', 'withheldAt', 'withheldBy', 'withheldReason', 'withheldStage'])
+        && (getUserRole() == 'Senior Pastor' || canAccessDept('First Lady') || isSpOffice());
+      allow delete: if isSignedIn() && (getUserRole() == 'Senior Pastor' || canAccessDept('First Lady') || isSpOffice());
     }
 
     // The confidential name of a surprise dedication. Written once by the parents'

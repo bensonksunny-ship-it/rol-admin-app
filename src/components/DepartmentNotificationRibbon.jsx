@@ -3,6 +3,10 @@ import { createPortal } from 'react-dom'
 import { CalendarDays, ChevronDown, Clock, X } from 'lucide-react'
 import { RIBBON_BAR, RIBBON_CATEGORY_TONE, ribbonTone } from '../constants/ribbon'
 import useRibbonState from '../hooks/useRibbonState'
+import { requestAutoPopup, cancelAutoPopup, releaseAutoPopup } from '../utils/autoPopupQueue'
+
+// autoOpenKeys already opened on this page load (when sessionStorage is unavailable).
+const autoOpenedThisLoad = new Set()
 
 const CARD_TONES = {
   sky: 'bg-sky-50 border-sky-200 text-sky-900',
@@ -27,7 +31,9 @@ const isBlue = (a, category) => RIBBON_CATEGORY_TONE[a.category || category] ===
 // The alert cards + quick actions — shown inline under the bar on a department page,
 // or inside the popup when the ribbon is used with `asModal` (My Workspace).
 // onAction runs after an action's own handler (the popup uses it to close itself).
-function AlertCards({ alerts, onAction, onSnooze }) {
+// a.panel({ close }) — optional inline content under the title (e.g. the D-Light
+// consult list with its own controls); it replaces the name chips (a.items).
+function AlertCards({ alerts, onAction, onSnooze, onClose }) {
   return (
     <div className={`p-3 grid gap-3 ${alerts.length > 1 ? 'sm:grid-cols-2' : ''}`}>
       {alerts.map((a) => (
@@ -40,7 +46,8 @@ function AlertCards({ alerts, onAction, onSnooze }) {
             </span>
           )}
           {a.detail && <p className="text-xs opacity-80 mt-0.5 break-words">{a.detail}</p>}
-          {a.items?.length > 0 && (
+          {a.panel && a.panel({ close: onClose || (() => {}) })}
+          {!a.panel && a.items?.length > 0 && (
             <ul className="mt-2 flex flex-wrap gap-1.5">
               {a.items.slice(0, 8).map((it) => (
                 <li key={it} className="text-xs px-2 py-0.5 rounded-full bg-white/80 border border-black/5">{it}</li>
@@ -133,11 +140,27 @@ export default function DepartmentNotificationRibbon({ alerts, storageKey, depar
  * departments' ribbons stack and inline expansion would push the rest of the
  * page around).
  */
-function AlertRibbon({ icon: Icon, departmentName, alerts, storageKey, category, onSnooze, asModal = false }) {
+function AlertRibbon({ icon: Icon, departmentName, alerts, storageKey, category, onSnooze, asModal = false, autoOpenKey = '', autoOpenPriority = 0 }) {
   const tone = ribbonTone(category)
   const key = `rol.deptRibbon.open.${storageKey || departmentName || 'dept'}`
   const [open, setOpenState] = useState(() => (asModal ? false : readOpen(key)))
   const setOpen = (v) => { setOpenState(v); if (!asModal) writeOpen(key, v) }
+
+  // autoOpenKey (popup variant only): open this popup by itself right after landing on
+  // My Workspace, once per session (sessionStorage key = autoOpenKey), queued with the
+  // workspace's other auto-popups so they never stack. Clicking the ribbon re-opens it.
+  useEffect(() => {
+    if (!asModal || !autoOpenKey || autoOpenedThisLoad.has(autoOpenKey)) return undefined
+    try { if (sessionStorage.getItem(autoOpenKey)) return undefined } catch { /* per-load flag applies */ }
+    const id = autoOpenKey
+    requestAutoPopup(id, autoOpenPriority, () => {
+      autoOpenedThisLoad.add(id)
+      try { sessionStorage.setItem(id, '1') } catch { /* per-load flag applies */ }
+      setOpenState(true)
+    })
+    return () => { cancelAutoPopup(id); releaseAutoPopup(id) }
+  }, [asModal, autoOpenKey, autoOpenPriority])
+  useEffect(() => { if (!open && autoOpenKey) releaseAutoPopup(autoOpenKey) }, [open, autoOpenKey])
 
   useEffect(() => {
     if (!asModal || !open) return undefined
@@ -222,7 +245,7 @@ function AlertRibbon({ icon: Icon, departmentName, alerts, storageKey, category,
               </button>
             </div>
             <div className="overflow-y-auto">
-              <AlertCards alerts={alerts} onAction={close} onSnooze={onSnooze} />
+              <AlertCards alerts={alerts} onAction={close} onSnooze={onSnooze} onClose={close} />
             </div>
           </div>
         </div>,

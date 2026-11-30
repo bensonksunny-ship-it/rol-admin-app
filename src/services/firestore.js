@@ -4197,6 +4197,13 @@ export async function getPCSEntries() {
   return snap.docs.map(mapPCSDoc).filter(e => e.status !== 'inactive')
 }
 
+/** One PCS entry by id, or null (e.g. "Open PCS profile" from an application ribbon). */
+export async function getPCSEntryById(id) {
+  if (!db || !id) return null
+  const snap = await getDoc(doc(db, CARING_PCS_COLLECTION, id))
+  return snap.exists() ? mapPCSDoc(snap) : null
+}
+
 // Lightweight lookup readable by any signed-in user (no sensitive PCS data)
 export async function getPCSLookup() {
   if (!db) return []
@@ -8843,48 +8850,57 @@ export async function deleteBaptismApplication(token) {
   await deleteDoc(doc(db, BAPTISM_APPLICATIONS, token))
 }
 
-// ── Withhold / Continue / Delete (Baptism Applications ribbon) ───────────────
-// Withhold flags the application (withheld: true — status and every stage kept),
-// so subscribeApplicationsByStatus leaves it out of every list, ribbon and bell,
-// and moves its open cell leader sign-off ribbon to 'withheld'. Continue (on the
-// PCS profile) undoes both. Delete removes it for good and closes its notifications.
-async function baptismNotifications(appId) {
-  const snap = await getDocs(query(collection(db, 'workspace_notifications'), where('applicationId', '==', appId)))
-  return snap.docs.filter((d) => d.data().type === 'baptism_cell_signoff')
+// ── Withhold / Continue / Cancel (Baptism, Dedication, Marriage ribbons) ─────
+// Same behaviour as the Membership Onboarding Pipeline's hold actions, for any
+// application type in APPLICATION_COLLECTIONS. Withhold flags the application
+// (withheld: true — status and every stage kept), so subscribeApplicationsByStatus
+// leaves it out of every list, ribbon and bell, and moves its open workspace
+// notifications (e.g. the baptism cell leader sign-off) to 'withheld'. Continue (on
+// the PCS profile) undoes both. Cancel deletes it for good and closes its notifications.
+async function applicationNotifications(appId) {
+  const snap = await getDocs(query(collection(db, WORKSPACE_NOTIFICATIONS), where('applicationId', '==', appId)))
+  return snap.docs
 }
 
-export async function withholdBaptismApplication(app, { by = '', reason = '', stageLabel = '' } = {}) {
-  if (!db || !app?.id) return
+export async function withholdApplication(type, app, { by = '', reason = '', stageLabel = '' } = {}) {
+  const cfg = APPLICATION_COLLECTIONS[type]
+  if (!db || !cfg || !app?.id) return
   const at = nowIso()
-  await updateDoc(doc(db, BAPTISM_APPLICATIONS, app.id), {
+  await updateDoc(doc(db, cfg[0], app.id), {
     withheld: true, withheldAt: at, withheldBy: by || 'unknown',
     withheldReason: String(reason || '').trim(), withheldStage: stageLabel || '',
   })
-  const notifs = await baptismNotifications(app.id)
-  await Promise.all(notifs.filter((d) => d.data().status === 'pending').map((d) =>
-    updateDoc(d.ref, { status: 'withheld', withheldFrom: 'pending', withheldAt: at })
-      .catch((e) => console.error('withhold baptism notification:', e))))
+  const notifs = await applicationNotifications(app.id)
+  await Promise.all(notifs.filter((d) => ['pending', 'accepted'].includes(d.data().status)).map((d) =>
+    updateDoc(d.ref, { status: 'withheld', withheldFrom: d.data().status, withheldAt: at })
+      .catch((e) => console.error(`withhold ${type} notification:`, e))))
 }
 
-export async function resumeBaptismApplication(app) {
-  if (!db || !app?.id) return
-  await updateDoc(doc(db, BAPTISM_APPLICATIONS, app.id), {
+export async function resumeApplication(type, app) {
+  const cfg = APPLICATION_COLLECTIONS[type]
+  if (!db || !cfg || !app?.id) return
+  await updateDoc(doc(db, cfg[0], app.id), {
     withheld: false, withheldAt: '', withheldBy: '', withheldReason: '', withheldStage: '',
   })
-  const notifs = await baptismNotifications(app.id)
+  const notifs = await applicationNotifications(app.id)
   await Promise.all(notifs.filter((d) => d.data().status === 'withheld').map((d) =>
     updateDoc(d.ref, { status: d.data().withheldFrom || 'pending', withheldFrom: deleteField(), withheldAt: deleteField() })
-      .catch((e) => console.error('resume baptism notification:', e))))
+      .catch((e) => console.error(`resume ${type} notification:`, e))))
 }
 
-export async function deleteBaptismApplicationFully(app) {
-  if (!db || !app?.id) return
-  const notifs = await baptismNotifications(app.id)
-  await Promise.all(notifs.filter((d) => ['pending', 'withheld'].includes(d.data().status)).map((d) =>
+export async function cancelApplication(type, app) {
+  const cfg = APPLICATION_COLLECTIONS[type]
+  if (!db || !cfg || !app?.id) return
+  const notifs = await applicationNotifications(app.id)
+  await Promise.all(notifs.filter((d) => ['pending', 'accepted', 'withheld'].includes(d.data().status)).map((d) =>
     updateDoc(d.ref, { status: 'cancelled', respondedAt: nowIso() })
-      .catch((e) => console.error('cancel baptism notification:', e))))
-  await deleteDoc(doc(db, BAPTISM_APPLICATIONS, app.id))
+      .catch((e) => console.error(`cancel ${type} notification:`, e))))
+  await deleteDoc(doc(db, cfg[0], app.id))
 }
+
+export const withholdBaptismApplication = (app, opts) => withholdApplication('baptism', app, opts)
+export const resumeBaptismApplication = (app) => resumeApplication('baptism', app)
+export const deleteBaptismApplicationFully = (app) => cancelApplication('baptism', app)
 
 // ── Baptism Stage 2: Cell Leader sign-off ────────────────────────────────────
 // Caring presses "Notify Cell Leader" on a submitted application: the cell's leader
@@ -8993,6 +9009,59 @@ export async function extendBaptismExam(token) {
   if (!db || !token) return
   await updateDoc(doc(db, BAPTISM_APPLICATIONS, token), {
     examOpenUntil: Timestamp.fromDate(new Date(Date.now() + BAPTISM_EXAM_DAYS * 24 * 60 * 60 * 1000)),
+  })
+}
+
+// ── Inline stage actions (My Workspace → Baptism Applications ribbon) ────────
+// components/workspace/BaptismStageActions.jsx. Caring-only writes (caringAppUpdate).
+
+/** Stage 1: the form was filled on paper / in person — mark it submitted by hand. */
+export async function markBaptismApplicationSubmitted(app, { by = '' } = {}) {
+  if (!db || !app?.id) throw new Error('Missing application')
+  await updateDoc(doc(db, BAPTISM_APPLICATIONS, app.id), {
+    status: 'submitted', submittedAt: Timestamp.now(), submittedManuallyBy: by || 'Caring',
+  })
+}
+
+/** Stage 1: an expired application link is opened again for BAPTISM_LINK_DAYS. */
+export async function extendBaptismApplicationLink(token) {
+  if (!db || !token) return
+  await updateDoc(doc(db, BAPTISM_APPLICATIONS, token), {
+    expiresAt: Timestamp.fromDate(new Date(Date.now() + BAPTISM_LINK_DAYS * 24 * 60 * 60 * 1000)),
+  })
+}
+
+/**
+ * Stage 2: Caring records the cell leader's sign-off on their behalf (they confirmed
+ * by phone / in person). Same result as the leader's own "ready" answer — Stage 2
+ * done, the exam opens — and their pending ribbon is closed.
+ */
+export async function recordBaptismCellSignoffByStaff(app, { by = '' } = {}) {
+  if (!db || !app?.id) throw new Error('Missing application')
+  const at = nowIso()
+  const req = app.cellLeaderRequest || {}
+  const leader = req.recipientName || req.cellLeaderName || ''
+  await updateDoc(doc(db, BAPTISM_APPLICATIONS, app.id), {
+    cellLeaderSignoff: {
+      status: 'completed', at, by: leader || by || 'Cell Leader', uid: '',
+      checks: {}, notes: `Recorded by ${by || 'Caring'}`, recordedBy: by || '',
+    },
+    ...(req.status ? { 'cellLeaderRequest.status': 'Completed', 'cellLeaderRequest.respondedAt': at } : {}),
+    examOpenUntil: Timestamp.fromDate(new Date(Date.now() + BAPTISM_EXAM_DAYS * 24 * 60 * 60 * 1000)),
+  })
+  if (req.notificationId && req.status === 'Requested') {
+    await updateDoc(doc(db, WORKSPACE_NOTIFICATIONS, req.notificationId), {
+      status: 'completed', respondedAt: at, respondedBy: by || '', responseNote: 'Recorded by Caring',
+    }).catch((e) => console.error('close baptism sign-off ribbon:', e))
+  }
+}
+
+/** Stage 3: Caring marks the MCQ exam passed by hand (attempts are kept). */
+export async function markBaptismExamPassed(app, { by = '' } = {}) {
+  if (!db || !app?.id) throw new Error('Missing application')
+  await updateDoc(doc(db, BAPTISM_APPLICATIONS, app.id), {
+    'exam.manualPass': { by: by || 'Caring', at: nowIso() },
+    'exam.passed': true,
   })
 }
 

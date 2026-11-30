@@ -580,33 +580,29 @@ export default function ExpensePage({ controlledMonth, onMonthChange } = {}) {
   // The single save action for the whole card: persists new draft rows AND any
   // "Entered" rows currently unlocked for inline editing, together, in one click —
   // there is no separate top "Save Changes" button any more.
-  async function handleSaveRows(dept, { force = false } = {}) {
+  async function handleSaveRows(dept) {
     const fillable = getDeptState(dept).newRows
       .filter(r => r.date || r.item || r.billNo || r.amount)
     const editFillable = getDeptState(dept).editRows
     if (!fillable.length && !editFillable.length) return
 
-    // Block the save (and the auto-collapse) behind an explicit confirmation whenever
-    // a row's own date falls outside the sheet month it's about to be saved under —
-    // the entry still gets anchored to this sheet either way (see the
-    // createFinanceExpense call below), this just makes sure that's a deliberate choice
-    // rather than something the user only notices after the card has already collapsed.
-    if (!force) {
-      const isMismatched = (dateStr) => {
-        const parsed = parseFlexibleDate(dateStr)
-        if (!parsed) return false
-        const [ry, rm] = parsed.split('-').map(Number)
-        return ry !== activeMonth.getFullYear() || (rm - 1) !== activeMonth.getMonth()
-      }
-      const mismatched = [
-        ...fillable.filter(r => !r.savedId && isMismatched(r.date)),
-        ...editFillable.filter(r => isMismatched(r.date)),
-      ]
-      if (mismatched.length > 0) {
-        const exampleDate = toDisplayDate(parseFlexibleDate(mismatched[0].date))
-        setSaveWarning({ dept, count: mismatched.length, exampleDate })
-        return
-      }
+    // Strict month check: nothing is saved while any row (new, already-saved draft, or
+    // an unlocked "Entered" row) is dated outside the sheet month being viewed. The
+    // "Cannot Save Rows" dialog only offers "Fix Dates" — there is no bypass.
+    const isMismatched = (dateStr) => {
+      const parsed = parseFlexibleDate(dateStr)
+      if (!parsed) return false
+      const [ry, rm] = parsed.split('-').map(Number)
+      return ry !== activeMonth.getFullYear() || (rm - 1) !== activeMonth.getMonth()
+    }
+    const mismatched = [
+      ...fillable.filter(r => isMismatched(r.date)),
+      ...editFillable.filter(r => isMismatched(r.date)),
+    ]
+    if (mismatched.length > 0) {
+      const exampleDate = toDisplayDate(parseFlexibleDate(mismatched[0].date))
+      setSaveWarning({ dept, count: mismatched.length, exampleDate })
+      return
     }
 
     updateDeptState(dept, () => ({ savingRows: true, rowsError: '' }))
@@ -660,10 +656,9 @@ export default function ExpensePage({ controlledMonth, onMonthChange } = {}) {
       editRows: current.editRows.filter(r => editFailedIds.has(r.id)),
     }))
     // Collapse the card back to its compact tile once everything saved cleanly.
-    // If any row failed, or this save went through "Save Anyway" past a date-mismatch
-    // warning, stay expanded so the error message / the newly red-highlighted rows
-    // stay visible instead of being hidden behind a collapsed tile.
-    if (failed === 0 && imported > 0 && !force) {
+    // If any row failed, stay expanded so the error message stays visible instead of
+    // being hidden behind a collapsed tile.
+    if (failed === 0 && imported > 0) {
       setExpandedDepts([])
     }
   }
@@ -836,9 +831,8 @@ export default function ExpensePage({ controlledMonth, onMonthChange } = {}) {
         </div>
       )}
 
-      {/* Date-mismatch warning — blocks "Save rows" until the user explicitly picks
-          "Fix Dates" (cancel, keep the card open to edit) or "Save Anyway" (save,
-          entries stay anchored to this sheet and get the usual red highlight). */}
+      {/* Date-mismatch warning — "Save rows" is refused while any row is dated outside
+          this month. Only "Fix Dates" (close, keep the card open to edit) is offered. */}
       {saveWarning && createPortal(
         <div data-row-menu-overlay="true" className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/40 px-4">
           <div className="bg-white rounded-xl shadow-xl max-w-sm w-full p-5 space-y-3">
@@ -846,23 +840,17 @@ export default function ExpensePage({ controlledMonth, onMonthChange } = {}) {
             <p className="text-sm text-slate-600">
               {saveWarning.count} {saveWarning.count === 1 ? 'entry is' : 'entries are'} dated outside {format(activeMonth, 'MMMM yyyy')}
               {saveWarning.exampleDate && <> (e.g. {saveWarning.exampleDate})</>}.
-              Please correct the date{saveWarning.count === 1 ? '' : 's'} before saving, or choose "Save Anyway" to keep{saveWarning.count === 1 ? ' it' : ' them'} on this
-              sheet — you can move {saveWarning.count === 1 ? 'it' : 'them'} to the right month afterward using "↷ Move" in the Entered list above.
+              Change the date{saveWarning.count === 1 ? '' : 's'} to {format(activeMonth, 'MMMM yyyy')} to save — or enter
+              {saveWarning.count === 1 ? ' it' : ' them'} on {saveWarning.count === 1 ? 'its' : 'their'} own month's sheet. Nothing was saved.
             </p>
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
+                autoFocus
                 onClick={() => setSaveWarning(null)}
-                className="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-600 text-xs font-semibold hover:border-slate-300 transition-colors"
-              >
-                Fix Dates
-              </button>
-              <button
-                type="button"
-                onClick={() => { const dept = saveWarning.dept; setSaveWarning(null); handleSaveRows(dept, { force: true }) }}
                 className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition-colors"
               >
-                Save Anyway
+                Fix Dates
               </button>
             </div>
           </div>

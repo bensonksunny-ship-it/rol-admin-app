@@ -132,6 +132,7 @@ export default function useActionNotifications(userProfile, isFounder, uid) {
         id: inv.id,
         inviteId: inv.id,
         type: 'pcs_fill',
+        personName: inv.personName || '',
         department: 'Cell',
         title: 'Profile Fill Request',
         body: `Fill profile for ${inv.personName || 'a member'}`,
@@ -156,6 +157,7 @@ export default function useActionNotifications(userProfile, isFounder, uid) {
       setPcsRemovalNotifications(notices.filter((r) => r.status === 'pending').map((r) => ({
         id: r.id,
         type: 'pcs_removed',
+        personName: r.personName || '',
         department: 'Cell',
         cellId: r.cellId,
         title: `Member Removed from PCS: ${r.personName || 'a member'}`,
@@ -180,6 +182,7 @@ export default function useActionNotifications(userProfile, isFounder, uid) {
       setVisitorProposalNotifications(proposals.map((p) => ({
         id: p.id,
         type: 'visitor_proposal',
+        personName: p.visitorName || '',
         department: 'D Light',
         title: 'New Visitor to Register',
         body: `${p.visitorName || 'Someone'} was flagged for D-Light registration`,
@@ -207,6 +210,7 @@ export default function useActionNotifications(userProfile, isFounder, uid) {
       setDlightConsultNotifications(consults.filter((t) => t.status !== 'Responded').map((t) => ({
         id: t.id,
         type: 'dlight_consult',
+        personName: t.consultPersonName || '',
         department: 'D Light',
         title: 'Pending Consultation',
         body: `${t.consultPersonName || 'Someone'} needs a cell placement recommendation`,
@@ -224,11 +228,15 @@ export default function useActionNotifications(userProfile, isFounder, uid) {
     })
   }, [userProfile, isFounder])
 
-  // Cell: D-Light's responses to consult requests this Director sent — the reverse
-  // direction, filtered to 'Responded' so it only fires once there's a recommendation.
+  // Cell Placement Recommendations: D-Light's responses to Cell Director consult
+  // requests, filtered to 'Responded' so it only fires once there's a recommendation.
+  // Scoped to D-Light (and the Cell Director who asked and does the assigning) —
+  // deliberately NOT the Founder (Nov 2026, user's call): it isn't a Founder action,
+  // so it stays out of the Founder's bell and "People Waiting for Your Action" count.
   useEffect(() => {
-    const canSeeCell = isFounder || isCellDirectorInPositions(userProfile)
-    if (!canSeeCell) return
+    const canSeeRecommendations = isDepartmentDirectorInPositions(userProfile, 'D Light')
+      || isCellDirectorInPositions(userProfile)
+    if (!canSeeRecommendations) { setConsultResponseNotifications([]); return }
     return subscribeCellDlightConsultTasks((consults) => {
       setConsultResponseNotifications(
         consults
@@ -242,6 +250,7 @@ export default function useActionNotifications(userProfile, isFounder, uid) {
             legacyId: t.id,
             consultTaskId: t.id,
             type: 'consult_response',
+            personName: t.consultPersonName || '',
             department: 'Cell',
             title: 'D-Light Recommendation',
             body: `${t.consultPersonName || 'Someone'}: ${t.recommendation || 'D-Light responded to your request'}`,
@@ -300,6 +309,7 @@ export default function useActionNotifications(userProfile, isFounder, uid) {
       setApprovalNotifications(rows.filter((a) => a.type === 'pcs_discard').map((a) => ({
         id: a.id,
         type: 'pcs_discard_approval',
+        personName: a.memberName || '',
         department: 'Caring',
         title: 'PCS Discard Request',
         body: `${a.requestedBy || 'Caring'} asks to discard ${a.memberName || 'a PCS profile'}${a.reason ? `: ${a.reason}` : ''}`,
@@ -418,6 +428,7 @@ export default function useActionNotifications(userProfile, isFounder, uid) {
     const publish = () => setApplicationReviewNotifications(APPLICATION_TYPE_KEYS.flatMap((type) => (byType[type] || []).filter(needsOfficePrep).map((app) => ({
       id: `application_review:${type}:${app.id}`,
       type: 'application_review',
+      personName: APPLICATION_TYPES[type].title(app) || '',
       appType: type,
       appId: app.id,
       department: 'SP Office',

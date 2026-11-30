@@ -2939,7 +2939,7 @@ export default function DepartmentHub() {
               {/* ── Caring Hub ── */}
               {slug === 'caring' && (
                 <div className="space-y-4">
-                  {/* "Applications & Form Requests" moved to My Workspace (ApplicationsReviewWorkspace). */}
+                  {/* Approve / Reject / Link to event: inside the application ribbons on My Workspace. */}
                   {loadingPCS ? (
                     <div className="py-10 text-center text-slate-400 text-sm">Loading insights…</div>
                   ) : (() => {

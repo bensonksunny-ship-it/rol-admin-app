@@ -107,3 +107,43 @@ export function dedupeTasks(tasks, hiddenIds = null) {
     return { ...representative, mergedTaskIds: items.map((i) => i.id), occurrenceCount: items.length }
   })
 }
+
+export const todoPersonOf = (t) => t.consultPersonName || t.memberName || t.pcsPersonName || ''
+
+// Actionable To-Do kinds (shared by TodoAlertRibbons and the Action Required popup), each folded into one yellow ribbon ("7 cell assignment
+// inputs pending") — one task reads as its own title. Anything else on the To-Do
+// List shares the last, catch-all ribbon.
+export const TODO_KINDS = [
+  {
+    key: 'cellAssignConsult',
+    match: (t) => t.cellAssignConsult || t.taskType === 'cellAssignConsult',
+    dept: 'D Light',
+    one: (t) => `Cell assignment input needed: ${todoPersonOf(t) || t.taskTitle}`,
+    many: (n) => `${n} cell assignment inputs pending`,
+    link: '/department/d-light?tab=summary&openConsults=1',
+  },
+  {
+    key: 'addToDLight',
+    match: (t) => t.taskType === 'addToDLight' || (t.pcsReferral && t.department === 'D Light'),
+    dept: 'D Light',
+    one: (t) => `Add ${todoPersonOf(t) || 'person'} to D-Light`,
+    many: (n) => `${n} people to add to D-Light`,
+    link: '/department/d-light?tab=visitorEntry&openPcsForward=1',
+  },
+  {
+    key: 'addToCellGroup',
+    match: (t) => t.taskType === 'addToCellGroup' || (t.pcsReferral && t.department === 'Cell'),
+    dept: 'Cell',
+    one: (t) => `Add ${todoPersonOf(t) || 'person'} to a cell group`,
+    many: (n) => `${n} people waiting for a cell group`,
+    link: '/department/cell?tab=summary&filter=unassigned',
+  },
+  {
+    key: 'other',
+    match: () => true,
+    dept: null,
+    one: (t) => t.taskTitle || t.title || 'To-Do item',
+    many: (n) => `${n} To-Do items pending`,
+    link: '/tasks',
+  },
+]

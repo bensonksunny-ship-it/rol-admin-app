@@ -4,49 +4,14 @@ import { CheckSquare } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { subscribeTasksForDepartments, markTaskCompleted } from '../../services/firestore'
 import { getDepartmentIcon } from '../../constants/departments'
-import { taskDeepLink, myTaskDepartmentNames, isTaskForViewer, isActiveTask, dedupeTasks, createdMs } from '../../utils/todoTasks'
+import { TODO_KINDS, todoPersonOf, taskDeepLink, myTaskDepartmentNames, isTaskForViewer, isActiveTask, dedupeTasks, createdMs } from '../../utils/todoTasks'
 import useRibbonState from '../../hooks/useRibbonState'
 import DepartmentNotificationRibbon from '../DepartmentNotificationRibbon'
+import ConsultPlacementPanel from './ConsultPlacementPanel'
+import AddToDLightPanel from './AddToDLightPanel'
 
-const personOf = (t) => t.consultPersonName || t.memberName || t.pcsPersonName || ''
-
-// Actionable To-Do kinds, each folded into one yellow ribbon ("7 cell assignment
-// inputs pending") — one task reads as its own title. Anything else on the To-Do
-// List shares the last, catch-all ribbon.
-const KINDS = [
-  {
-    key: 'cellAssignConsult',
-    match: (t) => t.cellAssignConsult || t.taskType === 'cellAssignConsult',
-    dept: 'D Light',
-    one: (t) => `Cell assignment input needed: ${personOf(t) || t.taskTitle}`,
-    many: (n) => `${n} cell assignment inputs pending`,
-    link: '/department/d-light?tab=summary&openConsults=1',
-  },
-  {
-    key: 'addToDLight',
-    match: (t) => t.taskType === 'addToDLight' || (t.pcsReferral && t.department === 'D Light'),
-    dept: 'D Light',
-    one: (t) => `Add ${personOf(t) || 'person'} to D-Light`,
-    many: (n) => `${n} people to add to D-Light`,
-    link: '/department/d-light?tab=visitorEntry&openPcsForward=1',
-  },
-  {
-    key: 'addToCellGroup',
-    match: (t) => t.taskType === 'addToCellGroup' || (t.pcsReferral && t.department === 'Cell'),
-    dept: 'Cell',
-    one: (t) => `Add ${personOf(t) || 'person'} to a cell group`,
-    many: (n) => `${n} people waiting for a cell group`,
-    link: '/department/cell?tab=summary&filter=unassigned',
-  },
-  {
-    key: 'other',
-    match: () => true,
-    dept: null,
-    one: (t) => t.taskTitle || t.title || 'To-Do item',
-    many: (n) => `${n} To-Do items pending`,
-    link: '/tasks',
-  },
-]
+const personOf = todoPersonOf
+const KINDS = TODO_KINDS
 
 /**
  * The To-Do List's actionable items as compact, half-width yellow ribbons on My
@@ -71,6 +36,7 @@ export default function TodoAlertRibbons() {
   )
 
   const uid = user?.uid
+  const myName = userProfile?.email || user?.email || ''
   const open = useMemo(
     () => dedupeTasks(
       tasks.filter((t) => isActiveTask(t) && isTaskForViewer(t, { uid, isFounder, userProfile })),
@@ -99,6 +65,36 @@ export default function TodoAlertRibbons() {
     const first = fresh[0]
     const go = (to) => () => navigate(to)
     const newest = Math.max(...fresh.map(createdMs))
+    // D-Light cell assignment consults are answered inside the popup (no redirect):
+    // the people are listed with a cell selector + note + "Recommend Cell" each.
+    // "Add to D-Light" works the same way: register each person (or dismiss) inline.
+    const Panel = kind.key === 'cellAssignConsult' ? ConsultPlacementPanel
+      : kind.key === 'addToDLight' ? AddToDLightPanel : null
+    if (Panel) {
+      groups.push({
+        kind,
+        alert: {
+          id: `todo-${kind.key}`,
+          category: 'general_alert',
+          kind: 'action',
+          tone: 'amber',
+          count: n,
+          title: n === 1 ? kind.one(first) : kind.many(n),
+          detail: kind.key === 'cellAssignConsult'
+            ? 'Recommend a cell for each person. It goes straight to the Cell Director.'
+            : 'Register each person as a D-Light visitor, then Caring can add them to PCS.',
+          panel: ({ close }) => (
+            <Panel
+              tasks={fresh} by={myName}
+              onSubmitted={(ids) => setDoneIds((prev) => new Set([...prev, ...ids]))}
+              onAllDone={close}
+            />
+          ),
+          actions: [],
+        },
+      })
+      return
+    }
     groups.push({
       kind,
       alert: {
@@ -135,6 +131,9 @@ export default function TodoAlertRibbons() {
           departmentName={kind.dept ? `${kind.dept} · To-Do` : 'To-Do'}
           storageKey="todo"
           alerts={[alert]}
+          // D-Light To-Do popups open by themselves right after landing, once per session.
+          autoOpenKey={kind.dept === 'D Light' && uid ? `autoPopup:${uid}:todo.${kind.key}` : ''}
+          autoOpenPriority={kind.key === 'addToDLight' ? 0 : 1}
         />
       ))}
     </div>

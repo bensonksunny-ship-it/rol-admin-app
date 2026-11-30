@@ -100,7 +100,7 @@ export default function MarriageApplicationModal({ entry, prefill, userEmail, on
 
   const kids = app?.applicant?.family?.children || []
   const row = (label, value) => (
-    <div className="min-w-0">
+    <div className="min-w-0 h-full rounded-xl bg-white border border-slate-200/80 px-3 py-2">
       <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">{label}</p>
       <p className="text-sm text-slate-800 break-words">{value || '—'}</p>
     </div>
@@ -108,13 +108,13 @@ export default function MarriageApplicationModal({ entry, prefill, userEmail, on
 
   return createPortal(
     <div className="fixed inset-0 z-[80] bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
-      <div className="w-full sm:max-w-[560px] max-h-[92vh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl" onClick={e => e.stopPropagation()}>
-        <div className="sticky top-0 bg-[#1e3a5f] text-white px-5 py-4 flex items-center gap-3">
+      <div className="w-full sm:max-w-3xl lg:max-w-4xl max-h-[92vh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl" onClick={e => e.stopPropagation()}>
+        <div className="sticky top-0 bg-[#1e3a5f] text-white px-6 sm:px-8 py-4 flex items-center gap-3">
           <p className="flex-1 min-w-0 font-bold truncate">Marriage Application - {entry.name}</p>
           <button type="button" onClick={onClose} aria-label="Close" className="w-9 h-9 rounded-full hover:bg-white/15 flex items-center justify-center text-lg">×</button>
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="p-6 sm:p-8 space-y-5">
           {(apps === null || (!app && creating)) ? (
             <p className="text-sm text-slate-400 text-center py-6">{apps === null ? 'Loading…' : 'Preparing the QR code…'}</p>
           ) : !app ? (
@@ -147,7 +147,7 @@ export default function MarriageApplicationModal({ entry, prefill, userEmail, on
               )}
 
               {app.status !== 'pending' && (
-                <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
+                <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 divide-y divide-slate-200/70">
                   <div className="flex items-center gap-3 p-3">
                     {app.photoDataUrl && <img src={app.photoDataUrl} alt="" className="w-12 h-14 object-cover rounded border border-slate-200" />}
                     <div className="min-w-0">
@@ -155,10 +155,10 @@ export default function MarriageApplicationModal({ entry, prefill, userEmail, on
                       <p className="text-xs text-slate-400">Decision: Caring Hub → Applications &amp; Form Requests.</p>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-2 p-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 p-4">
                     {row('Partner', marriagePartnerName(app))}
                     {MARRIAGE_PARTNER_FIELDS.map(f => <div key={f.key}>{row(f.label, show(app, f.key))}</div>)}
-                    {MARRIAGE_WEDDING_FIELDS.filter(f => hasValue(marriageFieldValue(app, f.key)) || f.required).map(f => <div key={f.key} className={f.wide ? 'col-span-2' : ''}>{row(f.label, show(app, f.key))}</div>)}
+                    {MARRIAGE_WEDDING_FIELDS.filter(f => hasValue(marriageFieldValue(app, f.key)) || f.required).map(f => <div key={f.key} className={f.wide ? 'sm:col-span-2 md:col-span-3' : ''}>{row(f.label, show(app, f.key))}</div>)}
                     {row("Father's Name", show(app, 'fatherName'))}
                     {row("Mother's Name", show(app, 'motherName'))}
                   </div>
@@ -186,7 +186,7 @@ export default function MarriageApplicationModal({ entry, prefill, userEmail, on
                 }} className="px-4 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold disabled:opacity-60">{savingNotes ? 'Saving…' : 'Save notes'}</button>
               )}
 
-              <div className="flex flex-wrap gap-2 pt-1">
+              <div className="flex flex-wrap gap-3 pt-4 border-t border-slate-200/80">
                 {(canDecide || app.status === 'pending') && <button type="button" onClick={withdraw} className="px-4 min-h-[44px] rounded-xl border border-red-200 text-red-600 text-sm font-semibold hover:bg-red-50">Withdraw</button>}
               </div>
               <button type="button" disabled={creating} onClick={startNew} className="text-xs font-semibold text-slate-500 hover:text-slate-700">{creating ? 'Creating…' : '+ New application'}</button>

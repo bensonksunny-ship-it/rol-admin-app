@@ -95,13 +95,13 @@ export default function DedicationApplicationModal({ entry, prefill, userEmail, 
   return createPortal(
     <div className="fixed inset-0 z-[80] bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label={`Baby dedication application — ${entry.name}`}
-        className="w-full sm:max-w-[560px] max-h-[92dvh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <div className="sticky top-0 z-10 bg-[#0f766e] text-white px-5 py-4 flex items-center gap-3">
+        className="w-full sm:max-w-3xl lg:max-w-4xl max-h-[92dvh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="sticky top-0 z-10 bg-[#0f766e] text-white px-6 sm:px-8 py-4 flex items-center gap-3">
           <p className="flex-1 min-w-0 font-bold truncate">Baby Dedication Application - {entry.name}</p>
           <button type="button" onClick={onClose} aria-label="Close" className="w-9 h-9 rounded-full hover:bg-white/15 flex items-center justify-center text-lg">×</button>
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="p-6 sm:p-8 space-y-5">
           {(apps === null || (!app && creating)) ? (
             <p className="text-sm text-slate-400 text-center py-6">{apps === null ? 'Loading…' : 'Preparing the QR code…'}</p>
           ) : !app ? (
@@ -135,7 +135,7 @@ export default function DedicationApplicationModal({ entry, prefill, userEmail, 
               )}
 
               {app.status === 'submitted' && (
-                <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
+                <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 divide-y divide-slate-200/70">
                   <div className="p-3">
                     <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Child</p>
                     <div className="flex flex-wrap items-center gap-2">
@@ -147,9 +147,9 @@ export default function DedicationApplicationModal({ entry, prefill, userEmail, 
                       {revealed && <span className="text-[10px] font-semibold text-violet-700">Visible only to you, until the service</span>}
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-2 p-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 p-4">
                     {[...DEDICATION_PARENT_FIELDS, ...DEDICATION_BABY_FIELDS].map((f) => (
-                      <div key={f.key} className={`min-w-0 ${f.wide ? 'col-span-2' : ''}`}>
+                      <div key={f.key} className={`min-w-0 rounded-xl bg-white border border-slate-200/80 px-3 py-2 ${f.wide ? 'sm:col-span-2 md:col-span-3' : ''}`}>
                         <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">{f.label}</p>
                         <p className="text-sm text-slate-800 break-words">{(f.type === 'date' ? fmt(dedicationFieldValue(app, f.key)) : dedicationFieldValue(app, f.key)) || '—'}</p>
                       </div>

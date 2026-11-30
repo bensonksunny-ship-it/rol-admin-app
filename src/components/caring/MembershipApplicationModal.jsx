@@ -123,8 +123,8 @@ export default function MembershipApplicationModal({ entry, prefill, userName, u
   return createPortal(
     <div className="fixed inset-0 z-[80] bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label={`Membership application — ${entry.name}`}
-        className="w-full sm:max-w-[600px] max-h-[92dvh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl" onClick={e => e.stopPropagation()}>
-        <div className="sticky top-0 z-10 bg-[#92400e] text-white px-5 py-4 flex items-center gap-3">
+        className="w-full sm:max-w-3xl lg:max-w-4xl max-h-[92dvh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl" onClick={e => e.stopPropagation()}>
+        <div className="sticky top-0 z-10 bg-[#92400e] text-white px-6 sm:px-8 py-4 flex items-center gap-3">
           <div className="flex-1 min-w-0">
             <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-amber-200">Membership Application</p>
             <p className="font-bold truncate">{entry.name}</p>
@@ -132,7 +132,7 @@ export default function MembershipApplicationModal({ entry, prefill, userName, u
           <button type="button" onClick={onClose} aria-label="Close" className="w-9 h-9 rounded-full hover:bg-white/15 flex items-center justify-center text-lg">×</button>
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="p-6 sm:p-8 space-y-5">
           {apps === null ? (
             <p className="text-sm text-slate-400 text-center py-6">Loading…</p>
           ) : (!app || showCreate) ? (
@@ -182,7 +182,7 @@ export default function MembershipApplicationModal({ entry, prefill, userName, u
               )}
 
               {app.status !== 'pending' && (
-                <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
+                <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 divide-y divide-slate-200/70">
                   <div className="flex items-center gap-3 p-3">
                     {app.photoDataUrl && <img src={app.photoDataUrl} alt="" className="w-12 h-14 object-cover rounded border border-slate-200" />}
                     <div className="min-w-0">
@@ -190,16 +190,16 @@ export default function MembershipApplicationModal({ entry, prefill, userName, u
                       <p className="text-xs text-slate-400">Fields marked “new” were filled in by the applicant.</p>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-2 p-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 p-4">
                     {[...MEMBERSHIP_PREFILL_FIELDS, ...MEMBERSHIP_APPLICANT_FIELDS].map(f => (
-                      <div key={f.key} className={`min-w-0 ${f.wide ? 'col-span-2' : ''}`}>
+                      <div key={f.key} className={`min-w-0 rounded-xl bg-white border border-slate-200/80 px-3 py-2 ${f.wide ? 'sm:col-span-2 md:col-span-3' : ''}`}>
                         <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
                           {f.label}{hasValue(app.applicant?.[f.key]) && <span className="ml-1 text-emerald-600">new</span>}
                         </p>
                         <p className="text-sm text-slate-800 break-words whitespace-pre-wrap">{(f.type === 'date' ? fmt(membershipFieldValue(app, f.key)) : membershipFieldValue(app, f.key)) || '—'}</p>
                       </div>
                     ))}
-                    <div className="col-span-2">
+                    <div className="rounded-xl bg-white border border-slate-200/80 px-3 py-2 sm:col-span-2 md:col-span-3">
                       <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Talents / Gifts</p>
                       <p className="text-sm text-slate-800">{talents.join(', ') || '—'}</p>
                     </div>
@@ -271,7 +271,7 @@ export default function MembershipApplicationModal({ entry, prefill, userName, u
                 </button>
               )}
 
-              <div className="flex flex-wrap gap-2 pt-1">
+              <div className="flex flex-wrap gap-3 pt-4 border-t border-slate-200/80">
                 <button type="button" onClick={() => openMembershipFormPrint({ ...app, officeNotes: notes }, { verification: entry.membershipPipeline?.stages?.verification })} className="flex-1 min-h-[44px] rounded-xl bg-[#1e3a5f] text-white text-sm font-bold">
                   Print / Export PDF
                 </button>

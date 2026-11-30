@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import {
-  ArrowRight, ArrowUpRight, SlidersHorizontal, Plus, Check, X, PenLine, CalendarCheck, Music2, FileText, ClipboardList, BarChart3,
+  ArrowUpRight, Plus, Check, X, PenLine, CalendarCheck, Music2, FileText, ClipboardList, BarChart3,
   HeartHandshake, CalendarDays, Users, History, CalendarClock, Banknote, Receipt, Contact, CalendarHeart,
   UserPlus, CheckSquare, BookUser,
 } from 'lucide-react'
@@ -118,11 +118,32 @@ function buildQuickMenuCatalog(userProfile, isFounder) {
   return groups
 }
 
+// Quick-action shortcut: a w-24 wrapper holding a larger tile box with only the
+// 2-letter monogram inside, and the full name below the box (outside its border),
+// wrapping onto more lines rather than being cut off.
+const TILE = 'group w-24 flex flex-col items-center outline-none'
+const TILE_BOX = 'h-14 w-16 flex items-center justify-center rounded-xl transition-all duration-200 ease-out group-hover:-translate-y-0.5 group-active:scale-[0.97] group-focus-visible:ring-2 group-focus-visible:ring-offset-2 group-focus-visible:ring-slate-400'
+const TILE_LABEL = 'mt-1.5 w-full text-[11px] leading-tight text-center font-medium text-slate-700 whitespace-normal break-words dark:text-slate-300'
+
+// Leading verbs dropped from 3+ word labels so the monogram names the thing
+// ("Submit Cell Report" → CR, "Assign Sunday Crew" → SC).
+const MONOGRAM_SKIP = new Set(['submit', 'record', 'assign', 'review', 'open', 'mark', 'view'])
+const MONOGRAM_STOP = new Set(['and', 'of', 'the', 'a', 'an', 'to', 'for'])
+
+/** Two key letters for a shortcut label: "Record Visitors" → RV, "Hub" → HU. */
+function monogram(label) {
+  let words = String(label || '').split(/[^A-Za-z0-9]+/).filter((w) => w && !MONOGRAM_STOP.has(w.toLowerCase()))
+  if (words.length >= 3 && MONOGRAM_SKIP.has(words[0].toLowerCase())) words = words.slice(1)
+  if (!words.length) return '•'
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase()
+  return (words[0][0] + words[1][0]).toUpperCase()
+}
+
 /**
- * My Workspace quick actions: one row of tinted buttons (icon, label, →) per
- * department, linking straight to that department's pages. Each person picks their
- * own with "Customise" (saved on their profile); until they do, the weekly presets
- * show. Rows wrap rather than scroll so no button ends up off-screen.
+ * My Workspace quick actions: one compact horizontal strip of tinted monogram tiles
+ * (2 letters + the full name in tiny text), linking straight to department pages.
+ * Each person picks their own with "Customise" (saved on their profile); until they
+ * do, the weekly presets show. The strip wraps rather than scrolls.
  */
 export default function QuickActionsWidget() {
   const { user, userProfile, isFounder } = useAuth()
@@ -139,36 +160,32 @@ export default function QuickActionsWidget() {
     .map((g) => ({ name: g.name, actions: g.items.filter((it) => chosen.has(it.id)) }))
     .filter((r) => r.actions.length)
 
-  const customise = (
-    <button type="button" onClick={() => setEditing(true)}
-      className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-dashed border-slate-300 text-slate-500 text-sm font-medium hover:border-slate-400 hover:text-slate-700 hover:bg-slate-50 transition-colors dark:border-slate-600 dark:text-slate-400 dark:hover:bg-slate-800">
-      {rows.length ? <SlidersHorizontal size={15} aria-hidden="true" /> : <Plus size={15} aria-hidden="true" />}
-      {rows.length ? 'Customise' : 'Add quick menus'}
-    </button>
-  )
+  const actions = rows.flatMap((r) => r.actions)
+  const customiseLabel = actions.length ? 'Customise' : 'Add quick menus'
 
+  // One compact strip: each action a small tile with a 2-letter monogram and its
+  // full name in tiny text below; Customise is the last (dashed) tile.
   return (
-    <div className="space-y-2">
-      {rows.map(({ name, actions }, rowIdx) => (
-        <nav key={name} aria-label={`${name} quick actions`} className="flex flex-wrap gap-2">
-          {actions.map(({ id, label, Icon, to }, i) => {
-            const tint = TILE_TINTS[i % TILE_TINTS.length]
-            return (
-              <Link key={id} to={to}
-                className={`group flex items-center gap-2.5 max-w-full min-w-0 px-3 py-2 rounded-xl border transition-all duration-200 ease-out hover:-translate-y-0.5 active:scale-[0.98] outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${tint.tile}`}>
-                <span className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 shadow-sm ${tint.tileIcon}`}>
-                  {Icon ? <Icon size={15} strokeWidth={2} /> : null}
-                </span>
-                <span className="min-w-0 truncate text-sm font-semibold">{label}</span>
-                <ArrowRight size={15} aria-hidden="true"
-                  className="shrink-0 opacity-40 -translate-x-1 transition-all duration-200 group-hover:opacity-100 group-hover:translate-x-0" />
-              </Link>
-            )
-          })}
-          {rowIdx === rows.length - 1 && customise}
-        </nav>
-      ))}
-      {!rows.length && <div className="flex">{customise}</div>}
+    <div>
+      <nav aria-label="Quick actions" className="flex flex-wrap items-start gap-x-1 gap-y-3">
+        {actions.map(({ id, label, to }, i) => {
+          const tint = TILE_TINTS[i % TILE_TINTS.length]
+          return (
+            <Link key={id} to={to} title={label} aria-label={label}
+              className={TILE}>
+              <span aria-hidden="true" className={`${TILE_BOX} border ${tint.tile} text-base font-bold leading-none tracking-tight`}>{monogram(label)}</span>
+              <span aria-hidden="true" className={TILE_LABEL}>{label}</span>
+            </Link>
+          )
+        })}
+        <button type="button" onClick={() => setEditing(true)} title={customiseLabel} aria-label={customiseLabel}
+          className={TILE}>
+          <span aria-hidden="true" className={`${TILE_BOX} border border-dashed border-slate-300 text-slate-500 group-hover:border-slate-400 group-hover:text-slate-700 group-hover:bg-slate-50 dark:border-slate-600 dark:text-slate-400 dark:group-hover:bg-slate-800`}>
+            <Plus size={20} />
+          </span>
+          <span aria-hidden="true" className={TILE_LABEL}>{actions.length ? 'Customise' : 'Add'}</span>
+        </button>
+      </nav>
       {editing && (
         <QuickMenuEditor catalog={catalog} initial={[...chosen]} defaults={defaults}
           onClose={() => setEditing(false)}

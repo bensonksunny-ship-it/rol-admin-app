@@ -1,0 +1,277 @@
+import { useEffect, useState } from 'react'
+import {
+  getPCSEntryById, getCellGroups, getAllCellGroupMembers, requestBaptismCellSignoff, recordBaptismCellSignoffByStaff,
+  markBaptismApplicationSubmitted, extendBaptismApplicationLink, extendBaptismExam, markBaptismExamPassed,
+  updateApplication, syncApplicationToProfile, saveCaringEvent, setCaringEventStatus,
+} from '../../services/firestore'
+import { findPcsCellMember } from '../../utils/pcsEngagement'
+import { baptismExamLink } from '../../utils/baptismProgress'
+import { eventForApplication } from '../../utils/pastoralApplications'
+import { applicationName } from '../../utils/applicationProgress'
+
+const fmtD = (d) => {
+  const dt = d instanceof Date ? d : d ? new Date(d) : null
+  return dt && !isNaN(dt.getTime()) ? dt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : ''
+}
+const tenDigits = (p) => String(p || '').replace(/\D/g, '').slice(-10)
+const newKey = () => `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+
+const BTN = 'inline-flex items-center justify-center min-h-[34px] px-3 rounded-lg text-xs font-bold disabled:opacity-50 whitespace-nowrap'
+const PRIMARY = `${BTN} bg-indigo-600 text-white hover:bg-indigo-700`
+const GREEN = `${BTN} bg-emerald-600 text-white hover:bg-emerald-700`
+const WA = `${BTN} bg-green-600 text-white hover:bg-green-700`
+const GHOST = `${BTN} border border-slate-300 bg-white text-slate-700 hover:bg-slate-50`
+const SELECT = 'min-w-0 flex-1 sm:flex-none sm:w-64 min-h-[34px] px-2 rounded-lg border border-slate-300 bg-white text-xs text-slate-800'
+
+/** Copy a link; falls back to a prompt where the clipboard is blocked. */
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true } catch { window.prompt('Copy this link:', text); return false }
+}
+
+/**
+ * Inline controls for a Baptism application's CURRENT stage, shown inside the
+ * expanded row of My Workspace → Baptism Applications (the stage callout and next
+ * to the current step) so Caring finishes a step without leaving the dashboard:
+ *
+ *   Application  → Send / Resend Application Link · Mark Submitted
+ *   Cell Leader  → cell selector + Assign & Notify Cell Leader · Sign Off / Approve
+ *   MCQ Exam     → Send Exam Link · Mark Exam Passed
+ *   Approval     → Approve · Request Info (Approve held back from the Caring Assistant)
+ *   Baptism Batch→ batch selector + Link to Batch
+ *   Baptised     → Mark Batch Completed / Baptised
+ *
+ * Everything writes straight to Firestore; the ribbon's live subscriptions move the
+ * row to its next stage on their own. `rights` = { canAct, canDecide, by }.
+ */
+export default function BaptismStageActions({ app, cur, events = [], rights }) {
+  const [pcs, setPcs] = useState(undefined) // undefined = loading, null = none
+  const [cells, setCells] = useState(null) // [{ id, cellId, cellName, leader, leaderPersonId }]
+  const [ownCellId, setOwnCellId] = useState('')
+  const [cellPick, setCellPick] = useState('')
+  const [eventPick, setEventPick] = useState('')
+  const [infoOpen, setInfoOpen] = useState(false)
+  const [infoNote, setInfoNote] = useState('')
+  const [busy, setBusy] = useState('')
+  const [msg, setMsg] = useState(null) // { ok, text }
+  const key = cur?.key || ''
+  const by = rights?.by || ''
+
+  useEffect(() => {
+    let cancelled = false
+    if (!app.pcsEntryId || !rights?.canAct) return undefined
+    getPCSEntryById(app.pcsEntryId).then((e) => { if (!cancelled) setPcs(e || null) }).catch(() => { if (!cancelled) setPcs(null) })
+    return () => { cancelled = true }
+  }, [app.pcsEntryId, rights?.canAct])
+
+  // Cells only for the Cell Leader stage: the candidate's own cell is preselected.
+  useEffect(() => {
+    if (key !== 'cellLeader' || !rights?.canAct || (app.pcsEntryId && pcs === undefined) || cells) return undefined
+    let cancelled = false
+    Promise.all([getCellGroups('Cell').catch(() => []), getAllCellGroupMembers().catch(() => [])]).then(([groups, members]) => {
+      if (cancelled) return
+      const list = groups
+        .map((g) => ({ id: g.id, cellId: g.cellId || '', cellName: g.cellName || '', leader: g.leader || '', leaderPersonId: g.leaderPersonId || '' }))
+        .sort((a, b) => a.cellName.localeCompare(b.cellName))
+      const own = pcs ? findPcsCellMember(pcs, members) : null
+      setCells(list)
+      setOwnCellId(own?.cellId || '')
+      setCellPick(own?.cellId || '')
+    })
+    return () => { cancelled = true }
+  }, [key, pcs, cells, rights?.canAct, app.pcsEntryId])
+
+  if (!cur || !rights?.canAct) return null
+
+  const name = pcs?.name || applicationName('baptism', app)
+  const phone = tenDigits(app.prefill?.phone || app.applicant?.phone || pcs?.phone)
+
+  const run = async (label, fn, okText) => {
+    setBusy(label); setMsg(null)
+    try {
+      const out = await fn()
+      if (okText) setMsg({ ok: true, text: typeof okText === 'function' ? okText(out) : okText })
+    } catch (e) {
+      console.error(`Baptism stage action (${label})`, e)
+      setMsg({ ok: false, text: e?.code === 'permission-denied' ? "You don't have permission for this step." : 'Could not save. Please try again.' })
+    }
+    setBusy('')
+  }
+
+  // Send a link: WhatsApp when we have their number, else copy it.
+  const sendLink = (link, message) => {
+    if (phone.length === 10) window.open(`https://wa.me/91${phone}?text=${encodeURIComponent(`${message}\n${link}`)}`, '_blank', 'noopener,noreferrer')
+    else copyText(link).then((ok) => setMsg({ ok: true, text: ok ? `No phone number on file. Link copied: send it to ${name}.` : 'Copy the link above and send it.' }))
+  }
+  const sendLabel = phone.length === 10 ? 'on WhatsApp' : '(copy)'
+
+  let body = null
+
+  if (key === 'application') {
+    const link = `${window.location.origin}/baptism-apply?token=${app.id}`
+    const expired = app.expiresAt instanceof Date && app.expiresAt < new Date()
+    body = (
+      <>
+        <button type="button" disabled={!!busy} className={phone.length === 10 ? WA : PRIMARY}
+          onClick={() => run('send', async () => {
+            if (expired) await extendBaptismApplicationLink(app.id)
+            sendLink(link, `Hi ${name}, please complete your Baptism Application here:`)
+          }, expired ? 'Link re-opened for 30 days and sent.' : null)}>
+          Send / Resend Application Link {sendLabel}
+        </button>
+        <button type="button" className={GHOST} onClick={() => copyText(link).then((ok) => ok && setMsg({ ok: true, text: 'Application link copied.' }))}>Copy link</button>
+        <button type="button" disabled={!!busy} className={GHOST}
+          onClick={() => window.confirm(`Mark ${name}'s application as submitted? Use this only when the form was filled on paper or in person.`)
+            && run('submit', () => markBaptismApplicationSubmitted(app, { by }), 'Marked submitted. Next: Cell Leader sign-off.')}>
+          {busy === 'submit' ? 'Saving…' : 'Mark Submitted'}
+        </button>
+        {expired && <span className="text-[11px] text-red-600">Link expired {fmtD(app.expiresAt)}, sending re-opens it.</span>}
+      </>
+    )
+  }
+
+  if (key === 'cellLeader') {
+    const req = app.cellLeaderRequest
+    const awaiting = req?.status === 'Requested'
+    const picked = cells?.find((c) => c.id === cellPick) || null
+    body = (
+      <>
+        {cells === null ? <span className="text-[11px] text-slate-400">Loading cells…</span> : (
+          <select value={cellPick} onChange={(e) => setCellPick(e.target.value)} className={SELECT} aria-label="Cell and cell leader to notify">
+            <option value="">Choose a cell / cell leader…</option>
+            {cells.map((c) => (
+              <option key={c.id} value={c.id} disabled={!c.leader}>
+                {c.cellName || 'Cell'} · {c.leader || 'no leader set'}{c.id === ownCellId ? ' (their cell)' : ''}
+              </option>
+            ))}
+          </select>
+        )}
+        <button type="button" disabled={!!busy || !picked?.leader} className={PRIMARY}
+          onClick={() => run('notify', () => requestBaptismCellSignoff(app, {
+            candidateName: name, cellName: picked.cellName,
+            cellGroup: { id: picked.id, cellId: picked.cellId, cellName: picked.cellName },
+            cellLeaderName: picked.leader, leaderPersonId: picked.leaderPersonId, phone, by,
+          }), ({ account }) => (account
+            ? `Sent to ${picked.leader}'s My Workspace.`
+            : `Saved, but ${picked.leader} has no app account we could match, so tell them directly.`))}>
+          {busy === 'notify' ? 'Notifying…' : awaiting || app.cellLeaderSignoff?.status === 'not_ready' ? 'Re-assign & Notify Cell Leader' : 'Assign & Notify Cell Leader'}
+        </button>
+        {awaiting && (
+          <button type="button" disabled={!!busy} className={GREEN}
+            onClick={() => window.confirm(`Record ${req.recipientName || req.cellLeaderName || 'the cell leader'}'s sign-off for ${name}? Do this only after they confirmed readiness to you. The MCQ exam opens next.`)
+              && run('signoff', () => recordBaptismCellSignoffByStaff(app, { by }), 'Sign-off recorded. The MCQ exam is open.')}>
+            {busy === 'signoff' ? 'Saving…' : 'Sign Off / Approve'}
+          </button>
+        )}
+        {picked && ownCellId && picked.id !== ownCellId && (
+          <span className="text-[11px] text-amber-700">Not their roster cell. This only changes who is asked to sign off.</span>
+        )}
+      </>
+    )
+  }
+
+  if (key === 'exam') {
+    const link = baptismExamLink(app)
+    const closed = app.examOpenUntil instanceof Date && app.examOpenUntil < new Date()
+    body = (
+      <>
+        <button type="button" disabled={!!busy} className={phone.length === 10 ? WA : PRIMARY}
+          onClick={() => run('exam', async () => {
+            if (closed) await extendBaptismExam(app.id)
+            sendLink(link, `Hi ${name}, here is your Baptism MCQ exam:`)
+          }, closed ? 'Exam link re-opened for 60 days and sent.' : null)}>
+          Send Exam Link {sendLabel}
+        </button>
+        <button type="button" className={GHOST} onClick={() => copyText(link).then((ok) => ok && setMsg({ ok: true, text: 'Exam link copied.' }))}>Copy link</button>
+        <button type="button" disabled={!!busy} className={GREEN}
+          onClick={() => window.confirm(`Mark ${name}'s MCQ exam as passed? (e.g. taken orally or on paper)`)
+            && run('pass', () => markBaptismExamPassed(app, { by }), 'Exam marked passed. Ready for approval.')}>
+          {busy === 'pass' ? 'Saving…' : 'Mark Exam Passed'}
+        </button>
+      </>
+    )
+  }
+
+  if (key === 'approval') {
+    body = (
+      <>
+        {rights.canDecide ? (
+          <button type="button" disabled={!!busy} className={GREEN}
+            onClick={() => run('approve', async () => {
+              await updateApplication('baptism', app.id, { status: 'approved', decidedBy: by, decidedAt: new Date() })
+              await syncApplicationToProfile('baptism', app, by).catch(() => {})
+            }, 'Approved. Next: link them to a baptism batch.')}>
+            {busy === 'approve' ? 'Approving…' : 'Approve'}
+          </button>
+        ) : (
+          <span className={`${BTN} bg-amber-50 border border-amber-200 text-amber-800`}>Awaiting Director&apos;s decision</span>
+        )}
+        <button type="button" disabled={!!busy} onClick={() => setInfoOpen((v) => !v)}
+          className={`${BTN} border border-orange-200 bg-white text-orange-700 hover:bg-orange-50`}>Request Info</button>
+        {infoOpen && (
+          <div className="w-full flex flex-col sm:flex-row gap-2">
+            <input value={infoNote} onChange={(e) => setInfoNote(e.target.value)} placeholder="What's missing? (kept on the office record)"
+              className="min-w-0 flex-1 min-h-[34px] px-2 rounded-lg border border-slate-300 text-xs" />
+            <button type="button" disabled={!!busy || !infoNote.trim()} className={`${BTN} bg-orange-500 text-white hover:bg-orange-600`}
+              onClick={() => run('info', async () => {
+                const prev = app.officeNotes ? `${app.officeNotes}\n` : ''
+                await updateApplication('baptism', app.id, { status: 'info_requested', officeNotes: `${prev}Info requested: ${infoNote.trim()}`.trim() })
+                setInfoOpen(false); setInfoNote('')
+              }, 'Marked "more info requested".')}>
+              {busy === 'info' ? 'Saving…' : 'Send request'}
+            </button>
+          </div>
+        )}
+      </>
+    )
+  }
+
+  if (key === 'event') {
+    const batches = events.filter((e) => e.type === 'baptism' && e.status !== 'completed')
+      .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))
+    const ev = batches.find((e) => e.id === eventPick) || null
+    body = batches.length === 0 ? (
+      <span className="text-[11px] text-slate-500">No upcoming baptism batch yet. Create one in Caring → Events.</span>
+    ) : (
+      <>
+        <select value={eventPick} onChange={(e) => setEventPick(e.target.value)} className={SELECT} aria-label="Baptism batch">
+          <option value="">Choose a baptism batch…</option>
+          {batches.map((b) => (
+            <option key={b.id} value={b.id}>{b.batchCode || 'Batch'} · {fmtD(b.date) || 'no date'} · {(b.participants || []).length} people</option>
+          ))}
+        </select>
+        <button type="button" disabled={!!busy || !ev} className={PRIMARY}
+          onClick={() => run('link', async () => {
+            const serialNo = Math.max(0, ...(ev.participants || []).map((p) => Number(p.serialNo) || 0)) + 1
+            const person = pcs
+              ? { pcsEntryId: pcs.id, visitorId: pcs.visitorId || '', personId: pcs.personId || '', name: pcs.name || '', membershipNumber: pcs.membershipNumber || '' }
+              : { name }
+            await saveCaringEvent({ ...ev, participants: [...(ev.participants || []), { key: newKey(), ...person, applicationId: app.id, serialNo }] }, { previous: ev, savedBy: by })
+            await updateApplication('baptism', app.id, { status: 'approved', linkedEventId: ev.id, decidedBy: app.decidedBy || by, decidedAt: app.decidedAt || new Date() })
+            await syncApplicationToProfile('baptism', app, by).catch(() => {})
+          }, `Linked to ${ev?.batchCode || 'the batch'}.`)}>
+          {busy === 'link' ? 'Linking…' : 'Link to Batch'}
+        </button>
+      </>
+    )
+  }
+
+  if (key === 'completed') {
+    const ev = eventForApplication(app, events)
+    const count = (ev?.participants || []).length
+    body = ev && (
+      <button type="button" disabled={!!busy} className={GREEN}
+        onClick={() => window.confirm(`Mark ${ev.batchCode || 'this baptism batch'} as completed? All ${count} ${count === 1 ? 'person' : 'people'} in it will show as baptised.`)
+          && run('complete', () => setCaringEventStatus(ev.id, 'completed', by), 'Batch marked completed: baptised.')}>
+        {busy === 'complete' ? 'Saving…' : 'Mark Completed / Baptised'}
+      </button>
+    )
+  }
+
+  if (!body) return null
+  return (
+    <div className="space-y-1.5" onClick={(ev) => ev.stopPropagation()}>
+      <div className="flex flex-wrap items-center gap-2">{body}</div>
+      {msg && <p className={`text-[11px] ${msg.ok ? 'text-emerald-700' : 'text-red-600'}`}>{msg.ok ? '✔ ' : ''}{msg.text}</p>}
+    </div>
+  )
+}
