@@ -1187,3 +1187,59 @@ function renameTrigger(collection, idsOf) {
 exports.renameFromPcs = renameTrigger('caring_pcs', (id, d) => ({ pcsEntryId: id, visitorId: d.visitorId || '', personId: d.personId || '' }))
 exports.renameFromVisitor = renameTrigger('delight_visitors', (id, d) => ({ visitorId: id, personId: d.personId || '' }))
 exports.renameFromPeople = renameTrigger('people', (id, d) => ({ personId: id, visitorId: d.visitorId || '' }))
+
+// ─── Link a pre-provisioned profile on first sign-in (Dec 2026) ───────────────
+// A login whose users/{uid} doc is missing — but whose email matches a users doc
+// stored under another id (profile set up by email before this login existed, or a
+// login that was deleted and recreated) — would hit "Your account is not yet set
+// up". The client (AuthContext) calls this when users/{uid} is missing; the server
+// copies that profile to users/{uid} and marks the old doc migrated. Done here with
+// the Admin SDK rather than by opening firestore.rules, so no client can ever
+// write its own role. Founder / full-access profiles are never auto-linked.
+exports.linkProfileByEmail = onCall(async (request) => {
+  const uid = request.auth?.uid
+  const email = String(request.auth?.token?.email || '').trim().toLowerCase()
+  if (!uid) throw new HttpsError('unauthenticated', 'Sign in first')
+  if (!email) return { status: 'no-email' }
+  const db = admin.firestore()
+  const ref = db.collection('users').doc(uid)
+  if ((await ref.get()).exists) return { status: 'exists' }
+
+  const rawEmail = String(request.auth.token.email || '').trim()
+  const snaps = await Promise.all([...new Set([email, rawEmail])].map((e) => db.collection('users').where('email', '==', e).get()))
+  const candidates = [...new Map(snaps.flatMap((s) => s.docs).map((d) => [d.id, d])).values()]
+    .filter((d) => d.id !== uid && !d.data().migratedTo)
+  if (!candidates.length) return { status: 'not-found' }
+  if (candidates.length > 1) return { status: 'ambiguous', count: candidates.length }
+
+  const old = candidates[0]
+  const data = old.data()
+  // Never take over a profile that still belongs to another working login.
+  try {
+    const other = await admin.auth().getUser(old.id)
+    if (other && other.uid !== uid) return { status: 'owned-by-other-login' }
+  } catch (e) {
+    if (e?.code !== 'auth/user-not-found') throw e
+  }
+  const fullAccess = data.globalRole === 'FOUNDER' || ['Founder', 'Super Admin', 'Admin'].includes(data.role)
+  if (fullAccess) return { status: 'needs-admin' }
+
+  const now = admin.firestore.FieldValue.serverTimestamp()
+  const { migratedTo, migratedAt, ...profile } = data // eslint-disable-line no-unused-vars
+  const batch = db.batch()
+  batch.set(ref, {
+    ...profile,
+    uid,
+    email,
+    displayName: request.auth.token.name || profile.displayName || profile.name || '',
+    name: profile.name || request.auth.token.name || '',
+    status: profile.status === 'inactive' ? 'inactive' : (profile.status || 'active'),
+    linkedAt: now,
+    linkedFrom: old.id,
+  })
+  batch.update(old.ref, { migratedTo: uid, migratedAt: now, status: 'inactive' })
+  batch.set(db.collection('user_link_log').doc(), { uid, email, from: old.id, at: now })
+  await batch.commit()
+  console.log(`linkProfileByEmail: ${email} users/${old.id} -> users/${uid}`)
+  return { status: 'linked', from: old.id }
+})
