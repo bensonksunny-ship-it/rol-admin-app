@@ -10,8 +10,17 @@ function describeProfileError(code) {
   return `Profile could not be loaded (${code}).`
 }
 
+// Why a profile set up under this email couldn't be linked (functions linkProfileByEmail).
+const LINK_STATUS_TEXT = {
+  'not-found': 'No profile has been set up for this email yet.',
+  ambiguous: 'More than one profile uses this email — an administrator needs to choose the right one.',
+  'owned-by-other-login': 'The profile with this email belongs to another login — an administrator needs to fix it.',
+  'needs-admin': 'This profile has full access, so an administrator must link it.',
+  'no-email': 'This login has no email address.',
+}
+
 export default function ProtectedRoute({ children, permission }) {
-  const { user, userProfile, loading, profileError, hasPermission, signOut } = useAuth()
+  const { user, userProfile, loading, profileError, profileLinkStatus, hasPermission, signOut } = useAuth()
   const location = useLocation()
   // Keeps the splash mounted for its brief 100%-hold after `loading` clears —
   // see SplashScreen's onFinished — instead of vanishing the instant loading
@@ -38,6 +47,7 @@ export default function ProtectedRoute({ children, permission }) {
             <>
               <p className="font-medium text-slate-800">Your account is not yet set up.</p>
               <p className="text-sm mt-2">Contact an administrator to assign your role.</p>
+              {LINK_STATUS_TEXT[profileLinkStatus] && <p className="text-xs mt-2 text-slate-500">{LINK_STATUS_TEXT[profileLinkStatus]}</p>}
             </>
           )}
           <dl className="mt-4 rounded-lg border border-slate-200 bg-white p-3 text-left text-xs space-y-1">

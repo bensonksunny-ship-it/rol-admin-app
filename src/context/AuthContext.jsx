@@ -63,6 +63,9 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true)
   // Why users/{uid} couldn't be read at login (error code), or null.
   const [profileError, setProfileError] = useState(null)
+  // Result of linking a profile set up under this email (functions linkProfileByEmail)
+  // when users/{uid} is missing — shown on the "not set up" screen.
+  const [profileLinkStatus, setProfileLinkStatus] = useState(null)
   const [bootstrappedFounder, setBootstrappedFounder] = useState(false)
   const [syncedDepartments, setSyncedDepartments] = useState(false)
   const [syncedDirectory, setSyncedDirectory] = useState(false)
@@ -93,6 +96,25 @@ export function AuthProvider({ children }) {
         } catch (e) {
           console.warn('Failed to load user profile:', e)
           setProfileError(e?.code || e?.message || 'unknown')
+        }
+        // No users/{uid} yet: a profile may have been set up under this email before
+        // this login existed — the server links it over, then we read it again.
+        if (!data && functions) {
+          try {
+            const res = await httpsCallable(functions, 'linkProfileByEmail')({})
+            const status = res?.data?.status || 'unknown'
+            setProfileLinkStatus(status)
+            if (status === 'linked' || status === 'exists') {
+              const snap = await getDoc(profileRef)
+              data = snap.exists() ? { id: snap.id, ...snap.data() } : null
+              if (data) setProfileError(null)
+            }
+          } catch (e) {
+            console.warn('linkProfileByEmail failed:', e)
+            setProfileLinkStatus(e?.code || 'error')
+          }
+        } else if (data) {
+          setProfileLinkStatus(null)
         }
         if (data) {
           // A `positions` field that exists (even as `[]`, e.g. an admin removed someone's
@@ -305,6 +327,7 @@ export function AuthProvider({ children }) {
     tempAccessGrants: activeTempGrants,
     loading,
     profileError,
+    profileLinkStatus,
     signIn,
     signOut,
     hasPermission,
