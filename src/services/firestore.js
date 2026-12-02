@@ -9372,7 +9372,7 @@ function caringEventFieldWrites(event) {
       add(p.key, MEMBER_PROFILES_COLLECTION, p.visitorId, 'merge', {
         baptised: 'yes', baptismDate: event.date, baptismChurch: event.venue || '',
         baptismBatch: event.batchCode || '', baptismSerialNo: p.serialNo, baptismOfficiant: event.officiant || '',
-        baptismEventId: event.id,
+        baptismTime: event.time || '', baptismEventId: event.id,
       })
       add(p.key, PEOPLE_COLLECTION, p.personId, 'update', { baptised: 'yes', baptismDate: event.date, baptismChurch: event.venue || '' })
     } else if (event.type === 'marriage') {
@@ -9381,9 +9381,17 @@ function caringEventFieldWrites(event) {
         add(p.key, MEMBER_PROFILES_COLLECTION, me.visitorId, 'merge', {
           maritalStatus: 'Married', marriageDate: event.date, spouseName: other.name || '',
           spouseVisitorId: other.visitorId || '', marriageEventId: event.id,
+          marriageChurchSide: event.churchSide || '',
         })
         add(p.key, PEOPLE_COLLECTION, me.personId, 'update', {
           maritalStatus: 'Married', marriageDate: event.date, spouseName: other.name || '', spousePersonId: other.personId || '',
+        })
+      }
+    } else if (event.type === 'engagement') {
+      for (const [me, other] of [[p, p.spouse || {}], [p.spouse || {}, p]]) {
+        add(p.key, MEMBER_PROFILES_COLLECTION, me.visitorId, 'merge', {
+          engagementDate: event.date, engagedTo: other.name || '', engagementEventId: event.id,
+          engagementChurchSide: event.churchSide || '',
         })
       }
     } else if (event.type === 'burial') {
@@ -9505,6 +9513,7 @@ export async function saveCaringEvent(event, { previous = null, savedBy = '' } =
   if (previous) await undoCaringEventSync(previous)
   const ref = event.id ? doc(db, CARING_EVENTS, event.id) : doc(collection(db, CARING_EVENTS))
   const full = plain({ ...event, id: ref.id })
+  full.participants = await attachEventApplications(full.type, ref.id, full.participants || [])
   const { log, warnings } = await syncCaringEvent(full)
   delete full.id
   await setDoc(ref, {
@@ -9514,7 +9523,77 @@ export async function saveCaringEvent(event, { previous = null, savedBy = '' } =
     createdAt: previous?.createdAt || Timestamp.now(),
     createdBy: previous ? (previous.createdBy || '') : savedBy,
   })
+  await linkEventApplications(full.type, ref.id, full.participants || [], previous?.participants || [])
   return { id: ref.id, warnings }
+}
+
+// ── Event ↔ application links (Nov 2026) ─────────────────────────────────────
+// Baptism / Dedication / Marriage events link each participant's application:
+// a participant added straight from PCS gets that person's open application of the
+// event's type (by pcsEntryId), and every linked application carries
+// linkedEventId + linkedEventSerialNo. Participants removed from the event have
+// the link taken off again (only if it still points at this event). The details
+// themselves are read live from the event (LinkedEventCard), so an edited event
+// shows its new date / venue / officiant everywhere without copying them around.
+// Event type → the application collection it links, and the link fields on it. A
+// Marriage Engagement links the couple's marriage application through its own
+// fields, so it never replaces the wedding link (linkedEventId).
+const EVENT_APPLICATION_LINKS = {
+  baptism: { appType: 'baptism', idField: 'linkedEventId', serialField: 'linkedEventSerialNo' },
+  dedication: { appType: 'dedication', idField: 'linkedEventId', serialField: 'linkedEventSerialNo' },
+  marriage: { appType: 'marriage', idField: 'linkedEventId', serialField: 'linkedEventSerialNo' },
+  engagement: { appType: 'marriage', idField: 'linkedEngagementEventId', serialField: 'linkedEngagementSerialNo' },
+}
+
+async function attachEventApplications(type, eventId, participants) {
+  const cfg = EVENT_APPLICATION_LINKS[type]
+  if (!cfg) return participants
+  const coll = APPLICATION_COLLECTIONS[cfg.appType][0]
+  const taken = new Set(participants.map((p) => p.applicationId).filter(Boolean))
+  const out = []
+  for (const p of participants) {
+    // A couple's application may sit under either partner's PCS entry.
+    const owners = [p.pcsEntryId, p.spouse?.pcsEntryId].filter(Boolean)
+    if (p.applicationId || !owners.length) { out.push(p); continue }
+    let found = null
+    for (const owner of owners) {
+      try {
+        const snap = await getDocs(query(collection(db, coll), where('pcsEntryId', '==', owner)))
+        found = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((a) => !taken.has(a.id) && !a.withheld && !['rejected', 'pending'].includes(a.status)
+            && (!a[cfg.idField] || a[cfg.idField] === eventId))
+          .sort((a, b) => (toDate(b.createdAt)?.getTime?.() || 0) - (toDate(a.createdAt)?.getTime?.() || 0))[0] || null
+      } catch (err) { console.warn('attachEventApplications:', err?.code || err) }
+      if (found) break
+    }
+    if (found) { taken.add(found.id); out.push({ ...p, applicationId: found.id }) } else out.push(p)
+  }
+  return out
+}
+
+async function linkEventApplications(type, eventId, participants, previousParticipants) {
+  const cfg = EVENT_APPLICATION_LINKS[type]
+  if (!cfg) return
+  const coll = APPLICATION_COLLECTIONS[cfg.appType][0]
+  const now = new Set()
+  for (const p of participants) {
+    if (!p.applicationId) continue
+    now.add(p.applicationId)
+    try {
+      await updateDoc(doc(db, coll, p.applicationId), { [cfg.idField]: eventId, [cfg.serialField]: Number(p.serialNo) || null })
+    } catch (err) { console.warn('linkEventApplications:', p.applicationId, err?.code || err) }
+  }
+  for (const p of previousParticipants) {
+    if (!p.applicationId || now.has(p.applicationId)) continue
+    try {
+      const ref = doc(db, coll, p.applicationId)
+      const snap = await getDoc(ref)
+      if (snap.exists() && snap.data()[cfg.idField] === eventId) {
+        await updateDoc(ref, { [cfg.idField]: deleteField(), [cfg.serialField]: deleteField() })
+      }
+    } catch (err) { console.warn('unlinkEventApplication:', p.applicationId, err?.code || err) }
+  }
 }
 
 /** Delete an event after undoing what it wrote into PCS profiles. */
@@ -9522,6 +9601,7 @@ export async function deleteCaringEvent(event) {
   if (!db || !event?.id) return
   await undoCaringEventSync(event)
   await deleteDoc(doc(db, CARING_EVENTS, event.id))
+  await linkEventApplications(event.type, event.id, [], event.participants || [])
 }
 
 /**

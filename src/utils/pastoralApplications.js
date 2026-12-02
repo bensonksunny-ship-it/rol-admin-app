@@ -77,7 +77,10 @@ export const SUBMITTED_STATUSES = ['submitted', 'info_requested', 'approved', 'r
 
 /** The Caring event an application is on — linked on approval, or added from the Events tab. */
 export function eventForApplication(app, events) {
-  return (events || []).find((e) => e.id === app.linkedEventId || (e.participants || []).some((p) => p.applicationId === app.id)) || null
+  // Marriage Engagement events also carry the marriage application (linkedEngagementEventId)
+  // — they are not its wedding event, so they never count here.
+  return (events || []).find((e) => e.type !== 'engagement'
+    && (e.id === app.linkedEventId || (e.participants || []).some((p) => p.applicationId === app.id))) || null
 }
 
 /** Display status: Pending Review · Info Requested · Not Approved · Approved · Event Scheduled · Completed. */

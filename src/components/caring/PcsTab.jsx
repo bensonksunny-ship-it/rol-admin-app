@@ -79,6 +79,7 @@ import { hasMembershipPipeline, resolveMembershipStages, isMembershipWithheld, m
 import MembershipPipelineTracker from './MembershipPipelineTracker'
 import WithheldMembershipCard from './WithheldMembershipCard'
 import WithheldApplicationCard from './WithheldApplicationCard'
+import LinkedEventCard from './LinkedEventCard'
 import { MEMBERSHIP_DECISIONS } from '../../constants/membershipForm'
 import { openMembershipCertificate } from '../../utils/openMembershipCertificate'
 import { membershipCertificateData } from '../../utils/membershipCertificate'
@@ -1550,6 +1551,13 @@ export default function PcsTab({
                     </div>
                     {familyLinks('Linked Adult Child', adultKids.map(c => ({ key: c.id, name: c.name, pcsId: c.linkedChildMemberId })))}
                     {familyLinks(familyParents.length === 1 ? 'Parent' : 'Parents', familyParents.map(p => ({ key: p.pcsEntryId, name: p.name, pcsId: p.pcsEntryId })))}
+                    {/* Engagement + wedding events this person is on (read live from Caring → Events). */}
+                    {!pcsExpandedLoading && (
+                      <div className="col-span-2 empty:hidden pt-2 space-y-2">
+                        <LinkedEventCard type="engagement" pcsEntryId={entry.id} />
+                        <LinkedEventCard type="marriage" pcsEntryId={entry.id} />
+                      </div>
+                    )}
                     {!pcsExpandedLoading && (
                       <div className="col-span-2 empty:hidden pt-2">
                         <WithheldApplicationCard type="marriage" pcsEntryId={entry.id}

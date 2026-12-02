@@ -12,6 +12,7 @@ import {
   marriageFieldValue, marriageCoupleName, marriagePartnerName, hasValue,
 } from '../../constants/marriageForm'
 import { childDisplayName, childAgeText } from '../../utils/familyDetails'
+import LinkedEventCard from './LinkedEventCard'
 
 const fmt = (d) => d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' }) : ''
 const isDateKey = (key) => [...MARRIAGE_APPLICANT_FIELDS, ...MARRIAGE_PARTNER_FIELDS, ...MARRIAGE_WEDDING_FIELDS].some((f) => f.key === key && f.type === 'date')
@@ -173,6 +174,10 @@ export default function MarriageApplicationModal({ entry, prefill, userEmail, on
                   {app.signatureDataUrl && <div className="p-3"><img src={app.signatureDataUrl} alt="Signature" className="max-h-16" /></div>}
                 </div>
               )}
+
+              {/* Event this application is on (date, time, venue, officiant, serial) — read live from Caring → Events. */}
+              <LinkedEventCard type="engagement" app={app} pcsEntryId={entry?.id} />
+              <LinkedEventCard type="marriage" app={app} pcsEntryId={entry?.id} />
 
               <label className="block space-y-1">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Office notes</span>

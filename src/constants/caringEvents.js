@@ -4,9 +4,33 @@
 export const CARING_EVENT_TYPES = [
   { key: 'baptism',    label: 'Baptism Service',          short: 'Baptism',    codePrefix: 'BAP', certTitle: 'Certificate of Baptism' },
   { key: 'marriage',   label: 'Marriage / Holy Matrimony', short: 'Marriage',   codePrefix: 'MAR', certTitle: 'Certificate of Holy Matrimony' },
+  { key: 'engagement', label: 'Marriage Engagement',      short: 'Engagement', codePrefix: 'ENG', certTitle: 'Record of Engagement' },
   { key: 'dedication', label: 'Baby Dedication',          short: 'Dedication', codePrefix: 'DED', certTitle: 'Certificate of Dedication' },
   { key: 'burial',     label: 'Burial / Funeral Service', short: 'Burial',     codePrefix: 'BUR', certTitle: 'Record of Christian Burial' },
 ]
+
+/** Events whose participant rows are a couple (partner + spouse): Marriage and Engagement. */
+export const isCoupleEvent = (type) => type === 'marriage' || type === 'engagement'
+
+/**
+ * Marriage / Engagement: is our church presiding (our pastor officiates, our
+ * register) or only participating (a member bride / groom, officiated elsewhere)?
+ * Events saved before this field existed count as presiding.
+ */
+export const CHURCH_ROLES = {
+  presiding: { label: 'Church Presiding', option: 'Presiding (Our Church Officiates)', cls: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
+  participating: { label: 'Participating', option: 'Participating (Member Bride / Groom)', cls: 'bg-sky-100 text-sky-700 border-sky-200' },
+}
+/** Which partner(s) our church represents at a Marriage / Engagement. */
+export const CHURCH_SIDES = {
+  bride: { label: 'Bride Side', option: 'Bride Side', hint: 'Bride is from our church', cls: 'bg-pink-100 text-pink-700 border-pink-200' },
+  groom: { label: 'Groom Side', option: 'Groom Side', hint: 'Groom is from our church', cls: 'bg-blue-100 text-blue-700 border-blue-200' },
+  both: { label: 'Both Sides', option: 'Both Bride & Groom', hint: 'Both are from our church', cls: 'bg-violet-100 text-violet-700 border-violet-200' },
+}
+/** Saved side, or null (events saved before this field existed show no side badge). */
+export const churchSideOf = (ev) => (isCoupleEvent(ev?.type) && CHURCH_SIDES[ev.churchSide] ? ev.churchSide : null)
+
+export const churchRoleOf = (ev) => (isCoupleEvent(ev?.type) ? (ev.churchRole === 'participating' ? 'participating' : 'presiding') : null)
 
 export const caringEventType = (key) => CARING_EVENT_TYPES.find((t) => t.key === key) || CARING_EVENT_TYPES[0]
 
@@ -29,7 +53,7 @@ export const serialLabel = (n) => `#${String(n).padStart(2, '0')}`
 
 /** Display name of a participant row (a couple for marriage, the child for dedication). */
 export function participantTitle(type, p) {
-  if (type === 'marriage') return [p.name, p.spouse?.name].filter(Boolean).join(' & ')
+  if (isCoupleEvent(type)) return [p.name, p.spouse?.name].filter(Boolean).join(' & ')
   if (type === 'dedication') return p.childName || ''
   return p.name || ''
 }

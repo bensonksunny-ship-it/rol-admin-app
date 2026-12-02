@@ -12,7 +12,7 @@ import { downloadBaptismCertificates, printBaptismCertificates, baptismRegNo, pa
 import { dedicationFieldValue } from '../../constants/dedicationForm'
 import {
   CARING_EVENT_TYPES, caringEventType, suggestBatchCode, serialLabel, participantTitle, CARING_EVENT_DEFAULT_VENUE,
-  numberBaptismBatch, baptismSerialRenumbering,
+  numberBaptismBatch, baptismSerialRenumbering, isCoupleEvent, CHURCH_ROLES, churchRoleOf, CHURCH_SIDES, churchSideOf,
 } from '../../constants/caringEvents'
 import { openCaringEventCertificates } from '../../utils/caringEventCertificates'
 import { formatShortDate } from '../../utils/date'
@@ -37,7 +37,9 @@ const personFromEntry = (e) => ({
   pcsEntryId: e.isVisitor ? '' : e.id, visitorId: e.visitorId || '', personId: e.personId || '',
   name: e.name || '', legalName: e.legalName || '', membershipNumber: e.membershipNumber || '',
 })
-const pcsIdLabel = (p) => p?.membershipNumber ? `#${p.membershipNumber}` : p?.pcsEntryId ? `PCS-${p.pcsEntryId.slice(0, 6)}` : '—'
+// Human-facing identifier only: the church membership number. Internal PCS /
+// Firestore document ids are never shown (Dec 2026, user's call) — they stay in state.
+const memberNoLabel = (p) => (p?.membershipNumber ? `Member No. ${p.membershipNumber}` : '')
 
 // Type-ahead over active PCS profiles. `exclude` = pcsEntryIds already chosen.
 function PcsPersonPicker({ entries, exclude = [], onPick, placeholder = 'Search PCS by name or phone…', allowTyped = false }) {
@@ -63,7 +65,7 @@ function PcsPersonPicker({ entries, exclude = [], onPick, placeholder = 'Search 
               <span className="font-medium text-slate-800 truncate">{e.name}</span>
               <span className="text-xs text-slate-400 flex-shrink-0">
                 {e.isVisitor && <span className="mr-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 font-semibold">D-Light visitor</span>}
-                {e.membershipNumber ? `#${e.membershipNumber}` : e.phone || (e.isVisitor && e.year ? e.year : '')}
+                {e.membershipNumber ? `Member No. ${e.membershipNumber}` : e.phone || (e.isVisitor && e.year ? e.year : '')}
               </span>
             </button>
           ))}
@@ -86,10 +88,27 @@ function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], rive
     officiant: defaultOfficiant || '', notes: '', participants: [], status: 'scheduled',
   })
   const [codeTouched, setCodeTouched] = useState(isEdit)
+  // "+ Also schedule / link Marriage Engagement event" (Marriage only, when it has none yet).
+  const [withEngagement, setWithEngagement] = useState(false)
+  const [engagement, setEngagement] = useState(() => ({ date: '', time: '', venue: initial?.venue || CARING_EVENT_DEFAULT_VENUE, officiant: initial?.officiant || defaultOfficiant || '' }))
+  const linkedEngagement = form.engagementEventId ? events.find((e) => e.id === form.engagementEventId) : null
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const set = (patch) => setForm((f) => ({ ...f, ...patch }))
   const type = caringEventType(form.type)
+  const participating = churchRoleOf(form) === 'participating'
+  // Presiding fills in our pastor + church; Participating clears those defaults so
+  // the outside officiant / venue can be typed (anything typed by hand is kept).
+  const setChurchRole = (role) => setForm((f) => {
+    const ours = { officiant: defaultOfficiant || '', venue: CARING_EVENT_DEFAULT_VENUE }
+    // Side: Presiding defaults to Both; Participating to one side (Bride unless Groom was picked).
+    if (role === 'presiding') return { ...f, churchRole: role, churchSide: 'both', officiant: f.officiant || ours.officiant, venue: f.venue || ours.venue }
+    return {
+      ...f, churchRole: role, churchSide: f.churchSide === 'groom' ? 'groom' : 'bride',
+      officiant: f.officiant === ours.officiant ? '' : f.officiant,
+      venue: f.venue === ours.venue ? '' : f.venue,
+    }
+  })
 
   // Keep the suggested batch code in step with type/date until it's edited by hand.
   useEffect(() => {
@@ -119,14 +138,29 @@ function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], rive
     if (!form.date) { setError('Choose the event date.'); return }
     if (!participants.length) { setError('Add at least one participant.'); return }
     if (form.type === 'dedication' && participants.some((p) => !String(p.childName || '').trim())) { setError('Every dedication row needs the child\'s name.'); return }
-    if (form.type === 'marriage' && participants.some((p) => !p.spouse?.name)) { setError('Every marriage row needs both partners.'); return }
+    if (isCoupleEvent(form.type) && participants.some((p) => !p.spouse?.name)) { setError(`Every ${type.short.toLowerCase()} row needs both partners.`); return }
+    if (form.type === 'marriage' && withEngagement && !engagement.date) { setError('Choose the engagement date, or turn off the engagement section.'); return }
     setSaving(true)
     try {
       // Baptism: serials continue across all batches; other events number 1..n in row order.
+      // Marriage / Engagement we only participate in: no serial in our register.
       const numbered = form.type === 'baptism'
         ? numberBaptismBatch(participants, events, { id: initial?.id, date: form.date, batchCode: form.batchCode })
+        : participating ? participants.map((p) => ({ ...p, serialNo: null }))
         : participants.map((p, i) => ({ ...p, serialNo: i + 1 }))
-      const { warnings } = await saveCaringEvent({ ...form, id: initial?.id, participants: numbered }, { previous: isEdit ? initial : null, savedBy })
+      // Optional companion Marriage Engagement for the same couple(s): created first,
+      // then the wedding records its id (engagementEventId).
+      let engagementEventId = form.engagementEventId || ''
+      if (form.type === 'marriage' && withEngagement) {
+        const res = await saveCaringEvent({
+          type: 'engagement', date: engagement.date, time: engagement.time, venue: engagement.venue,
+          officiant: engagement.officiant, notes: '', status: 'scheduled', churchRole: churchRoleOf(form), churchSide: form.churchSide || 'both',
+          batchCode: suggestBatchCode('engagement', engagement.date, events),
+          participants: numbered.map((p) => ({ ...p, key: newKey() })),
+        }, { savedBy })
+        engagementEventId = res.id
+      }
+      const { warnings } = await saveCaringEvent({ ...form, ...(isCoupleEvent(form.type) ? { churchRole: churchRoleOf(form), churchSide: form.churchSide || 'both' } : {}), id: initial?.id, participants: numbered, ...(engagementEventId ? { engagementEventId } : {}) }, { previous: isEdit ? initial : null, savedBy })
       if (warnings.length) {
         const names = numbered.filter((p) => warnings.includes(p.key)).map((p) => participantTitle(form.type, p))
         alert(`Saved. These participants have no linked profile record, so nothing was written to PCS for them:\n\n${names.join('\n')}`)
@@ -182,11 +216,11 @@ function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], rive
       )
     }
     return (
-      <PcsPersonPicker entries={form.type === 'baptism' ? [...pcsEntries, ...visitorEntries] : pcsEntries} exclude={chosenIds}
-        placeholder={form.type === 'marriage' ? 'Add a couple: search the first partner in PCS…'
+      <PcsPersonPicker entries={form.type === 'baptism' || isCoupleEvent(form.type) ? [...pcsEntries, ...visitorEntries] : pcsEntries} exclude={chosenIds}
+        placeholder={isCoupleEvent(form.type) ? 'Add a couple: search the first partner in PCS or D-Light visitors…'
           : form.type === 'baptism' ? 'Add participant: search PCS or D-Light visitors by name or phone…'
           : 'Add participant: search PCS by name or phone…'}
-        onPick={(person) => setParticipants((l) => [...l, { key: newKey(), ...person, ...(form.type === 'marriage' ? { spouse: null } : {}) }])} />
+        onPick={(person) => setParticipants((l) => [...l, { key: newKey(), ...person, ...(isCoupleEvent(form.type) ? { spouse: null } : {}) }])} />
     )
   })()
 
@@ -202,17 +236,57 @@ function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], rive
         <div className="p-5 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block sm:col-span-2">{label('Event type')}
-              <select value={form.type} disabled={isEdit} onChange={(e) => set({ type: e.target.value, participants: [] })} className={`${inp} disabled:bg-slate-50`}>
+              <select value={form.type} disabled={isEdit} onChange={(e) => set({ type: e.target.value, participants: [], churchRole: isCoupleEvent(e.target.value) ? (form.churchRole || 'presiding') : undefined, churchSide: isCoupleEvent(e.target.value) ? (form.churchSide || 'both') : undefined })} className={`${inp} disabled:bg-slate-50`}>
                 {CARING_EVENT_TYPES.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
               </select>
             </label>
+            {isCoupleEvent(form.type) && (
+              <fieldset className="sm:col-span-2">
+                <legend className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">Church Role</legend>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {['presiding', 'participating'].map((role) => {
+                    const on = churchRoleOf(form) === role
+                    return (
+                      <button key={role} type="button" aria-pressed={on} onClick={() => setChurchRole(role)}
+                        className={`min-h-[44px] px-3 rounded-xl border-2 text-sm font-bold text-left transition-colors ${on
+                          ? (role === 'presiding' ? 'border-emerald-500 bg-emerald-50 text-emerald-800' : 'border-sky-500 bg-sky-50 text-sky-800')
+                          : 'border-slate-200 bg-white text-slate-500 hover:border-slate-300'}`}>
+                        {on ? '● ' : '○ '}{CHURCH_ROLES[role].option}
+                      </button>
+                    )
+                  })}
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  {participating
+                    ? 'Officiated elsewhere: enter the outside officiant and venue. No serial number in our register; the member partner(s) are still linked in PCS.'
+                    : 'Our pastor officiates: recorded in our register with a serial number and certificate.'}
+                </p>
+              </fieldset>
+            )}
+            {isCoupleEvent(form.type) && (
+              <fieldset className="sm:col-span-2">
+                <legend className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">Church Representation / Side</legend>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {['bride', 'groom', 'both'].map((side) => {
+                    const on = (form.churchSide || 'both') === side
+                    return (
+                      <button key={side} type="button" aria-pressed={on} onClick={() => set({ churchSide: side })}
+                        className={`min-h-[44px] px-3 py-1.5 rounded-xl border-2 text-left transition-colors ${on ? `${CHURCH_SIDES[side].cls} border-current` : 'border-slate-200 bg-white text-slate-500 hover:border-slate-300'}`}>
+                        <span className="block text-sm font-bold">{on ? '● ' : '○ '}{CHURCH_SIDES[side].option}</span>
+                        <span className="block text-[10px] opacity-80">{CHURCH_SIDES[side].hint}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </fieldset>
+            )}
             <label className="block">{label('Date')}<DateInput value={form.date} onChange={(e) => set({ date: e.target.value })} className={inp} /></label>
             <label className="block">{label('Time (optional)')}<input type="time" value={form.time} onChange={(e) => set({ time: e.target.value })} className={inp} /></label>
             <label className="block">{label('Batch / Event code')}
               <input value={form.batchCode} onChange={(e) => { setCodeTouched(true); set({ batchCode: e.target.value }) }} className={inp} />
             </label>
-            <label className="block">{label('Officiating Pastor / Minister')}<input value={form.officiant} onChange={(e) => set({ officiant: e.target.value })} className={inp} /></label>
-            <label className="block sm:col-span-2">{label('Venue / Church location')}<input value={form.venue} onChange={(e) => set({ venue: e.target.value })} className={inp} /></label>
+            <label className="block">{label(participating ? 'Officiating Pastor / Minister (outside)' : 'Officiating Pastor / Minister')}<input value={form.officiant} onChange={(e) => set({ officiant: e.target.value })} placeholder={participating ? 'e.g. Rev. … (officiating church)' : ''} className={inp} /></label>
+            <label className="block sm:col-span-2">{label(participating ? 'Venue / Church location (outside)' : 'Venue / Church location')}<input value={form.venue} onChange={(e) => set({ venue: e.target.value })} placeholder={participating ? 'Church / venue where the ceremony is held' : ''} className={inp} /></label>
           </div>
           {isEdit && <p className="text-xs text-slate-400">The event type can't be changed after saving. Delete the event and create a new one instead.</p>}
 
@@ -224,14 +298,14 @@ function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], rive
             {participants.map((p, i) => (
               <div key={p.key} className="rounded-xl border border-slate-200 p-3 space-y-2">
                 <div className="flex items-start gap-2">
-                  <span className="text-xs font-black text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-md px-1.5 py-0.5 mt-0.5">{serialLabel(form.type === 'baptism' ? baptismPreview[i].serialNo : i + 1)}</span>
+                  <span className="text-xs font-black text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-md px-1.5 py-0.5 mt-0.5">{participating ? '—' : serialLabel(form.type === 'baptism' ? baptismPreview[i].serialNo : i + 1)}</span>
                   <div className="flex-1 min-w-0">
                     {form.type === 'dedication' ? (
                       p.isSurprise
                         ? <p className="text-sm font-semibold text-slate-800">{p.childName} <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-100 text-violet-700 border border-violet-200">🔒 Surprise name</span></p>
                         : <input value={p.childName || ''} onChange={(e) => updateRow(p.key, { childName: e.target.value })} placeholder="Child's name" className={inp} />
                     ) : (
-                      <p className="text-sm font-semibold text-slate-800">{p.name} <span className="text-xs font-normal text-slate-400">{pcsIdLabel(p)}</span></p>
+                      <p className="text-sm font-semibold text-slate-800">{p.name}</p>
                     )}
                   </div>
                   <div className="flex gap-1 flex-shrink-0">
@@ -241,12 +315,12 @@ function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], rive
                   </div>
                 </div>
 
-                {form.type === 'marriage' && (
+                {isCoupleEvent(form.type) && (
                   p.spouse ? (
-                    <p className="text-sm text-slate-700 pl-9">& <b>{p.spouse.name}</b> <span className="text-xs text-slate-400">{p.spouse.pcsEntryId ? pcsIdLabel(p.spouse) : 'not in PCS'}</span>
+                    <p className="text-sm text-slate-700 pl-9">& <b>{p.spouse.name}</b> {!p.spouse.pcsEntryId && <span className="text-xs text-slate-400">not in PCS</span>}
                       <button type="button" onClick={() => updateRow(p.key, { spouse: null })} className="ml-2 text-xs text-slate-400 hover:text-red-500">change</button></p>
                   ) : (
-                    <div className="pl-9"><PcsPersonPicker entries={pcsEntries} exclude={chosenIds} allowTyped placeholder="Partner: search PCS, or type a name" onPick={(sp) => updateRow(p.key, { spouse: sp })} /></div>
+                    <div className="pl-9"><PcsPersonPicker entries={[...pcsEntries, ...visitorEntries]} exclude={chosenIds} placeholder="Partner: search PCS or D-Light visitors (new names: add at Visitor Entry first)" onPick={(sp) => updateRow(p.key, { spouse: sp })} /></div>
                   )
                 )}
 
@@ -273,9 +347,32 @@ function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], rive
 
           <label className="block">{label('Notes (optional)')}<textarea rows={2} value={form.notes} onChange={(e) => set({ notes: e.target.value })} className={`${inp} resize-none`} /></label>
 
+          {form.type === 'marriage' && (linkedEngagement ? (
+            <p className="text-xs text-rose-800 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+              💍 Linked engagement: <b>{linkedEngagement.batchCode || 'Engagement'}</b>{linkedEngagement.date ? ` · ${formatShortDate(linkedEngagement.date)}` : ''}{linkedEngagement.venue ? ` · ${linkedEngagement.venue}` : ''}
+            </p>
+          ) : (
+            <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-3 space-y-3">
+              <label className="flex items-center gap-2 text-sm font-semibold text-rose-800 cursor-pointer">
+                <input type="checkbox" checked={withEngagement} onChange={(e) => setWithEngagement(e.target.checked)} className="w-4 h-4 accent-rose-600" />
+                + Also schedule / link Marriage Engagement event
+              </label>
+              {withEngagement && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="block">{label('Engagement date')}<DateInput value={engagement.date} onChange={(e) => setEngagement((x) => ({ ...x, date: e.target.value }))} className={inp} /></label>
+                  <label className="block">{label('Time (optional)')}<input type="time" value={engagement.time} onChange={(e) => setEngagement((x) => ({ ...x, time: e.target.value }))} className={inp} /></label>
+                  <label className="block">{label('Officiating Pastor / Minister')}<input value={engagement.officiant} onChange={(e) => setEngagement((x) => ({ ...x, officiant: e.target.value }))} className={inp} /></label>
+                  <label className="block">{label('Venue / Church location')}<input value={engagement.venue} onChange={(e) => setEngagement((x) => ({ ...x, venue: e.target.value }))} className={inp} /></label>
+                  <p className="sm:col-span-2 text-[11px] text-rose-700">Saving creates a separate Marriage Engagement event for the same couple(s) and links it to this wedding.</p>
+                </div>
+              )}
+            </div>
+          ))}
+
           <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
             {form.type === 'baptism' && 'Saving marks each participant as baptised in PCS, with this date, venue, batch code and their serial number.'}
             {form.type === 'marriage' && 'Saving sets both partners to Married in PCS, with this wedding date, and links them as each other\'s spouse.'}
+            {form.type === 'engagement' && 'Saving records the engagement date and fiancé(e) on both partners\' profiles and links their marriage application. Marital status is not changed.'}
             {form.type === 'dedication' && 'Saving records the dedication date and pastor on each child, inside the linked parents\' PCS profiles.'}
             {form.type === 'burial' && 'Saving marks each participant as Promoted to Glory in PCS. They stay in PCS and drop out of all absence warnings.'}
             {isEdit && ' Participants removed here have what this event wrote taken back out of their profile.'}
@@ -541,6 +638,12 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
                   className="w-full text-left px-4 py-3 flex flex-wrap items-center gap-x-3 gap-y-1 hover:bg-slate-50">
                   <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${TYPE_CLS[ev.type] || TYPE_CLS.burial}`}>{t.short}</span>
                   <span className="text-sm font-black text-slate-800">{ev.batchCode || '—'}</span>
+                  {churchRoleOf(ev) && (
+                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${CHURCH_ROLES[churchRoleOf(ev)].cls}`}>{CHURCH_ROLES[churchRoleOf(ev)].label}</span>
+                  )}
+                  {churchSideOf(ev) && (
+                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${CHURCH_SIDES[churchSideOf(ev)].cls}`}>{CHURCH_SIDES[churchSideOf(ev)].label}</span>
+                  )}
                   {ev.status === 'completed'
                     ? <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">Completed</span>
                     : <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200">Scheduled</span>}
@@ -560,7 +663,7 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
                           <tr className="text-left text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-200">
                             <th className="py-1.5 pr-3">Serial</th>
                             <th className="py-1.5 pr-3">Name</th>
-                            <th className="py-1.5 pr-3">PCS ID</th>
+                            <th className="py-1.5 pr-3">Membership No.</th>
                             <th className="py-1.5 pr-3">Batch</th>
                             <th className="py-1.5">Status</th>
                             {ev.type === 'baptism' && <th className="py-1.5 pl-3">Certificate</th>}
@@ -569,7 +672,7 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
                         <tbody>
                           {(ev.participants || []).map((p) => (
                             <tr key={p.key} className="border-b border-slate-100 last:border-0">
-                              <td className="py-2 pr-3 font-bold text-indigo-700">{serialLabel(p.serialNo)}</td>
+                              <td className="py-2 pr-3 font-bold text-indigo-700">{p.serialNo ? serialLabel(p.serialNo) : '—'}</td>
                               <td className="py-2 pr-3 text-slate-800">
                                 {revealedNames[p.key] || participantTitle(ev.type, p)}
                                 {p.isSurprise && !revealedNames[p.key] && <span className="ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-violet-100 text-violet-700 border border-violet-200">🔒 Surprise name</span>}
@@ -579,9 +682,9 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
                                 {ev.type === 'dedication' && (p.parents || []).length > 0 && <span className="block text-xs text-slate-400">Parents: {p.parents.map((x) => x.name).join(', ')}</span>}
                               </td>
                               <td className="py-2 pr-3 text-slate-500">
-                                {ev.type === 'dedication' ? (p.parents || []).map(pcsIdLabel).join(', ') || '—'
-                                  : ev.type === 'marriage' ? [pcsIdLabel(p), p.spouse?.pcsEntryId ? pcsIdLabel(p.spouse) : 'not in PCS'].join(' / ')
-                                  : pcsIdLabel(p)}
+                                {(ev.type === 'dedication' ? (p.parents || []).map(memberNoLabel).filter(Boolean).join(', ')
+                                  : isCoupleEvent(ev.type) ? [memberNoLabel(p), memberNoLabel(p.spouse)].filter(Boolean).join(' / ')
+                                  : memberNoLabel(p)) || '—'}
                               </td>
                               <td className="py-2 pr-3 text-slate-500">{ev.batchCode || '—'}</td>
                               <td className="py-2">
@@ -616,6 +719,8 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
                             Print Certificates
                           </button>
                         </>
+                      ) : churchRoleOf(ev) === 'participating' ? (
+                        <span className="text-xs text-slate-500">Officiated elsewhere: no church certificate.</span>
                       ) : (
                         <button type="button" onClick={() => openCaringEventCertificates(ev)} className="min-h-[40px] px-4 rounded-xl bg-[#92400e] text-white text-sm font-bold hover:bg-[#7c3510]">
                           Print Event Certificates

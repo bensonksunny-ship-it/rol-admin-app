@@ -18,6 +18,8 @@ function certificateBody(event, p) {
   switch (event.type) {
     case 'marriage':
       return `This is to certify that ${name(legal(p))} and ${name(legal(p.spouse))} were united in Holy Matrimony on ${date} at ${venue}, in the presence of God and these witnesses.`
+    case 'engagement':
+      return `This records that ${name(legal(p))} and ${name(legal(p.spouse))} were engaged to be married on ${date} at ${venue}, with the blessing of the church.`
     case 'dedication': {
       const parents = (p.parents || []).map(legal).filter(Boolean).join(' and ')
       return `This is to certify that ${name(p.childName)}${parents ? `, child of ${esc(parents)},` : ''} was dedicated to the Lord on ${date} at ${venue}.`

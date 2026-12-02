@@ -11,6 +11,7 @@ import useRefreshPendingApplication from '../../hooks/useRefreshPendingApplicati
 import {
   DEDICATION_PARENT_FIELDS, DEDICATION_BABY_FIELDS, dedicationFieldValue, dedicationDisplayName, hasValue,
 } from '../../constants/dedicationForm'
+import LinkedEventCard from './LinkedEventCard'
 
 const fmt = (d) => d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' }) : ''
 
@@ -158,6 +159,9 @@ export default function DedicationApplicationModal({ entry, prefill, userEmail, 
                   <p className="p-3 text-xs text-slate-500">Add this child to a Baby Dedication event in Caring → Events. {surpriseHidden ? 'The name is revealed automatically when that event is marked Completed.' : ''}</p>
                 </div>
               )}
+
+              {/* Event this application is on (date, time, venue, officiant, serial) — read live from Caring → Events. */}
+              <LinkedEventCard type="dedication" app={app} pcsEntryId={entry?.id} />
 
               <label className="block space-y-1">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Office notes</span>

@@ -11,6 +11,7 @@ import useRefreshPendingApplication from '../../hooks/useRefreshPendingApplicati
 import { baptismFieldValue, visibleBaptismFields, hasValue } from '../../constants/baptismForm'
 import { openBaptismFormPrint, applicantFullName } from '../../utils/baptismFormPrint'
 import BaptismStagesPanel from './BaptismStagesPanel'
+import LinkedEventCard from './LinkedEventCard'
 
 // Last Batch No. used, pre-filled when assigning the next one (per browser).
 const BATCH_KEY = 'rol.baptismBatch'
@@ -242,6 +243,9 @@ export default function BaptismApplicationModal({ entry, prefill, userEmail, onC
                   </button>
                 </div>
               </div>}
+
+              {/* Event this application is on (date, time, venue, officiant, serial) — read live from Caring → Events. */}
+              <LinkedEventCard type="baptism" app={app} pcsEntryId={entry?.id} />
 
               <label className="block space-y-1">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Office notes</span>
