@@ -9,7 +9,7 @@
  * place for that override to drift out of sync. */
 export default function OperationsTabBar({ tabs, active, onChange }) {
   return (
-    <div className="flex flex-wrap gap-1 border-b border-slate-200">
+    <div className="flex gap-1 overflow-x-auto scrollbar-hide whitespace-nowrap border-b border-slate-200">
       {tabs.map((tab) => {
         const { key, label, Icon } = tab
         const isActive = active === key
@@ -18,7 +18,7 @@ export default function OperationsTabBar({ tabs, active, onChange }) {
             key={key}
             type="button"
             onClick={() => onChange(key)}
-            className={`flex items-center gap-1.5 px-3 py-2 text-sm font-medium border-b-2 -mb-px transition-colors whitespace-nowrap ${
+            className={`flex-shrink-0 min-h-[44px] flex items-center gap-1.5 px-3 py-2 text-sm font-medium border-b-2 -mb-px transition-colors whitespace-nowrap ${
               isActive
                 ? 'border-indigo-600 text-indigo-700'
                 : 'border-transparent text-slate-500 hover:text-slate-700'

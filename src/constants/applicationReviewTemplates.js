@@ -5,9 +5,16 @@
 // and apply until a template is saved, and for any template never saved.
 import { INTERVIEW_QUESTIONS, INTERVIEW_ANSWERS } from './membershipInterview'
 
-// Every review question is an MCQ (user's call, Nov 2026): the reviewer picks one
-// option. Older saved types ('yesno' / 'short' / 'long') load as MCQ with Yes / No.
-export const QUESTION_TYPES = [{ value: 'choice', label: 'MCQ' }]
+// Answer types (user's call, Dec 2026): MCQ (pick one option — Yes / No by default),
+// Paragraph (multi-line answer) or Short Answer (one line). An older 'yesno' tick
+// question loads as an MCQ with Yes / No.
+export const QUESTION_TYPES = [
+  { value: 'choice', label: 'MCQ', hint: 'The reviewer picks one option' },
+  { value: 'long', label: 'Paragraph', hint: 'The reviewer writes a few lines' },
+  { value: 'short', label: 'Short Answer', hint: 'The reviewer writes one line' },
+]
+export const isTextQuestion = (q) => q?.type === 'long' || q?.type === 'short'
+export const MAX_ANSWER_LENGTH = 2000
 export const MCQ_DEFAULT_OPTIONS = ['Yes', 'No']
 export const MIN_MCQ_OPTIONS = 2
 
@@ -60,17 +67,22 @@ export const DEFAULT_TEMPLATES = {
 
 const str = (v) => String(v ?? '')
 
-/** One question, cleaned — always an MCQ with at least two options. */
+/** One question, cleaned: a known type; MCQ keeps ≥ 2 options, text types a placeholder / limit. */
 export function normalizeQuestion(q, i = 0) {
   const saved = Array.isArray(q?.options) ? q.options.map(str) : []
+  const type = q?.type === 'long' || q?.type === 'short' ? q.type : 'choice'
+  const isText = type !== 'choice'
+  const maxLength = Math.min(Math.max(parseInt(q?.maxLength, 10) || 0, 0), MAX_ANSWER_LENGTH)
   return {
     key: str(q?.key).trim() || `q${Date.now().toString(36)}${i}`,
     title: '', // short titles were removed from the builder (Nov 2026): the question text stands alone
     text: str(q?.text),
     hint: str(q?.hint),
-    type: 'choice',
+    type,
     required: q?.required !== false,
-    options: saved.filter((o) => o.trim()).length >= MIN_MCQ_OPTIONS ? saved : [...MCQ_DEFAULT_OPTIONS],
+    options: isText ? [] : (saved.filter((o) => o.trim()).length >= MIN_MCQ_OPTIONS ? saved : [...MCQ_DEFAULT_OPTIONS]),
+    placeholder: isText ? str(q?.placeholder) : '',
+    maxLength: isText ? maxLength : 0, // 0 = no limit
   }
 }
 
@@ -88,7 +100,7 @@ export function normalizeTemplate(key, saved) {
 export const fillInstructions = (text, name) =>
   str(text).replace(/\{name\}/g, String(name || 'the applicant').trim().split(/\s+/)[0] || 'the applicant')
 
-/** Whether a question has an answer (an option picked; a legacy tick counts). */
+/** Whether a question has an answer (an option picked or text written; a legacy tick counts). */
 export function isAnswered(q, value) {
   return value === true || str(value).trim() !== ''
 }
@@ -107,9 +119,16 @@ export const missingRequired = (questions, answers) =>
 export const questionSnapshot = (questions, answers) =>
   questions.map((q) => ({
     key: q.key, question: q.title ? `${q.title}: ${q.text}` : q.text, type: q.type,
-    options: q.options.filter((o) => o.trim()),
+    ...(q.type === 'choice' ? { options: q.options.filter((o) => o.trim()) } : {}),
     answer: str(answers?.[q.key]).trim(),
   }))
+
+/** ✔ / ✖ / • beside a saved answer: only MCQ (and older tick) answers get a tick or cross. */
+export const answerMark = (type, value) => {
+  if (type === 'long' || type === 'short') return '•'
+  if (isYesAnswer(value)) return '✔'
+  return value === false || /^\s*no\b/i.test(str(value)) ? '✖' : '•'
+}
 
 /** A saved answer shown as text (older tick boxes read Yes / No). */
 export const answerText = (type, value) =>

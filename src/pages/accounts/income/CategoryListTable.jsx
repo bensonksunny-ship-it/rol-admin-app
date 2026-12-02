@@ -342,7 +342,7 @@ export default function CategoryListTable({
           </thead>
           <tbody className="bg-white divide-y divide-slate-100">
             {rows.map((row, r) => (
-              <tr key={row.key} className="group bg-white hover:bg-slate-50 transition-colors">
+              <tr key={row.key} data-incomplete-row={!row.entry && !row.blank ? 'true' : undefined} className="group bg-white hover:bg-slate-50 transition-colors">
                 {cols.map((col, c) => {
                   const cellLabel = `${title} row ${r + 1} ${col.label}`
                   if (col.key === 'paymentMode') {

@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext'
 import { canAccessAccountsEntry } from '../../utils/accountsEntryAccess'
 import { normalizeDepartmentName } from '../../constants/roles'
 import { SAVINGS_FUNDS } from '../../constants/savingsFunds'
+import { stampClassifiedPdf } from '../../utils/financeClassified'
 import {
   getFinanceIncome,
   getFinanceExpense,
@@ -324,13 +325,15 @@ export default function TallyPage({ controlledMonth, onMonthChange } = {}) {
       const PAGE_W = 210
       const PAGE_H = 297
       const margin = 8
+      const top = 16 // room for the Grade A Classified notice
       let w = PAGE_W - margin * 2
       let h = (canvas.height / canvas.width) * w
-      if (h > PAGE_H - margin * 2) {
-        h = PAGE_H - margin * 2
+      if (h > PAGE_H - top - margin) {
+        h = PAGE_H - top - margin
         w = (canvas.width / canvas.height) * h
       }
-      doc.addImage(canvas.toDataURL('image/png'), 'PNG', (PAGE_W - w) / 2, margin, w, h)
+      doc.addImage(canvas.toDataURL('image/png'), 'PNG', (PAGE_W - w) / 2, top, w, h)
+      stampClassifiedPdf(doc)
       doc.save(`account-sheet-${monthKey}.pdf`)
     } catch (err) {
       console.error('[Tally] PDF export failed', err)

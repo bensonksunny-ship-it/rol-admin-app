@@ -1,8 +1,8 @@
 // Renders a reviewer form's questions (Application Questions & Instructions
-// settings). Every question is an MCQ (Nov 2026): its options show as clickable
-// radio pills and the picked option's label is the answer. `answers` is
-// { [questionKey]: label }; `notes` (optional) adds a "Notes (optional)" line under
-// each question — the Deacon interview.
+// settings) by type: MCQ as clickable radio pills (the picked option's label is the
+// answer), Paragraph as a multi-line text box, Short Answer as a one-line box.
+// `answers` is { [questionKey]: label | text }; `notes` (optional) adds a
+// "Notes (optional)" line under each MCQ — the Deacon interview.
 import { isYesAnswer } from '../constants/applicationReviewTemplates'
 
 const ON = {
@@ -14,21 +14,44 @@ const onClass = (opt, i) => (isYesAnswer(opt) ? ON.yes : /^\s*no\b/i.test(opt) ?
 
 export default function ReviewQuestionFields({ questions, answers, onChange, notes = null, onNoteChange = null, accent = 'emerald' }) {
   const ring = { emerald: 'focus:ring-emerald-200', violet: 'focus:ring-violet-200', sky: 'focus:ring-sky-200', indigo: 'focus:ring-indigo-200' }[accent] || 'focus:ring-slate-200'
-  const field = `w-full px-3 h-10 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 ${ring}`
+  const field = `w-full px-3 rounded-xl border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 ${ring}`
   return (
     <div className="space-y-2">
       {questions.map((q, i) => {
         const v = answers?.[q.key]
+        const isText = q.type === 'long' || q.type === 'short'
+        const labelId = `rq-${q.key}`
+        const label = (
+          <span id={labelId} className="block text-sm text-slate-700">
+            {i + 1}. {q.title ? <b>{q.title}: </b> : null}{q.text}
+            {q.required && <span className="text-red-500"> *</span>}
+            {q.hint && <span className="block text-xs text-slate-500 mt-0.5">{q.hint}</span>}
+          </span>
+        )
+
+        if (isText) {
+          const text = typeof v === 'string' ? v : ''
+          const max = q.maxLength > 0 ? q.maxLength : undefined
+          const props = {
+            value: text, maxLength: max, 'aria-labelledby': labelId, placeholder: q.placeholder || (q.type === 'long' ? 'Write your answer…' : 'Your answer'),
+            onChange: (e) => onChange(q.key, e.target.value),
+          }
+          return (
+            <div key={q.key} className={`rounded-xl border px-3 py-2.5 space-y-2 ${text.trim() ? 'border-slate-300 bg-slate-50/60' : 'border-slate-200'}`}>
+              {label}
+              {q.type === 'long'
+                ? <textarea rows={4} {...props} className={`${field} py-2 resize-y min-h-[96px]`} />
+                : <input {...props} className={`${field} h-10`} />}
+              {max && <p className="text-[11px] text-slate-400 text-right">{text.length} / {max}</p>}
+            </div>
+          )
+        }
+
         const picked = v === true ? q.options.find(isYesAnswer) : v // a legacy tick reads as the "Yes" option
         const options = (q.options || []).filter((o) => String(o).trim())
-        const labelId = `rq-${q.key}`
         return (
           <div key={q.key} className={`rounded-xl border px-3 py-2.5 space-y-2 ${picked ? 'border-slate-300 bg-slate-50/60' : 'border-slate-200'}`}>
-            <span id={labelId} className="block text-sm text-slate-700">
-              {i + 1}. {q.title ? <b>{q.title}: </b> : null}{q.text}
-              {q.required && <span className="text-red-500"> *</span>}
-              {q.hint && <span className="block text-xs text-slate-500 mt-0.5">{q.hint}</span>}
-            </span>
+            {label}
             <div className="flex flex-wrap gap-2" role="radiogroup" aria-labelledby={labelId}>
               {options.map((opt, oi) => {
                 const on = picked === opt
@@ -42,7 +65,7 @@ export default function ReviewQuestionFields({ questions, answers, onChange, not
               })}
             </div>
             {notes && (
-              <input value={notes[q.key] || ''} onChange={(e) => onNoteChange(q.key, e.target.value)} placeholder="Notes (optional)" className={field} />
+              <input value={notes[q.key] || ''} onChange={(e) => onNoteChange(q.key, e.target.value)} placeholder="Notes (optional)" className={`${field} h-10`} />
             )}
           </div>
         )

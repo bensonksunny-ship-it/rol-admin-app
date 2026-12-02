@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { format } from 'date-fns'
 import {
   getDepartmentEvents,
@@ -10,6 +10,61 @@ import {
 } from '../../services/firestore'
 import LiveElapsedTimer from '../LiveElapsedTimer'
 import ProgramConfirmSheet from '../ProgramConfirmSheet'
+import { ArrowLeft, CalendarDays, CheckCircle2, Clock, Pencil, PartyPopper, Play, RotateCcw, SkipForward, Timer as TimerIcon, ListChecks, Plus, Radio, Sparkles, Trash2, Users, Wallet } from 'lucide-react'
+
+// ── Events tab look: a colour per event (by type word in the name, else a stable pick) ──
+const EVENT_ACCENTS = {
+  rose: { stripe: 'bg-rose-500', badge: 'bg-gradient-to-br from-rose-500 to-pink-500', soft: 'bg-rose-50 text-rose-700', ring: 'ring-rose-300 border-rose-200 bg-rose-50/60' },
+  emerald: { stripe: 'bg-emerald-500', badge: 'bg-gradient-to-br from-emerald-500 to-teal-500', soft: 'bg-emerald-50 text-emerald-700', ring: 'ring-emerald-300 border-emerald-200 bg-emerald-50/60' },
+  amber: { stripe: 'bg-amber-500', badge: 'bg-gradient-to-br from-amber-500 to-orange-500', soft: 'bg-amber-50 text-amber-700', ring: 'ring-amber-300 border-amber-200 bg-amber-50/60' },
+  violet: { stripe: 'bg-violet-500', badge: 'bg-gradient-to-br from-violet-500 to-indigo-500', soft: 'bg-violet-50 text-violet-700', ring: 'ring-violet-300 border-violet-200 bg-violet-50/60' },
+  sky: { stripe: 'bg-sky-500', badge: 'bg-gradient-to-br from-sky-500 to-blue-500', soft: 'bg-sky-50 text-sky-700', ring: 'ring-sky-300 border-sky-200 bg-sky-50/60' },
+}
+const ACCENT_RULES = [
+  [/anniversar|wedding|valentine|love/i, 'rose'],
+  [/christmas|carol|harvest|thanks/i, 'emerald'],
+  [/easter|good friday|new year|watch ?night|festival|celebrat/i, 'amber'],
+  [/conference|camp|retreat|seminar|revival|crusade|convention/i, 'violet'],
+  [/youth|kids|children|vbs|sports|outing|picnic/i, 'sky'],
+]
+function eventAccent(ev) {
+  const name = String(ev?.name || '')
+  const hit = ACCENT_RULES.find(([re]) => re.test(name))
+  if (hit) return EVENT_ACCENTS[hit[1]]
+  const keys = Object.keys(EVENT_ACCENTS)
+  let h = 0
+  for (const ch of String(ev?.id || name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0
+  return EVENT_ACCENTS[keys[h % keys.length]]
+}
+
+/** Live stage of an event from its programs' recorded start times. */
+function eventLiveStatus(ev) {
+  const programs = Array.isArray(ev?.programs) ? ev.programs : []
+  if (!programs.length) return { key: 'empty', label: 'No programs', detail: 'Add programs to run it live', pill: 'bg-slate-100 text-slate-500' }
+  const sorted = [...programs].sort((a, b) => Number(a.programNo ?? 0) - Number(b.programNo ?? 0))
+  const started = sorted.filter((p) => p.realtime?.startAtMs != null)
+  if (!started.length) return { key: 'ready', label: 'Not started', detail: `${sorted.length} program${sorted.length === 1 ? '' : 's'} ready`, pill: 'bg-indigo-50 text-indigo-600' }
+  if (started.length === sorted.length) return { key: 'done', label: 'All run', detail: 'All programs timed', pill: 'bg-emerald-50 text-emerald-700' }
+  const now = sorted[sorted.findIndex((p) => p.realtime?.startAtMs == null) - 1]
+  return { key: 'live', label: 'Live', detail: `Now: ${now?.programName || 'Program'}`, pill: 'bg-pink-100 text-pink-700' }
+}
+
+/** "1h 05m" / "12m 30s" since startMs, ticking every second. */
+function ElapsedSince({ startMs }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [])
+  const secs = Math.max(0, Math.floor((now - startMs) / 1000))
+  const h = Math.floor(secs / 3600)
+  const m = Math.floor((secs % 3600) / 60)
+  const sec = secs % 60
+  return <>{h ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m ${String(sec).padStart(2, '0')}s`}</>
+}
+
+const firstLine = (text) => String(text || '').split(/\n/).map((l) => l.trim()).find(Boolean) || ''
+
 
 /**
  * Event-M department's Events + Live Control tabs (moved out of DepartmentHub).
@@ -49,6 +104,26 @@ export default function EventManagementTabs({ activeTab, department, canEdit, us
   const [liveMembersForCell, setLiveMembersForCell] = useState([])
   const [liveMembersLoading, setLiveMembersLoading] = useState(false)
   const [liveAddNameInput, setLiveAddNameInput] = useState('')
+  const detailRef = useRef(null)
+
+  // Phones show the event list OR one event's detail (not two squeezed columns):
+  // picking an event brings its detail panel into view.
+  const openEvent = (id) => {
+    setSelectedEventId(id)
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      requestAnimationFrame(() => detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+    }
+  }
+  const openEditProgram = (p) => {
+    setEventProgramEditingId(p.id || null)
+    setEventProgramForm({
+      programNo: p.programNo ?? '',
+      programName: p.programName ?? '',
+      programBy: p.programBy ?? '',
+      duration: p.duration ?? '',
+    })
+    setEventProgramModalOpen(true)
+  }
 
   useEffect(() => {
     if ((activeTab !== 'events' && activeTab !== 'liveControl') || !department) return
@@ -199,8 +274,22 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
     <>
           {activeTab === 'events' && (
             <div className="space-y-4">
-              <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex flex-wrap items-center justify-between gap-3">
-                <h2 className="font-semibold text-slate-800">Event Management</h2>
+              <div className="relative overflow-hidden rounded-2xl border border-indigo-100 bg-gradient-to-r from-indigo-50 via-violet-50 to-pink-50 shadow-sm p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500" aria-hidden="true" />
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="w-11 h-11 flex-shrink-0 rounded-xl bg-gradient-to-br from-indigo-600 via-purple-600 to-pink-500 text-white flex items-center justify-center shadow-sm">
+                    <CalendarDays size={22} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h2 className="text-lg font-bold text-slate-900">Event Management</h2>
+                      <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-white/80 border border-indigo-200 text-indigo-700">
+                        {deptEvents.length} event{deptEvents.length === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500">Plan programs, budget and team, then run them live.</p>
+                  </div>
+                </div>
                 {canEdit && (
                   <button
                     type="button"
@@ -208,15 +297,15 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                       setNewEventName('')
                       setNewEventModalOpen(true)
                     }}
-                    className="px-4 min-h-[44px] py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700 active:bg-indigo-800 transition-colors"
+                    className="w-full sm:w-auto justify-center inline-flex items-center gap-1.5 px-4 min-h-[44px] py-2 rounded-xl bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-500 text-white text-sm font-bold shadow-sm hover:opacity-95 active:scale-[0.98] transition"
                   >
-                    Add Event
+                    <Plus size={16} /> Add Event
                   </button>
                 )}
               </div>
               {newEventModalOpen && canEdit && (
-                <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl max-w-md w-full p-6">
+                <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-3 sm:p-4">
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-full max-w-full sm:max-w-md max-h-[90vh] overflow-y-auto p-4 sm:p-6">
                     <h3 className="font-semibold text-slate-900 dark:text-white mb-3">Add event</h3>
                     <form
                       onSubmit={async (e) => {
@@ -277,44 +366,182 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
               {eventsLoading ? (
                 <p className="text-slate-500 px-2">Loading…</p>
               ) : (
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                  <div className="bg-white rounded-xl border border-slate-200 p-4 max-h-[70vh] overflow-y-auto">
-                    <h3 className="text-sm font-semibold text-slate-700 mb-2">Events</h3>
-                    <ul className="space-y-1">
-                      {deptEvents.map((ev) => (
-                        <li key={ev.id}>
-                          <button
-                            type="button"
-                            onClick={() => setSelectedEventId(ev.id)}
-                            className={`w-full text-left px-3 py-2 rounded-lg text-sm ${
-                              selectedEventId === ev.id ? 'bg-indigo-100 text-indigo-900' : 'hover:bg-slate-50'
-                            }`}
-                          >
-                            {ev.name || 'Untitled'}
-                          </button>
-                        </li>
-                      ))}
+                <div className="flex flex-col lg:flex-row lg:items-start gap-5">
+                  <div className={`w-full lg:w-72 shrink-0 bg-white rounded-2xl border border-slate-200 shadow-sm p-3 sm:p-4 lg:max-h-[75vh] lg:overflow-y-auto ${selectedEventId ? 'hidden lg:block' : ''}`}>
+                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-3">Events</h3>
+                    <ul className="space-y-2.5">
+                      {deptEvents.map((ev) => {
+                        const acc = eventAccent(ev)
+                        const live = eventLiveStatus(ev)
+                        const active = selectedEventId === ev.id
+                        const count = ev.programs?.length || 0
+                        return (
+                          <li key={ev.id}>
+                            <button
+                              type="button"
+                              onClick={() => openEvent(ev.id)}
+                              aria-current={active ? 'true' : undefined}
+                              className={`relative w-full overflow-hidden text-left rounded-xl border pl-4 pr-3 py-3 transition-all hover:-translate-y-0.5 hover:shadow-md ${
+                                active ? `ring-2 shadow-md ${acc.ring}` : 'border-slate-200 bg-white'
+                              }`}
+                            >
+                              <span className={`absolute left-0 inset-y-0 w-1.5 ${acc.stripe}`} aria-hidden="true" />
+                              <div className="flex items-center gap-3">
+                                <span className={`w-9 h-9 flex-shrink-0 rounded-lg text-white flex items-center justify-center shadow-sm ${acc.badge}`}>
+                                  <Sparkles size={16} />
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-sm font-bold text-slate-900 truncate">{ev.name || 'Untitled'}</p>
+                                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                    {ev.createdAt && (
+                                      <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${acc.soft}`}>
+                                        {format(ev.createdAt, 'd MMM yyyy')}
+                                      </span>
+                                    )}
+                                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                                      {count} program{count === 1 ? '' : 's'}
+                                    </span>
+                                    <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full ${live.pill}`}>
+                                      {live.key === 'live' && <span className="w-1.5 h-1.5 rounded-full bg-pink-500 animate-pulse" aria-hidden="true" />}
+                                      {live.label}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+                            </button>
+                          </li>
+                        )
+                      })}
                     </ul>
-                    {deptEvents.length === 0 && <p className="text-sm text-slate-500">No events yet.</p>}
+                    {deptEvents.length === 0 && (
+                      <div className="rounded-xl border border-dashed border-indigo-200 bg-indigo-50/40 p-5 text-center">
+                        <CalendarDays size={22} className="mx-auto text-indigo-400" />
+                        <p className="mt-2 text-sm font-semibold text-slate-600">No events yet</p>
+                        {canEdit && <p className="text-xs text-slate-500">Use + Add Event to create the first one.</p>}
+                      </div>
+                    )}
                   </div>
-                  <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-4">
+                  <div ref={detailRef} className={`flex-1 min-w-0 scroll-mt-20 bg-white rounded-2xl border border-slate-200 shadow-sm p-3 sm:p-6 ${selectedEventId ? '' : 'hidden lg:block'}`}>
+                    {selectedEventId && (
+                      <button type="button" onClick={() => setSelectedEventId(null)}
+                        className="lg:hidden -mt-1 mb-3 inline-flex items-center gap-1.5 min-h-[44px] px-2 rounded-lg text-sm font-semibold text-indigo-600 hover:bg-indigo-50">
+                        <ArrowLeft size={16} /> All events
+                      </button>
+                    )}
                     {!selectedEventId ? (
-                      <p className="text-slate-500 text-sm">Select an event or add one.</p>
+                      <div className="space-y-4">
+                        <div className="rounded-2xl bg-gradient-to-br from-indigo-50 via-violet-50 to-pink-50 border border-indigo-100 p-6 text-center">
+                          <span className="mx-auto w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-600 via-purple-600 to-pink-500 text-white flex items-center justify-center shadow-sm">
+                            <Sparkles size={22} />
+                          </span>
+                          <p className="mt-3 text-base font-bold text-slate-800">Select an event or add one</p>
+                          <p className="text-sm text-slate-500">Pick an event on the left to see its schedule, budget, programs and live status.</p>
+                        </div>
+                        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+                          {[
+                            { icon: Clock, label: 'Schedule', text: 'Start time & date', cls: 'bg-sky-50 border-sky-100 text-sky-700' },
+                            { icon: Wallet, label: 'Budget', text: 'Plan & expenses', cls: 'bg-emerald-50 border-emerald-100 text-emerald-700' },
+                            { icon: ListChecks, label: 'Programs', text: 'Running order', cls: 'bg-amber-50 border-amber-100 text-amber-700' },
+                            { icon: Radio, label: 'Live stage', text: 'Timer & attendance', cls: 'bg-purple-50 border-purple-100 text-purple-700' },
+                          ].map(({ icon, label, text, cls }) => { const Icon = icon; return (
+                            <div key={label} className={`rounded-xl border p-3 opacity-70 ${cls}`}>
+                              <Icon size={16} />
+                              <p className="mt-1.5 text-xs font-bold">{label}</p>
+                              <p className="text-[11px] text-slate-500">{text}</p>
+                            </div>
+                          ) })}
+                        </div>
+                      </div>
                     ) : (
                       <>
-                        <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3 mb-4">
-                          {['program', 'budget', 'team'].map((k) => (
+                        {(() => {
+                          const ev = deptEvents.find((e) => e.id === selectedEventId) || {}
+                          const acc = eventAccent(ev)
+                          const live = eventLiveStatus({ programs: eventForm.programs })
+                          const totalMins = eventForm.programs.reduce((s, p) => s + (Number(p.duration) || 0), 0)
+                          const start = normalizeTimeToHHmm(eventForm.programScheduleStartTime)
+                          const budgetLine = firstLine(eventForm.budget)
+                          const teamLine = firstLine(eventForm.team)
+                          const cards = [
+                            {
+                              key: 'schedule', icon: Clock, label: 'Date & schedule', tab: 'program',
+                              cls: 'from-sky-50 to-blue-50 border-sky-200', iconCls: 'bg-sky-500', labelCls: 'text-sky-700',
+                              value: start ? `Starts ${start}` : 'Start time —',
+                              sub: ev.createdAt ? `Created ${format(ev.createdAt, 'd MMM yyyy')}` : '',
+                            },
+                            {
+                              key: 'budget', icon: Wallet, label: 'Budget', tab: 'budget',
+                              cls: 'from-emerald-50 to-teal-50 border-emerald-200', iconCls: 'bg-emerald-500', labelCls: 'text-emerald-700',
+                              value: budgetLine || 'Not planned',
+                              sub: teamLine ? `Team: ${teamLine}` : 'Team not set',
+                            },
+                            {
+                              key: 'programs', icon: ListChecks, label: 'Programs', tab: 'program',
+                              cls: 'from-amber-50 to-orange-50 border-amber-200', iconCls: 'bg-amber-500', labelCls: 'text-amber-700',
+                              value: `${eventForm.programs.length} program${eventForm.programs.length === 1 ? '' : 's'}`,
+                              sub: totalMins ? `${totalMins} min planned` : 'No durations yet',
+                            },
+                            {
+                              key: 'live', icon: Radio, label: 'Live stage', tab: null,
+                              cls: 'from-purple-50 to-pink-50 border-purple-200', iconCls: 'bg-gradient-to-br from-purple-500 to-pink-500', labelCls: 'text-purple-700',
+                              value: live.label, sub: live.detail,
+                            },
+                          ]
+                          return (
+                            <div className="mb-5 space-y-4">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <span className={`w-10 h-10 flex-shrink-0 rounded-xl text-white flex items-center justify-center shadow-sm ${acc.badge}`}>
+                                  <Sparkles size={18} />
+                                </span>
+                                <div className="min-w-0">
+                                  <h3 className="text-lg font-bold text-slate-900 truncate">{ev.name || eventForm.name || 'Untitled'}</h3>
+                                  <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full ${live.pill}`}>
+                                    {live.key === 'live' && <span className="w-1.5 h-1.5 rounded-full bg-pink-500 animate-pulse" aria-hidden="true" />}
+                                    {live.label}
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+                                {cards.map(({ key, icon, label, tab, cls, iconCls, labelCls, value, sub }) => {
+                                  const Icon = icon
+                                  const body = (
+                                    <>
+                                      <div className="flex items-center gap-2">
+                                        <span className={`w-7 h-7 rounded-lg text-white flex items-center justify-center ${iconCls}`}><Icon size={14} /></span>
+                                        <span className={`text-[11px] font-bold uppercase tracking-wide ${labelCls}`}>{label}</span>
+                                      </div>
+                                      <p className="mt-2.5 text-sm font-bold leading-snug text-slate-900 break-words line-clamp-2" title={value}>{value}</p>
+                                      {sub && <p className="mt-0.5 text-xs leading-snug text-slate-500 break-words line-clamp-2" title={sub}>{sub}</p>}
+                                    </>
+                                  )
+                                  const base = `block w-full h-full min-w-0 text-left rounded-xl border bg-gradient-to-br p-4 ${cls}`
+                                  return tab ? (
+                                    <button key={key} type="button" onClick={() => setEventSubTab(tab)} className={`${base} transition-all hover:-translate-y-0.5 hover:shadow-md`}>{body}</button>
+                                  ) : (
+                                    <div key={key} className={base}>{body}</div>
+                                  )
+                                })}
+                              </div>
+                            </div>
+                          )
+                        })()}
+                        <div className="flex items-center gap-2 overflow-x-auto scrollbar-hide whitespace-nowrap border-b border-slate-200 pb-3 mb-4">
+                          {[
+                            { k: 'program', icon: ListChecks, on: 'bg-amber-500 text-white shadow-sm', off: 'bg-amber-50 text-amber-700 hover:bg-amber-100' },
+                            { k: 'budget', icon: Wallet, on: 'bg-emerald-600 text-white shadow-sm', off: 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100' },
+                            { k: 'team', icon: Users, on: 'bg-sky-600 text-white shadow-sm', off: 'bg-sky-50 text-sky-700 hover:bg-sky-100' },
+                          ].map(({ k, icon, on, off }) => { const Icon = icon; return (
                             <button
                               key={k}
                               type="button"
                               onClick={() => setEventSubTab(k)}
-                              className={`px-3 py-1.5 rounded-lg text-sm font-medium capitalize ${
-                                eventSubTab === k ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'
+                              className={`flex-shrink-0 inline-flex items-center gap-1.5 px-3.5 min-h-[44px] rounded-lg text-sm font-semibold capitalize transition-colors ${
+                                eventSubTab === k ? on : off
                               }`}
                             >
-                              {k}
+                              <Icon size={14} /> {k}
                             </button>
-                          ))}
+                          ) })}
                           {canEdit && (
                             <button
                               type="button"
@@ -328,9 +555,9 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                                   alert('Failed to delete')
                                 }
                               }}
-                              className="ml-auto text-red-600 text-sm hover:underline"
+                              className="ml-auto flex-shrink-0 inline-flex items-center gap-1 px-2.5 min-h-[44px] rounded-lg text-red-600 text-sm font-medium hover:bg-red-50"
                             >
-                              Delete event
+                              <Trash2 size={14} /> Delete event
                             </button>
                           )}
                         </div>
@@ -353,12 +580,13 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                               )}
                             </div>
 
-                            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 flex flex-wrap items-end gap-3">
-                              <div>
-                                <label className="block text-xs font-medium text-slate-700 mb-1">
-                                  Schedule starts at (set once for this event)
+                            <div className="bg-sky-50/60 border border-sky-100 rounded-xl p-4 space-y-3">
+                              <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3">
+                                <label htmlFor="event-schedule-start" className="text-sm font-semibold text-slate-700">
+                                  Schedule starts at <span className="font-normal text-slate-500">(set once for this event)</span>
                                 </label>
                                 <input
+                                  id="event-schedule-start"
                                   type="time"
                                   disabled={!canEdit}
                                   value={normalizeTimeToHHmm(eventForm.programScheduleStartTime)}
@@ -377,30 +605,68 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                                       alert('Failed to save schedule start time')
                                     }
                                   }}
-                                  className="px-3 py-2 border border-slate-300 rounded-lg text-sm disabled:bg-slate-100"
+                                  className="w-full sm:w-40 min-h-[44px] px-3 py-2 border border-slate-300 bg-white rounded-lg text-sm disabled:bg-slate-100"
                                 />
                               </div>
-                              <p className="text-xs text-slate-600 flex-1 min-w-[220px]">
-                                Planned start/end for each program row are calculated from this single time + each item’s duration in Program No order.
-                                Add Program only asks for duration — not a separate start time per row.
+                              <p className="text-xs leading-relaxed text-slate-500 border-t border-sky-100 pt-3">
+                                Each program’s start and end are worked out from this time plus the durations, in program-number order — so Add Program only asks for a duration.
                               </p>
                             </div>
 
                             {eventForm.programs.length === 0 ? (
                               <p className="text-sm text-slate-500">No programs yet. Add your first program to enable Live Control timer.</p>
-                            ) : (
-                              <div className="overflow-x-auto">
-                                        <table className="min-w-full text-sm border border-slate-200 rounded-lg">
-                                  <thead className="bg-slate-50">
+                            ) : (<>
+                              <ul className="sm:hidden space-y-2">
+                                {(() => {
+                                  const sorted = [...eventForm.programs].sort(
+                                    (a, b) => Number(a.programNo ?? 0) - Number(b.programNo ?? 0)
+                                  )
+                                  const anchor = eventForm.programScheduleStartTime
+                                  return sorted.map((p, index) => {
+                                    const st = plannedSegmentStartHHmm(sorted, anchor, index)
+                                    const en = plannedSegmentEndHHmm(sorted, anchor, index)
+                                    const rt = p.realtime || {}
+                                    return (
+                                      <li key={p.id || `${p.programNo}-${p.programName}`} className="rounded-xl border border-slate-200 bg-white p-3">
+                                        <div className="flex items-start gap-3">
+                                          <span className="w-8 h-8 flex-shrink-0 rounded-lg bg-amber-100 text-amber-700 text-xs font-black flex items-center justify-center">{p.programNo ?? '—'}</span>
+                                          <div className="min-w-0 flex-1">
+                                            <p className="text-sm font-bold text-slate-900 break-words">{p.programName || '—'}</p>
+                                            <p className="text-xs text-slate-500 break-words">{p.programBy || '—'}</p>
+                                          </div>
+                                          {canEdit && (
+                                            <button type="button" onClick={() => openEditProgram(p)}
+                                              className="flex-shrink-0 min-h-[40px] px-3 rounded-lg text-sm font-semibold text-indigo-600 hover:bg-indigo-50">
+                                              Edit
+                                            </button>
+                                          )}
+                                        </div>
+                                        <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-semibold">
+                                          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">{p.duration ?? '—'} min</span>
+                                          {(st || en) && <span className="px-2 py-0.5 rounded-full bg-sky-50 text-sky-700">Planned {st || '—'} – {en || '—'}</span>}
+                                          {(rt.time || rt.durationMinutes != null) && (
+                                            <span className="px-2 py-0.5 rounded-full bg-purple-50 text-purple-700">
+                                              Live {rt.time || '—'}{rt.durationMinutes != null ? ` · ${rt.durationMinutes} min` : ''}
+                                            </span>
+                                          )}
+                                        </div>
+                                      </li>
+                                    )
+                                  })
+                                })()}
+                              </ul>
+                              <div className="hidden sm:block overflow-x-auto rounded-xl border border-slate-200">
+                                        <table className="w-full text-sm">
+                                  <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                                     <tr>
-                                      <th className="text-left px-4 py-2 font-medium text-slate-600">Program No</th>
-                                      <th className="text-left px-4 py-2 font-medium text-slate-600">Program</th>
-                                      <th className="text-left px-4 py-2 font-medium text-slate-600">Program By</th>
-                                      <th className="text-left px-4 py-2 font-medium text-slate-600">Duration</th>
-                                      <th className="text-left px-4 py-2 font-medium text-slate-600">Planned start (auto)</th>
-                                      <th className="text-left px-4 py-2 font-medium text-slate-600">Planned end (auto)</th>
-                                      <th className="text-left px-4 py-2 font-medium text-slate-600">Realtime</th>
-                                      <th className="text-left px-4 py-2 font-medium text-slate-600 w-24">Actions</th>
+                                      <th className="text-left px-4 py-3 font-semibold w-12">#</th>
+                                      <th className="text-left px-4 py-3 font-semibold">Program</th>
+                                      <th className="text-left px-4 py-3 font-semibold">By</th>
+                                      <th className="text-left px-4 py-3 font-semibold whitespace-nowrap">Duration</th>
+                                      <th className="text-left px-4 py-3 font-semibold" title="Planned start (auto)">Start</th>
+                                      <th className="text-left px-4 py-3 font-semibold" title="Planned end (auto)">End</th>
+                                      <th className="text-left px-4 py-3 font-semibold" title="Recorded in Live Control">Status</th>
+                                      {canEdit && <th className="text-right px-4 py-3 font-semibold">Actions</th>}
                                     </tr>
                                   </thead>
                                   <tbody className="divide-y divide-slate-100">
@@ -410,55 +676,48 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                                       )
                                       const anchor = eventForm.programScheduleStartTime
                                       return sorted.map((p, index) => (
-                                        <tr key={p.id || `${p.programNo}-${p.programName}`} className="hover:bg-slate-50">
-                                          <td className="px-4 py-2 text-slate-800">{p.programNo ?? '—'}</td>
-                                          <td className="px-4 py-2 text-slate-800 font-medium">{p.programName || '—'}</td>
-                                          <td className="px-4 py-2 text-slate-600">{p.programBy || '—'}</td>
-                                          <td className="px-4 py-2 text-slate-600">{p.duration ?? '—'}</td>
-                                          <td className="px-4 py-2 text-slate-600">
+                                        <tr key={p.id || `${p.programNo}-${p.programName}`} className="align-top hover:bg-slate-50">
+                                          <td className="px-4 py-3 font-bold text-slate-500 tabular-nums">{p.programNo ?? '—'}</td>
+                                          <td className="px-4 py-3 text-slate-900 font-semibold break-words">{p.programName || '—'}</td>
+                                          <td className="px-4 py-3 text-slate-600 break-words">{p.programBy || '—'}</td>
+                                          <td className="px-4 py-3 text-slate-600 whitespace-nowrap tabular-nums">{p.duration != null && p.duration !== '' ? `${p.duration} min` : '—'}</td>
+                                          <td className="px-4 py-3 text-slate-700 whitespace-nowrap tabular-nums">
                                             {plannedSegmentStartHHmm(sorted, anchor, index) || '—'}
                                           </td>
-                                          <td className="px-4 py-2 text-slate-600">
+                                          <td className="px-4 py-3 text-slate-700 whitespace-nowrap tabular-nums">
                                             {plannedSegmentEndHHmm(sorted, anchor, index) || '—'}
                                           </td>
-                                          <td className="px-4 py-2 text-slate-700">
-                                            <div className="flex flex-col">
-                                              <span className="text-xs text-slate-500">Duration</span>
-                                              <span className="font-medium">{p.realtime?.durationMinutes ?? '—'}</span>
-                                              <span className="mt-1 text-xs text-slate-500">Time</span>
-                                              <span className="font-medium">{p.realtime?.time || '—'}</span>
-                                            </div>
+                                          <td className="px-4 py-3 whitespace-nowrap">
+                                            {p.realtime?.time ? (
+                                              <span className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 tabular-nums">
+                                                Ran {p.realtime.time}{p.realtime?.durationMinutes != null ? ` · ${p.realtime.durationMinutes} min` : ''}
+                                              </span>
+                                            ) : (
+                                              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">Planned</span>
+                                            )}
                                           </td>
-                                          <td className="px-4 py-2">
-                                            <button
-                                              type="button"
-                                              disabled={!canEdit}
-                                              onClick={() => {
-                                                setEventProgramEditingId(p.id || null)
-                                                setEventProgramForm({
-                                                  programNo: p.programNo ?? '',
-                                                  programName: p.programName ?? '',
-                                                  programBy: p.programBy ?? '',
-                                                  duration: p.duration ?? '',
-                                                })
-                                                setEventProgramModalOpen(true)
-                                              }}
-                                              className="text-blue-600 hover:underline text-sm disabled:opacity-60"
-                                            >
-                                              Edit
-                                            </button>
-                                          </td>
+                                          {canEdit && (
+                                            <td className="px-4 py-3 text-right whitespace-nowrap">
+                                              <button
+                                                type="button"
+                                                onClick={() => openEditProgram(p)}
+                                                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg text-sm font-semibold text-indigo-600 hover:bg-indigo-50"
+                                              >
+                                                <Pencil size={14} /> Edit
+                                              </button>
+                                            </td>
+                                          )}
                                         </tr>
                                       ))
                                     })()}
                                   </tbody>
                                 </table>
                               </div>
-                            )}
+                            </>)}
 
                             {eventProgramModalOpen && canEdit && (
-                              <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-                                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl max-w-md w-full p-6">
+                              <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-3 sm:p-4">
+                                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-full max-w-full sm:max-w-md max-h-[90vh] overflow-y-auto p-4 sm:p-6">
                                   <h3 className="font-semibold text-slate-900 dark:text-white mb-3">
                                     {eventProgramEditingId ? 'Edit Program' : 'Add Program'}
                                   </h3>
@@ -638,57 +897,105 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
 
           {activeTab === 'liveControl' && (
             <div className="space-y-4">
-              <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex flex-wrap items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <h2 className="font-semibold text-slate-800">Live Control</h2>
-                  <p className="text-sm text-slate-500">Realtime timer + attendance for the selected event.</p>
-                </div>
+              {(() => {
+                const live = eventLiveStatus({ programs: eventForm.programs })
+                const sorted = [...(eventForm.programs || [])].sort((a, b) => Number(a.programNo ?? 0) - Number(b.programNo ?? 0))
+                const started = sorted.filter((p) => p.realtime?.startAtMs != null)
+                const completed = live.key === 'done' ? sorted.length : Math.max(0, started.length - 1)
+                const firstStart = started[0]?.realtime?.startAtMs
+                const lastStarted = started[started.length - 1]
+                const attendance = Object.values(eventForm.liveCellAttendance || {}).reduce((n, v) => n + (Array.isArray(v) ? v.length : 0), 0)
+                const stats = [
+                  { label: 'Completed programs', value: sorted.length ? `${completed} / ${sorted.length}` : '—' },
+                  {
+                    label: live.key === 'done' ? 'First → last start' : 'Total elapsed',
+                    value: live.key === 'live' && firstStart ? <ElapsedSince startMs={firstStart} />
+                      : live.key === 'done' ? `${started[0]?.realtime?.time || '—'} → ${lastStarted?.realtime?.time || '—'}` : '—',
+                  },
+                  { label: 'Live attendance', value: attendance },
+                ]
+                return (
+                  <section className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-500 text-white shadow-md p-4 sm:p-6">
+                    <div className="pointer-events-none absolute -top-16 -right-12 w-56 h-56 rounded-full bg-white/10 blur-2xl" aria-hidden="true" />
+                    <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="w-11 h-11 flex-shrink-0 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center">
+                          <Radio size={22} />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h2 className="text-lg sm:text-xl font-black tracking-tight">Live Control</h2>
+                            {selectedEventId && (
+                              <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full ${
+                                live.key === 'live' ? 'bg-white text-pink-600' : 'bg-white/15 text-white'
+                              }`}>
+                                <span className={`w-2 h-2 rounded-full ${live.key === 'live' ? 'bg-pink-500 animate-pulse' : live.key === 'done' ? 'bg-emerald-300' : 'bg-white/60'}`} aria-hidden="true" />
+                                {live.key === 'live' ? 'Live now' : live.label}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs sm:text-sm text-white/80">Stage timer and attendance for the selected event.</p>
+                        </div>
+                      </div>
+                      <label className="w-full lg:w-auto flex flex-col gap-1">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-white/75">Event</span>
+                        <select
+                          value={selectedEventId || ''}
+                          onChange={(e) => setSelectedEventId(e.target.value || null)}
+                          className="w-full lg:w-64 min-w-0 min-h-[44px] px-4 rounded-full border border-white/30 bg-white/15 text-white text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-white/60 [&>option]:text-slate-900"
+                          disabled={eventsLoading || deptEvents.length === 0}
+                        >
+                          <option value="" disabled>
+                            Choose an event…
+                          </option>
+                          {deptEvents.map((ev) => (
+                            <option key={ev.id} value={ev.id}>
+                              {ev.name || 'Untitled'}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                    {selectedEventId && (
+                      <div className="relative mt-4 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        {stats.map((st) => (
+                          <div key={st.label} className="rounded-xl bg-white/15 border border-white/20 px-4 py-3 backdrop-blur-sm">
+                            <p className="text-[11px] font-bold uppercase tracking-wider text-white/75">{st.label}</p>
+                            <p className="mt-0.5 text-xl font-black tabular-nums">{st.value}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                )
+              })()}
 
-                <div className="flex flex-wrap items-center gap-3">
-                  <label className="text-sm text-slate-700 font-medium">
-                    Select Event
-                    <select
-                      value={selectedEventId || ''}
-                      onChange={(e) => setSelectedEventId(e.target.value || null)}
-                      className="ml-2 px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-                      disabled={eventsLoading || deptEvents.length === 0}
-                    >
-                      <option value="" disabled>
-                        Choose…
-                      </option>
-                      {deptEvents.map((ev) => (
-                        <option key={ev.id} value={ev.id}>
-                          {ev.name || 'Untitled'}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-              </div>
-
-              <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
-                <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3 mb-4">
-                  {['timer', 'attendance'].map((k) => (
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-3 sm:p-5">
+                <div className="flex gap-2 overflow-x-auto scrollbar-hide whitespace-nowrap pb-4 mb-4 border-b border-slate-100">
+                  {[
+                    { k: 'timer', label: 'Timer', icon: TimerIcon, on: 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-md', off: 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100' },
+                    { k: 'attendance', label: 'Attendance', icon: Users, on: 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-md', off: 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100' },
+                  ].map(({ k, label, icon, on, off }) => { const Icon = icon; return (
                     <button
                       key={k}
                       type="button"
                       onClick={() => setLiveControlTab(k)}
-                      className={`px-3 py-1.5 rounded-lg text-sm font-medium capitalize ${
-                        liveControlTab === k ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'
-                      }`}
+                      className={`flex-shrink-0 inline-flex items-center gap-2 min-h-[44px] px-5 rounded-full text-sm font-bold transition-all ${liveControlTab === k ? on : off}`}
                     >
-                      {k}
+                      <Icon size={16} /> {label}
                     </button>
-                  ))}
+                  ) })}
                 </div>
 
                 {!selectedEventId ? (
-                  <p className="text-sm text-slate-500">Select an event to control.</p>
+                  <div className="rounded-2xl border border-dashed border-indigo-200 bg-indigo-50/40 p-8 text-center">
+                    <Radio size={26} className="mx-auto text-indigo-400" />
+                    <p className="mt-2 text-sm font-semibold text-slate-600">Choose an event above to start the stage console.</p>
+                  </div>
                 ) : (
                   <>
                     {liveControlTab === 'timer' && (
                       <div className="space-y-4">
-                        <h3 className="font-semibold text-slate-800">Timer</h3>
                         {eventForm.programs.length === 0 ? (
                           <p className="text-sm text-slate-500">No programs found for this event. Add programs in New Event → Program.</p>
                         ) : (
@@ -746,13 +1053,64 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                                 }
                               }
 
+                              // Undo the latest START (pressed by mistake): clear its time, and the
+                              // previous program's duration that START worked out.
+                              const lastIdx = (nextIdx < 0 ? programsSorted.length : nextIdx) - 1
+                              const undoLastStart = async () => {
+                                if (!canEdit || lastIdx < 0) return
+                                const p = programsSorted[lastIdx]
+                                if (!window.confirm(`Undo the start recorded for "${p.programName || 'this program'}" at ${p.realtime?.time || '—'}?`)) return
+                                const programsNext = programsSorted.map((x, i) => {
+                                  if (i === lastIdx) return { ...x, realtime: { durationMinutes: null, time: null, startAtMs: null } }
+                                  if (i === lastIdx - 1) return { ...x, realtime: { ...(x.realtime || {}), durationMinutes: null } }
+                                  return x
+                                })
+                                try {
+                                  await updateDepartmentEvent(selectedEventId, { programs: programsNext })
+                                  setEventForm((f) => ({ ...f, programs: programsNext }))
+                                  setDeptEvents((prev) =>
+                                    prev.map((ev) => (ev.id === selectedEventId ? { ...ev, programs: programsNext } : ev))
+                                  )
+                                } catch {
+                                  alert('Failed to undo the start time')
+                                }
+                              }
+                              const running = nextIdx > 0 ? programsSorted[nextIdx - 1] : null
+                              const rowStatus = (i) =>
+                                programsSorted[i]?.realtime?.startAtMs == null ? 'upcoming' : running && i === nextIdx - 1 ? 'live' : 'done'
+                              const STATUS = {
+                                done: { label: 'Completed', pill: 'bg-emerald-50 text-emerald-700 border-emerald-200', row: '' },
+                                live: { label: 'Live now', pill: 'bg-pink-500 text-white border-pink-500', row: 'bg-pink-50/70' },
+                                upcoming: { label: 'Upcoming', pill: 'bg-slate-50 text-slate-500 border-slate-200', row: '' },
+                              }
+                              const actualPills = (p) => {
+                                const rt = p.realtime || {}
+                                if (rt.startAtMs == null) return <span className="text-xs text-slate-400">—</span>
+                                const planned = Number(p.duration) || 0
+                                const over = rt.durationMinutes != null && planned && rt.durationMinutes > planned
+                                return (
+                                  <div className="flex flex-wrap gap-1.5">
+                                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 tabular-nums whitespace-nowrap">Start {rt.time || '—'}</span>
+                                    {rt.durationMinutes != null && (
+                                      <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border tabular-nums whitespace-nowrap ${
+                                        over ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      }`}>Ran {rt.durationMinutes}m{over ? ` (+${rt.durationMinutes - planned})` : ''}</span>
+                                    )}
+                                  </div>
+                                )
+                              }
+                              const statusPill = (i) => {
+                                const st = STATUS[rowStatus(i)]
+                                return (
+                                  <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full border whitespace-nowrap ${st.pill}`}>
+                                    {rowStatus(i) === 'live' && <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" aria-hidden="true" />}
+                                    {st.label}
+                                  </span>
+                                )
+                              }
+
                               return (
                                 <>
-                                  <p className="text-sm text-slate-500">
-                                    Tap the large START button when each program begins. The button always shows the{' '}
-                                    <strong>next</strong> program to time — same as Cell Sunday flow.
-                                  </p>
-
                                   {/* Program confirmation sheet */}
                                   {liveConfirmOpen && (
                                     <ProgramConfirmSheet
@@ -763,90 +1121,138 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                                     />
                                   )}
 
-                                  <div className="flex flex-col items-center gap-4">
-                                    {/* Now-running timer */}
-                                    {nextIdx > 0 && (() => {
-                                      const running = programsSorted[nextIdx - 1]
-                                      const startMs = running?.realtime?.startAtMs
-                                      const planned = Number(running?.duration) || null
-                                      return startMs ? (
-                                        <div className="flex flex-col items-center gap-1">
-                                          <p className="text-xs text-slate-500 font-medium">Now running: <strong>{running.programName}</strong></p>
-                                          <LiveElapsedTimer startedAtMs={startMs} plannedMinutes={planned} />
-                                        </div>
-                                      ) : null
-                                    })()}
-
-                                    {nextProgram ? (
-                                      <>
-                                        <button
-                                          type="button"
-                                          disabled={!canEdit}
-                                          onClick={() => nextIdx === 0 ? setLiveConfirmOpen(true) : recordStartAtIndex(nextIdx)}
-                                          className={`rounded-xl shadow-lg border-2 flex flex-col items-center justify-center cursor-pointer active:scale-[0.98] transition ${
-                                            canEdit
-                                              ? 'bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-700'
-                                              : 'bg-slate-200 text-slate-600 border-slate-300 cursor-not-allowed'
-                                          }`}
-                                          style={{ width: '3in', minWidth: '3in', height: '3.8in', minHeight: '3.8in' }}
-                                        >
-                                          <span className="text-3xl md:text-4xl font-bold tracking-wide">START</span>
-                                          <span className="text-sm md:text-base text-white/95 mt-3 font-medium text-center px-2">
-                                            {nextProgram.programName || 'Program'}
+                                  {/* ── Stage console ── */}
+                                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    {/* Now running */}
+                                    <div className={`rounded-2xl p-5 flex flex-col items-center justify-center text-center gap-3 min-h-[220px] ${
+                                      running ? 'bg-gradient-to-br from-slate-900 via-indigo-950 to-purple-950 text-white' : 'bg-slate-50 border border-slate-200'
+                                    }`}>
+                                      {running ? (
+                                        <>
+                                          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-pink-500 text-white">
+                                            <span className="w-2 h-2 rounded-full bg-white animate-pulse" aria-hidden="true" /> Live now
                                           </span>
-                                        </button>
-                                        <p className="text-xs text-slate-500 mt-2 text-center">
-                                          Next to record: <strong>{nextProgram.programName}</strong>
-                                        </p>
-                                      </>
+                                          <p className="text-lg font-black leading-snug break-words">{running.programName || 'Program'}</p>
+                                          {running.programBy && <p className="-mt-2 text-xs text-white/60">{running.programBy}</p>}
+                                          <LiveElapsedTimer startedAtMs={running.realtime.startAtMs} plannedMinutes={Number(running.duration) || null} />
+                                          <p className="text-xs text-white/60">Started {running.realtime.time || '—'}</p>
+                                        </>
+                                      ) : nextProgram ? (
+                                        <>
+                                          <Clock size={28} className="text-slate-300" />
+                                          <p className="text-sm font-semibold text-slate-600">Nothing on stage yet</p>
+                                          <p className="text-xs text-slate-500">Press START when the first program begins.</p>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <span className="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center"><CheckCircle2 size={24} /></span>
+                                          <p className="text-sm font-semibold text-slate-600">Stage clear</p>
+                                          <p className="text-xs text-slate-500">Every program has a recorded start.</p>
+                                        </>
+                                      )}
+                                    </div>
+
+                                    {/* Action */}
+                                    {nextProgram ? (
+                                      <button
+                                        type="button"
+                                        disabled={!canEdit}
+                                        onClick={() => nextIdx === 0 ? setLiveConfirmOpen(true) : recordStartAtIndex(nextIdx)}
+                                        className={`group relative overflow-hidden rounded-2xl min-h-[220px] p-5 flex flex-col items-center justify-center text-center transition active:scale-[0.98] ${
+                                          canEdit
+                                            ? 'bg-gradient-to-br from-indigo-600 via-purple-600 to-pink-500 text-white shadow-lg hover:shadow-xl hover:brightness-105'
+                                            : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                                        }`}
+                                      >
+                                        <span className="absolute -top-10 -right-10 w-40 h-40 rounded-full bg-white/10 blur-2xl" aria-hidden="true" />
+                                        <span className="relative w-16 h-16 rounded-full bg-white/20 border-2 border-white/40 flex items-center justify-center group-hover:scale-105 transition">
+                                          {nextIdx === 0 ? <Play size={30} className="ml-1" /> : <SkipForward size={28} />}
+                                        </span>
+                                        <span className="relative mt-3 text-3xl sm:text-4xl font-black tracking-wide">{nextIdx === 0 ? 'START' : 'NEXT PROGRAM'}</span>
+                                        <span className="relative mt-2 text-sm font-semibold text-white/90 break-words">
+                                          {nextProgram.programName || 'Program'}{nextProgram.duration ? ` · ${nextProgram.duration} min` : ''}
+                                        </span>
+                                        {!canEdit && <span className="relative mt-2 text-xs">View only</span>}
+                                      </button>
                                     ) : (
-                                      <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-6 py-5 text-center max-w-md">
-                                        <p className="font-semibold text-emerald-800">All programs recorded</p>
-                                        <p className="text-sm text-emerald-700 mt-1">Realtime times are saved on this event.</p>
+                                      <div className="relative overflow-hidden rounded-2xl min-h-[220px] p-5 flex flex-col items-center justify-center text-center bg-gradient-to-br from-emerald-500 to-teal-500 text-white shadow-lg">
+                                        <span className="absolute -bottom-12 -left-10 w-44 h-44 rounded-full bg-white/10 blur-2xl" aria-hidden="true" />
+                                        <span className="relative w-14 h-14 rounded-full bg-white/20 flex items-center justify-center"><PartyPopper size={28} /></span>
+                                        <p className="relative mt-3 text-2xl font-black">All programs recorded</p>
+                                        <p className="relative mt-1 text-sm text-white/90">Realtime times are saved on this event.</p>
                                       </div>
                                     )}
                                   </div>
 
-                                  <div className="overflow-x-auto">
-                                    <table className="min-w-full text-sm border border-slate-200 rounded-lg">
-                                      <thead className="bg-slate-50">
-                                        <tr>
-                                          <th className="text-left px-4 py-2 font-medium text-slate-600">Program No</th>
-                                          <th className="text-left px-4 py-2 font-medium text-slate-600">Program</th>
-                                          <th className="text-left px-4 py-2 font-medium text-slate-600">Program By</th>
-                                          <th className="text-left px-4 py-2 font-medium text-slate-600">Planned start</th>
-                                          <th className="text-left px-4 py-2 font-medium text-slate-600">Planned end</th>
-                                          <th className="text-left px-4 py-2 font-medium text-slate-600">Realtime</th>
-                                        </tr>
-                                      </thead>
-                                      <tbody className="divide-y divide-slate-100">
-                                        {programsSorted.map((p, index) => {
-                                          const time = p.realtime?.time || '—'
-                                          const dur = p.realtime?.durationMinutes ?? '—'
-                                          return (
-                                            <tr key={p.id || `${p.programNo}-${p.programName}`}>
-                                              <td className="px-4 py-2 text-slate-800">{p.programNo ?? '—'}</td>
-                                              <td className="px-4 py-2 text-slate-800 font-medium">{p.programName || '—'}</td>
-                                              <td className="px-4 py-2 text-slate-600">{p.programBy || '—'}</td>
-                                              <td className="px-4 py-2 text-slate-600">
-                                                {plannedSegmentStartHHmm(programsSorted, anchor, index) || '—'}
-                                              </td>
-                                              <td className="px-4 py-2 text-slate-600">
-                                                {plannedSegmentEndHHmm(programsSorted, anchor, index) || '—'}
-                                              </td>
-                                              <td className="px-4 py-2 text-slate-700">
-                                                <div className="flex flex-col">
-                                                  <span className="text-xs text-slate-500">RTD</span>
-                                                  <span className="font-medium">{dur}</span>
-                                                  <span className="mt-1 text-xs text-slate-500">Start</span>
-                                                  <span className="font-medium">{time}</span>
-                                                </div>
-                                              </td>
-                                            </tr>
-                                          )
-                                        })}
-                                      </tbody>
-                                    </table>
+                                  {canEdit && lastIdx >= 0 && (
+                                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                                      <span>
+                                        Last recorded: <strong className="text-slate-700">{programsSorted[lastIdx].programName || 'Program'}</strong> at {programsSorted[lastIdx].realtime?.time || '—'}
+                                      </span>
+                                      <button type="button" onClick={undoLastStart}
+                                        className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg font-semibold text-slate-600 hover:bg-slate-100">
+                                        <RotateCcw size={13} /> Undo last start
+                                      </button>
+                                    </div>
+                                  )}
+
+                                  {/* ── Run of show ── */}
+                                  <div className="pt-1">
+                                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2.5">Run of show</h3>
+                                    <ul className="sm:hidden space-y-2">
+                                      {programsSorted.map((p, index) => {
+                                        const st = STATUS[rowStatus(index)]
+                                        const ps = plannedSegmentStartHHmm(programsSorted, anchor, index)
+                                        const pe = plannedSegmentEndHHmm(programsSorted, anchor, index)
+                                        return (
+                                          <li key={p.id || `${p.programNo}-${p.programName}`} className={`rounded-xl border border-slate-200 p-3 ${st.row}`}>
+                                            <div className="flex items-start gap-3">
+                                              <span className="w-8 h-8 flex-shrink-0 rounded-lg bg-indigo-100 text-indigo-700 text-xs font-black flex items-center justify-center">{p.programNo ?? '—'}</span>
+                                              <div className="min-w-0 flex-1">
+                                                <p className="text-sm font-bold text-slate-900 break-words">{p.programName || '—'}</p>
+                                                <p className="text-xs text-slate-500 break-words">{p.programBy || '—'}{ps ? ` · planned ${ps}–${pe || '—'}` : ''}</p>
+                                              </div>
+                                              {statusPill(index)}
+                                            </div>
+                                            {p.realtime?.startAtMs != null && <div className="mt-2 pl-11">{actualPills(p)}</div>}
+                                          </li>
+                                        )
+                                      })}
+                                    </ul>
+                                    <div className="hidden sm:block overflow-x-auto rounded-xl border border-slate-200">
+                                      <table className="w-full text-sm">
+                                        <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                                          <tr>
+                                            <th className="text-left px-4 py-3 font-semibold w-12">#</th>
+                                            <th className="text-left px-4 py-3 font-semibold">Program</th>
+                                            <th className="text-left px-4 py-3 font-semibold">Planned</th>
+                                            <th className="text-left px-4 py-3 font-semibold">Actual</th>
+                                            <th className="text-right px-4 py-3 font-semibold">Status</th>
+                                          </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-slate-100">
+                                          {programsSorted.map((p, index) => {
+                                            const ps = plannedSegmentStartHHmm(programsSorted, anchor, index)
+                                            const pe = plannedSegmentEndHHmm(programsSorted, anchor, index)
+                                            return (
+                                              <tr key={p.id || `${p.programNo}-${p.programName}`} className={`align-top ${STATUS[rowStatus(index)].row}`}>
+                                                <td className="px-4 py-3 font-bold text-slate-500 tabular-nums">{p.programNo ?? '—'}</td>
+                                                <td className="px-4 py-3">
+                                                  <p className="font-semibold text-slate-900 break-words">{p.programName || '—'}</p>
+                                                  {p.programBy && <p className="text-xs text-slate-500 break-words">{p.programBy}</p>}
+                                                </td>
+                                                <td className="px-4 py-3 text-slate-600 whitespace-nowrap tabular-nums">
+                                                  {ps ? `${ps} – ${pe || '—'}` : '—'}
+                                                  {p.duration ? <span className="block text-xs text-slate-400">{p.duration} min</span> : null}
+                                                </td>
+                                                <td className="px-4 py-3">{actualPills(p)}</td>
+                                                <td className="px-4 py-3 text-right">{statusPill(index)}</td>
+                                              </tr>
+                                            )
+                                          })}
+                                        </tbody>
+                                      </table>
+                                    </div>
                                   </div>
                                 </>
                               )
@@ -874,7 +1280,7 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                               const expanded = liveExpandedCellId === g.id
                               const presentCount = (eventForm.liveCellAttendance?.[g.id] || []).length
                               return (
-                                <div key={g.id} className="rounded-xl border border-slate-200 overflow-hidden bg-slate-50">
+                                <div key={g.id} className={`rounded-xl border border-slate-200 overflow-hidden bg-slate-50 ${expanded ? 'col-span-2 sm:col-span-3 md:col-span-4' : ''}`}>
                                   <button
                                     type="button"
                                     onClick={() => setLiveExpandedCellId(expanded ? null : g.id)}

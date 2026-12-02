@@ -275,7 +275,7 @@ export default function OfferingMatrixTable({ entries, activeMonth, saveState, o
               const mark = row.iso ? dateMark?.(row.iso) : null
               return (
                 <Fragment key={row.key}>
-                <tr className="group border-b border-slate-100 hover:bg-slate-50/70 focus-within:bg-indigo-50/30">
+                <tr data-incomplete-row={!row.iso && pendingTotal(row) > 0 ? 'true' : undefined} className="group border-b border-slate-100 hover:bg-slate-50/70 focus-within:bg-indigo-50/30">
                   <td className="p-0 border-r border-slate-100 relative">
                     {mark && <span className="absolute right-1 inset-y-0 flex items-center z-[1]">{mark}</span>}
                     <GridCell

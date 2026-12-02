@@ -56,13 +56,15 @@ export default function ConductInterviewModal({ request, myName, myPcsId, onClos
       const record = {
         conductedByDeaconId: request.deaconPcsId || myPcsId || '',
         conductedByDeaconName: request.deaconName || myName || '',
-        // { question, prompt, type, answer, answerLabel, note } per question (all MCQ);
-        // the default two options still save `answer` as 'positive' / 'guidance' like
-        // older records, and answerLabel keeps the option exactly as picked.
+        // { question, prompt, type, answer, answerLabel?, note } per question. MCQ: the
+        // default two options still save `answer` as 'positive' / 'guidance' like older
+        // records, and answerLabel keeps the option as picked. Paragraph / Short Answer:
+        // `answer` is the text written.
         part1Answers: Object.fromEntries(questions.filter((q) => answers[q.key]?.answer !== undefined).map((q) => [q.key, {
           question: q.title || q.text, prompt: q.text, type: q.type,
-          answer: deaconAnswerValue(answers[q.key].answer),
-          answerLabel: String(answers[q.key].answer || ''),
+          ...(q.type === 'choice'
+            ? { answer: deaconAnswerValue(answers[q.key].answer), answerLabel: String(answers[q.key].answer || '') }
+            : { answer: String(answers[q.key].answer || '').trim() }),
           note: String(answers[q.key].note || '').trim(),
         }])),
         status, connectionLevel: connection, deaconRemarks: remarks, recommendation,

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { EXPENSE_CATEGORIES } from '../../constants/roles'
+import { EXPENSE_CATEGORIES, DEPARTMENT_NAME_ALIAS_NAMES } from '../../constants/roles'
 import { DEPARTMENT_LIST, displayDeptName } from '../../constants/departments'
 import PersonSearchInput from '../../components/PersonSearchInput'
 import {
@@ -34,6 +34,8 @@ export default function AddDepartmentsPage() {
 
   const existingNamesLower = [
     ...EXPENSE_CATEGORIES.map(n => n.toLowerCase()),
+    // Aliases ('Event M', 'Cell', …) already mean a default department.
+    ...DEPARTMENT_NAME_ALIAS_NAMES.map(n => n.toLowerCase()),
     ...departments.map(d => d.name.toLowerCase()),
   ]
 

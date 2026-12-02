@@ -1221,6 +1221,11 @@ export async function getDepartmentEvents(department) {
       programScheduleStartTime: x.programScheduleStartTime || '',
       budget: x.budget || '',
       team: x.team || '',
+      // When / where (Event Management Hub spotlight): date 'YYYY-MM-DD', time 'HH:mm'.
+      date: x.date || '',
+      time: x.time || '',
+      venue: x.venue || '',
+      theme: x.theme || '',
       createdAt: toDate(x.createdAt),
     }
   })
@@ -1228,11 +1233,15 @@ export async function getDepartmentEvents(department) {
   return list
 }
 
-export async function addDepartmentEvent(department, name, createdBy) {
+export async function addDepartmentEvent(department, name, createdBy, details = {}) {
   if (!db || !department || !String(name || '').trim()) return null
   const ref = await addDoc(collection(db, DEPARTMENT_EVENTS_COLLECTION), {
     department,
     name: String(name).trim(),
+    date: String(details.date || ''),
+    time: String(details.time || ''),
+    venue: String(details.venue || '').trim(),
+    theme: String(details.theme || '').trim(),
     program: '',
     programs: [],
     liveCellAttendance: {},
@@ -1255,6 +1264,9 @@ export async function updateDepartmentEvent(id, data) {
   if (data.budget !== undefined) payload.budget = String(data.budget || '')
   if (data.team !== undefined) payload.team = String(data.team || '')
   if (data.programScheduleStartTime !== undefined) payload.programScheduleStartTime = String(data.programScheduleStartTime || '')
+  for (const k of ['date', 'time', 'venue', 'theme']) {
+    if (data[k] !== undefined) payload[k] = String(data[k] || '').trim()
+  }
   payload.updatedAt = Timestamp.now()
   await updateDoc(doc(db, DEPARTMENT_EVENTS_COLLECTION, id), payload)
 }
@@ -2207,6 +2219,22 @@ export async function setFinanceExpenseReceipt(id, received, by) {
     receiptConfirmed: !!received,
     receiptConfirmedBy: received ? (by || '') : '',
     receiptConfirmedAt: received ? Timestamp.now() : null,
+  })
+}
+
+/**
+ * Weekly entries' bill toggle in one write: received flag (+ who), the Bill No typed
+ * when receiving, and — when the physical bill completes the entry — its status
+ * ('approved' = added to accounts). Undo calls it with the earlier values.
+ * `billNo` / `status` are only written when given.
+ */
+export async function setFinanceExpenseBillReceived(id, { received, by = '', billNo, status } = {}) {
+  await updateDoc(doc(db, 'finance_expense', id), {
+    receiptConfirmed: !!received,
+    receiptConfirmedBy: received ? by : '',
+    receiptConfirmedAt: received ? Timestamp.now() : null,
+    ...(billNo !== undefined ? { billNo: String(billNo || '').trim() } : {}),
+    ...(status === 'approved' ? { status: 'approved', approvedAt: Timestamp.now() } : status ? { status, approvedAt: null } : {}),
   })
 }
 

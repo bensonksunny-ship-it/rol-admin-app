@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { isYesAnswer, answerText } from '../../constants/applicationReviewTemplates'
+import { isYesAnswer, answerText, answerMark } from '../../constants/applicationReviewTemplates'
 import { createPortal } from 'react-dom'
 import MembershipApplicationPreview from './MembershipApplicationPreview'
 import ApplicationReceiptSheet from './ApplicationReceiptSheet'
@@ -213,7 +213,7 @@ export default function ApplicationMasterDocumentModal({ entry, application, cel
                 // Saved with the questions as worded then (Application Questions settings).
                 <ul className="text-sm space-y-0.5">
                   {cl.questions.map((q) => (
-                    <li key={q.key}>{isYesAnswer(q.answer) ? '✔' : /^\s*no\b/i.test(String(q.answer || '')) || q.answer === false ? '✖' : '•'} {q.question}: {answerText(q.type, q.answer)}</li>
+                    <li key={q.key}>{answerMark(q.type, q.answer)} {q.question}: <span className={q.type === 'long' ? 'whitespace-pre-line' : ''}>{answerText(q.type, q.answer)}</span></li>
                   ))}
                 </ul>
               ) : 'acceptedJesus' in (cl || {}) ? (
@@ -237,7 +237,7 @@ export default function ApplicationMasterDocumentModal({ entry, application, cel
                 <ul className="text-sm space-y-0.5 mb-3">
                   {part1Keys(iv.part1Answers).map((k) => (
                     // Saved as { question, answer, note } (older records: the answer string).
-                    <li key={k}>{answerOf(iv.part1Answers[k]) === 'positive' || isYesAnswer(answerOf(iv.part1Answers[k])) ? '✔' : '•'} {part1Title(iv.part1Answers, k)}: {iv.part1Answers[k]?.answerLabel || answerLabel(answerOf(iv.part1Answers[k]))}
+                    <li key={k} className="whitespace-pre-line">{answerOf(iv.part1Answers[k]) === 'positive' || (!['long', 'short'].includes(iv.part1Answers[k]?.type) && isYesAnswer(answerOf(iv.part1Answers[k]))) ? '✔' : '•'} {part1Title(iv.part1Answers, k)}: {iv.part1Answers[k]?.answerLabel || answerLabel(answerOf(iv.part1Answers[k]))}
                       {iv.part1Answers[k]?.note ? <span className="opacity-70"> · {iv.part1Answers[k].note}</span> : null}</li>
                   ))}
                 </ul>

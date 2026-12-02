@@ -141,6 +141,7 @@ import useSeniorPastor from '../hooks/useSeniorPastor'
 import EntryCompletionProgress from '../components/finance/EntryCompletionProgress'
 import PlanningBoard from '../components/PlanningBoard/PlanningBoard'
 import EventManagementTabs from '../components/events/EventManagementTabs'
+import EventHubSummary from '../components/events/EventHubSummary'
 import RiverKidsTabs from '../components/riverKids/RiverKidsTabs'
 import PcsTab from '../components/caring/PcsTab'
 import { deriveIsFirstChurch, withIsFirstChurch, withMaritalStatus } from '../utils/pcsForm'
@@ -158,6 +159,7 @@ import AdvancePayoutTab from '../components/AdvancePayoutTab'
 import AdvancePayoutReviewer from '../components/AdvancePayoutReviewer'
 import DeptExpenseTab from '../components/DeptExpenseTab'
 import CaringSummaryModal from '../components/caring/CaringSummaryModal'
+import InsightsPage from './accounts/InsightsPage'
 import FinanceTabBar from '../components/finance/FinanceTabBar'
 import OperationsTabBar from '../components/OperationsTabBar'
 import { getOperationsChildren, filterTabsForUser, isCaringAssistantView } from '../utils/departmentSubpages'
@@ -2814,7 +2816,7 @@ export default function DepartmentHub() {
 
   return (
     // Accounts: content held to A3 page proportions, centred.
-    <div className={slug === 'accounts' ? 'max-w-[1190px] mx-auto' : undefined}>
+    <div className={slug === 'accounts' ? 'max-w-[1190px] mx-auto' : slug === 'event-m' ? 'overflow-x-clip' : undefined}>
       {/* ── Allotted-time notifications ── */}
       {boardAllottedNotifications.length > 0 && (
         <div className="fixed top-4 left-4 right-4 z-[70] sm:left-auto sm:right-4 sm:w-80 space-y-2 pointer-events-none">
@@ -2841,7 +2843,7 @@ export default function DepartmentHub() {
         </div>
       )}
 
-      <div className="space-y-6 py-4 px-2 lg:px-6">
+      <div className={`space-y-6 py-4 ${slug === 'event-m' ? 'px-0 sm:px-2' : 'px-2'} lg:px-6`}>
       {isAccountsEntryRoute ? (
         <Outlet />
       ) : loading || hasPendingDeepLink ? (
@@ -2949,7 +2951,7 @@ export default function DepartmentHub() {
             <>
               {/* ── Total Expense (This Month) — shown on every department's dashboard
                   (Accounts shows the all-department total in its Hub instead) ── */}
-              {slug !== 'accounts' && (slug === 'caring' ? (
+              {slug !== 'accounts' && slug !== 'event-m' && (slug === 'caring' ? (
               // Caring: tap for this month's expense entries (CaringSummaryModal).
               <button type="button" onClick={() => setCaringSummaryModal('expense')}
                 className={`w-full text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-rose-300 shadow-sm px-4 py-2.5 flex items-center justify-between ${SUMMARY_CARD_HOVER} hover:ring-rose-200`}>
@@ -3593,6 +3595,20 @@ export default function DepartmentHub() {
                     )
                   })()}
                 </div>
+              ) : slug === 'event-m' ? (
+                // Event Management Hub: next-event spotlight + Bento tiles + activity.
+                <EventHubSummary
+                  department={department}
+                  canEdit={canEdit}
+                  userProfile={userProfile}
+                  tasks={tasks}
+                  entries={entries}
+                  expenseEntries={monthlyExpenseEntries}
+                  expenseTotal={monthlyExpenseTotal}
+                  loadingExpense={loadingMonthlyExpense}
+                  onOpenTab={(tab) => { setActiveTab(tab); setSearchParams({ tab }, { replace: true }) }}
+                  onCompleteTask={completeTaskFromSummary}
+                />
               ) : slug === 'sec-core' ? (
                 <SecCoreAnalyticsHub />
               ) : (
@@ -4984,6 +5000,10 @@ export default function DepartmentHub() {
 
           {activeTab === 'expense' && slug === 'accounts' && (
             <ExpensePage controlledMonth={accountsMonth} onMonthChange={setAccountsMonth} />
+          )}
+
+          {activeTab === 'insights' && slug === 'accounts' && isFounder && (
+            <InsightsPage />
           )}
 
           {activeTab === 'tally' && slug === 'accounts' && (

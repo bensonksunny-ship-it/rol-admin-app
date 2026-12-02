@@ -29,7 +29,7 @@ export function getDepartmentHubTabs(slug) {
     case 'river-kids':
       return ['summary', 'register', 'attendance', 'finance', 'operations']
     case 'accounts':
-      return ['summary', 'tally', 'income', 'expense', 'budget', 'operations']
+      return ['summary', 'insights', 'tally', 'income', 'expense', 'budget', 'operations']
     case 'administration':
       return ['summary', 'upcomingSunday', 'missionTrips', 'finance', 'operations']
     case 'sec-core':

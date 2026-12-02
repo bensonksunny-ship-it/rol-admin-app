@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Eye, ListChecks, Plus, RotateCcw, Save, Trash2, X } from 'lucide-react'
+import { Check, Eye, ListChecks, Pencil, Plus, Save, Trash2, X } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { subscribeApplicationReviewTemplates, saveApplicationReviewTemplates } from '../services/firestore'
 import {
-  TEMPLATE_KEYS, TEMPLATE_META, DEFAULT_TEMPLATES, MCQ_DEFAULT_OPTIONS, MIN_MCQ_OPTIONS, normalizeTemplate, normalizeQuestion, fillInstructions,
+  TEMPLATE_KEYS, TEMPLATE_META, DEFAULT_TEMPLATES, MCQ_DEFAULT_OPTIONS, MIN_MCQ_OPTIONS, QUESTION_TYPES, MAX_ANSWER_LENGTH, normalizeTemplate, normalizeQuestion, fillInstructions,
 } from '../constants/applicationReviewTemplates'
 import { canEditApplicationQuestions } from '../utils/access'
 import ReviewQuestionFields from '../components/ReviewQuestionFields'
@@ -25,6 +25,7 @@ function problemsOf(t) {
   if (!t.questions.length) out.push('Add at least one question.')
   t.questions.forEach((q, i) => {
     if (!q.text.trim()) out.push(`Question ${i + 1} has no text.`)
+    if (q.type !== 'choice') return
     const opts = q.options.map((o) => o.trim().toLowerCase()).filter(Boolean)
     if (opts.length < MIN_MCQ_OPTIONS) out.push(`Question ${i + 1} needs at least ${MIN_MCQ_OPTIONS} options.`)
     else if (new Set(opts).size !== opts.length) out.push(`Question ${i + 1} has the same option twice.`)
@@ -36,11 +37,23 @@ function QuestionCard({ q, index, onChange, onDelete }) {
   const set = (patch) => onChange({ ...q, ...patch })
   const setOptions = (options) => set({ options })
   const isYesNo = q.options.length === 2 && q.options[0].trim() === 'Yes' && q.options[1].trim() === 'No'
+  const isText = q.type === 'long' || q.type === 'short'
+  // Switching to MCQ starts with Yes / No; a text type keeps no options.
+  const setType = (type) => set(type === 'choice'
+    ? { type, options: q.options.length >= MIN_MCQ_OPTIONS ? q.options : [...MCQ_DEFAULT_OPTIONS], placeholder: '', maxLength: 0 }
+    : { type, options: [], placeholder: q.placeholder || '', maxLength: q.maxLength || 0 })
   return (
     <div id={`aq-${q.key}`} className={`${CARD} p-4 space-y-3 scroll-mt-24`}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-black px-2 py-1 rounded-lg bg-indigo-100 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">Q{index + 1}</span>
-        <span className="text-[11px] font-black tracking-wider px-2 py-1 rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300" title="Multiple choice: the reviewer picks one option">MCQ</span>
+        <div role="radiogroup" aria-label={`Answer type for question ${index + 1}`} className="inline-flex rounded-lg border border-slate-300 dark:border-slate-600 overflow-hidden">
+          {QUESTION_TYPES.map((t) => (
+            <button key={t.value} type="button" role="radio" aria-checked={q.type === t.value} title={t.hint} onClick={() => q.type !== t.value && setType(t.value)}
+              className={`h-8 px-3 text-xs font-bold border-r last:border-r-0 border-slate-300 dark:border-slate-600 transition-colors ${q.type === t.value ? 'bg-indigo-600 text-white' : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'}`}>
+              {t.label}
+            </button>
+          ))}
+        </div>
         <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer select-none">
           <input type="checkbox" checked={q.required} onChange={(e) => set({ required: e.target.checked })} className="w-4 h-4 accent-indigo-600" />
           Required
@@ -59,6 +72,26 @@ function QuestionCard({ q, index, onChange, onDelete }) {
         <input value={q.hint} onChange={(e) => set({ hint: e.target.value })} placeholder="Shown in small text under the question" className={INPUT} />
       </label>
 
+      {isText ? (
+        <div className="rounded-xl bg-slate-50/70 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700 p-3 space-y-3">
+          <span className={`${LABEL} mb-0`}>{q.type === 'long' ? 'Paragraph answer' : 'Short answer'} <span className="normal-case font-semibold tracking-normal text-slate-400">(the reviewer writes {q.type === 'long' ? 'a few lines' : 'one line'})</span></span>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label className="block sm:col-span-2">
+              <span className={LABEL}>Placeholder (optional)</span>
+              <input value={q.placeholder || ''} onChange={(e) => set({ placeholder: e.target.value })} placeholder={q.type === 'long' ? 'Write your answer…' : 'Your answer'} className={INPUT} />
+            </label>
+            <label className="block">
+              <span className={LABEL}>Max characters</span>
+              <input type="number" min={0} max={MAX_ANSWER_LENGTH} inputMode="numeric" value={q.maxLength || ''}
+                onChange={(e) => set({ maxLength: Math.min(Math.max(parseInt(e.target.value, 10) || 0, 0), MAX_ANSWER_LENGTH) })}
+                placeholder="No limit" className={INPUT} />
+            </label>
+          </div>
+          {q.type === 'long'
+            ? <textarea disabled rows={3} placeholder={q.placeholder || 'Write your answer…'} aria-label="What the reviewer sees" className={`${INPUT} resize-none opacity-70 cursor-not-allowed`} />
+            : <input disabled placeholder={q.placeholder || 'Your answer'} aria-label="What the reviewer sees" className={`${INPUT} opacity-70 cursor-not-allowed`} />}
+        </div>
+      ) : (
       <div className="rounded-xl bg-slate-50/70 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700 p-3 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className={`${LABEL} mb-0`}>Options <span className="normal-case font-semibold tracking-normal text-slate-400">(the reviewer picks one · at least {MIN_MCQ_OPTIONS})</span></span>
@@ -80,6 +113,38 @@ function QuestionCard({ q, index, onChange, onDelete }) {
         ))}
         <button type="button" onClick={() => setOptions([...q.options, ''])} className="text-xs font-bold text-indigo-600 dark:text-indigo-300 hover:underline">+ Add Option</button>
       </div>
+      )}
+    </div>
+  )
+}
+
+/** View mode: one question as the reviewer will meet it — type, required, options. */
+function QuestionView({ q, index }) {
+  const typeLabel = QUESTION_TYPES.find((t) => t.value === q.type)?.label || 'MCQ'
+  return (
+    <div className={`${CARD} p-4 sm:p-5 space-y-2.5`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-black px-2 py-1 rounded-lg bg-indigo-100 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">Q{index + 1}</span>
+        <span className="text-[11px] font-bold px-2 py-1 rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">{typeLabel}</span>
+        {q.required
+          ? <span className="text-[11px] font-bold px-2 py-1 rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-300">Required</span>
+          : <span className="text-[11px] font-semibold px-2 py-1 rounded-lg bg-slate-50 text-slate-400 dark:bg-slate-800">Optional</span>}
+      </div>
+      <p className="text-sm font-semibold leading-relaxed text-slate-800 dark:text-slate-100 whitespace-pre-line">{q.text || <span className="text-slate-400 italic">No question text</span>}</p>
+      {q.hint && <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">{q.hint}</p>}
+      {q.type === 'choice' ? (
+        <div className="flex flex-wrap gap-2 pt-0.5">
+          {q.options.filter((o) => o.trim()).map((opt, oi) => (
+            <span key={`${oi}-${opt}`} className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200">
+              <span className="text-slate-400">{String.fromCharCode(65 + (oi % 26))}</span> {opt}
+            </span>
+          ))}
+        </div>
+      ) : (
+        <p className="text-xs text-slate-500 dark:text-slate-400 rounded-lg border border-dashed border-slate-300 dark:border-slate-600 px-3 py-2">
+          {q.type === 'long' ? 'Paragraph answer' : 'Short answer'}{q.placeholder ? ` · “${q.placeholder}”` : ''}{q.maxLength > 0 ? ` · max ${q.maxLength} characters` : ''}
+        </p>
+      )}
     </div>
   )
 }
@@ -99,6 +164,8 @@ export default function ApplicationQuestionsSettings({ embedded = false }) {
   const [loadError, setLoadError] = useState('')
   const [saving, setSaving] = useState(false)
   const [showPreview, setShowPreview] = useState(false)
+  // The page opens view-only; the pencil switches to the editor.
+  const [editing, setEditing] = useState(false)
   const [previewAnswers, setPreviewAnswers] = useState({})
   const [toast, showToast] = useFloatingToast()
   const draftsRef = useRef(null)
@@ -134,7 +201,7 @@ export default function ApplicationQuestionsSettings({ embedded = false }) {
   // A new question is a Yes / No MCQ (most review questions are); it scrolls into view.
   const addQuestion = () => {
     const key = newKey()
-    setQuestions((qs) => [...qs, { key, title: '', text: '', hint: '', type: 'choice', required: true, options: [...MCQ_DEFAULT_OPTIONS] }])
+    setQuestions((qs) => [...qs, { key, title: '', text: '', hint: '', type: 'choice', required: true, options: [...MCQ_DEFAULT_OPTIONS], placeholder: '', maxLength: 0 }])
     setTimeout(() => {
       const el = document.getElementById(`aq-${key}`)
       el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -155,6 +222,7 @@ export default function ApplicationQuestionsSettings({ embedded = false }) {
       }]))
       await saveApplicationReviewTemplates(payload, userProfile?.displayName || userProfile?.email || '')
       showToast(`Saved — ${dirtyKeys.length === 1 ? TEMPLATE_META[dirtyKeys[0]].title : `${dirtyKeys.length} sections`} updated for reviewers.`)
+      setEditing(false)
     } catch (err) {
       console.error('saveApplicationReviewTemplates', err)
       showToast(err?.code === 'permission-denied'
@@ -164,14 +232,16 @@ export default function ApplicationQuestionsSettings({ embedded = false }) {
     setSaving(false)
   }
 
-  const resetToDefaults = () => {
-    if (!window.confirm(`Reset "${meta.title}" to the original questions and instructions? Nothing changes for reviewers until you save.`)) return
-    setDrafts((d) => ({ ...d, [tab]: clone(normalizeTemplate(tab, null)) }))
-  }
   const discard = () => setDrafts((d) => ({ ...d, [tab]: clone(saved[tab]) }))
+  // Leaving the editor drops unsaved edits (after asking), so view mode shows what reviewers see.
+  const stopEditing = () => {
+    if (dirtyKeys.length && !window.confirm('Discard your unsaved changes?')) return
+    setDrafts(clone(saved))
+    setEditing(false)
+  }
 
   return (
-    <div className={`w-full space-y-5 pb-32 ${embedded ? '' : 'max-w-6xl mx-auto'}`}>
+    <div className={`w-full space-y-5 pb-32 ${embedded ? '' : 'mx-auto'}`}>
       {/* Header */}
       <div className="flex items-start gap-3">
         <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white flex items-center justify-center shadow-md shadow-indigo-500/30 flex-shrink-0">
@@ -181,6 +251,17 @@ export default function ApplicationQuestionsSettings({ embedded = false }) {
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">Application Questions & Instructions</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400">What Cell Leaders and Deacons see when they review Baptism and Membership applications.</p>
         </div>
+        {t && (editing ? (
+          <button type="button" onClick={stopEditing}
+            className="ml-auto flex-shrink-0 inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-600 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800">
+            <Check size={15} /> Done
+          </button>
+        ) : (
+          <button type="button" onClick={() => setEditing(true)} aria-label="Edit questions and instructions" title="Edit"
+            className="ml-auto flex-shrink-0 inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-indigo-600 text-white text-sm font-bold hover:bg-indigo-700 shadow-sm">
+            <Pencil size={15} /> Edit
+          </button>
+        ))}
       </div>
 
       {/* Tabs */}
@@ -201,44 +282,40 @@ export default function ApplicationQuestionsSettings({ embedded = false }) {
       {!t ? (
         <p className="text-sm text-slate-400 py-10 text-center">Loading…</p>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
-          {/* Left: about + instructions */}
-          <div className="space-y-4 lg:sticky lg:top-24">
-            <section className={`${CARD} p-4 space-y-2 bg-slate-50/70`}>
-              <p className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-300">Seen by: {meta.who}</p>
-              <p className="text-sm text-slate-600 dark:text-slate-300">{meta.blurb}</p>
-              <div className="flex flex-wrap gap-2 pt-1">
-                <button type="button" onClick={resetToDefaults} className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800">
-                  <RotateCcw size={13} /> Reset to defaults
-                </button>
-                {dirtyKeys.includes(tab) && (
-                  <button type="button" onClick={discard} className="min-h-[34px] px-3 rounded-lg text-xs font-semibold text-slate-500 hover:text-slate-700">Discard changes</button>
-                )}
-              </div>
-            </section>
-
-            <section className={`${CARD} p-4 space-y-2`}>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left: about + instructions (5 / 12, 4 / 12 on very wide screens) */}
+          <div className="lg:col-span-5 xl:col-span-4 space-y-5 lg:sticky lg:top-24">
+            <section className="rounded-xl border border-slate-200/80 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-sm p-5 leading-relaxed">
+              {!editing ? (
+                <>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Instructions</p>
+                  {t.instructions.trim()
+                    ? <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-200 whitespace-pre-line">{t.instructions}</p>
+                    : <p className="text-sm text-slate-400 italic">No instructions.</p>}
+                </>
+              ) : (<>
               <label className="block">
-                <span className={LABEL}>Instructions / guidelines</span>
                 <textarea rows={6} value={t.instructions} onChange={(e) => setT({ instructions: e.target.value })}
-                  placeholder={`Shown to the ${meta.who} above the questions`} className={`${INPUT} resize-y`} />
+                  aria-label={`Instructions shown to the ${meta.who}`} placeholder={`Instructions shown to the ${meta.who} above the questions`}
+                  className="w-full min-h-[120px] p-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm leading-relaxed text-slate-800 dark:text-slate-100 resize-y focus:outline-none focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400" />
               </label>
-              <p className="text-[11px] text-slate-400">Line breaks are kept. Write <code className="px-1 rounded bg-slate-100 dark:bg-slate-800">{'{name}'}</code> for the applicant's first name.</p>
+              <p className="mt-3 text-xs leading-relaxed text-slate-400">Line breaks are kept. Write <code className="px-1 rounded bg-slate-100 dark:bg-slate-800">{'{name}'}</code> for the applicant's first name.</p>
               {same(t.instructions, DEFAULT_TEMPLATES[tab].instructions) || (
-                <p className="text-[11px] text-slate-400">Original: “{DEFAULT_TEMPLATES[tab].instructions}”</p>
+                <p className="mt-2 text-xs leading-relaxed text-slate-400">Original: “{DEFAULT_TEMPLATES[tab].instructions}”</p>
               )}
+              </>)}
             </section>
           </div>
 
           {/* Right: questions */}
-          <div className="lg:col-span-2 space-y-3">
+          <div className="lg:col-span-7 xl:col-span-8 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-bold text-slate-800 dark:text-slate-100">Questions <span className="text-slate-400 font-semibold">({t.questions.length})</span></h2>
               <div className="flex items-center gap-2">
-              <button type="button" onClick={addQuestion}
+              {editing && <button type="button" onClick={addQuestion}
                 className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700">
                 <Plus size={13} /> Add Question
-              </button>
+              </button>}
               <button type="button" onClick={() => setShowPreview((v) => !v)}
                 className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800">
                 <Eye size={13} /> {showPreview ? 'Hide preview' : 'Preview as reviewer'}
@@ -256,7 +333,8 @@ export default function ApplicationQuestionsSettings({ embedded = false }) {
               </section>
             )}
 
-            {t.questions.map((q, i) => (
+            {!editing && t.questions.map((q, i) => <QuestionView key={q.key} q={q} index={i} />)}
+            {editing && t.questions.map((q, i) => (
               <QuestionCard key={q.key} q={q} index={i}
                 onChange={(nq) => setQuestions((qs) => qs.map((x, j) => (j === i ? nq : x)))}
                 onDelete={() => {
@@ -265,13 +343,13 @@ export default function ApplicationQuestionsSettings({ embedded = false }) {
                 }} />
             ))}
 
-            <button type="button"
+            {editing && <button type="button"
               onClick={addQuestion}
               className="w-full min-h-[48px] rounded-2xl border-2 border-dashed border-indigo-200 dark:border-indigo-500/30 text-sm font-bold text-indigo-600 dark:text-indigo-300 hover:bg-indigo-50/60 dark:hover:bg-indigo-500/10 inline-flex items-center justify-center gap-1.5">
               <Plus size={16} /> Add Question
-            </button>
+            </button>}
 
-            {problems.length > 0 && (
+            {editing && problems.length > 0 && (
               <ul className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2 list-disc list-inside">
                 {problems.map((p) => <li key={p}>{p}</li>)}
               </ul>
@@ -280,20 +358,26 @@ export default function ApplicationQuestionsSettings({ embedded = false }) {
         </div>
       )}
 
-      {/* Save bar */}
-      <div className="fixed left-1/2 -translate-x-1/2 bottom-24 lg:bottom-6 z-40 w-[calc(100%-2rem)] max-w-3xl">
+      {/* Save bar (edit mode only) */}
+      {editing && <div className="fixed left-1/2 -translate-x-1/2 bottom-24 lg:bottom-6 z-40 w-[calc(100%-2rem)] max-w-3xl">
         <div className="flex items-center gap-3 rounded-2xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200/80 dark:border-slate-700 shadow-xl px-4 py-3">
           <p className="flex-1 min-w-0 text-xs sm:text-sm text-slate-600 dark:text-slate-300 truncate">
             {dirtyKeys.length
               ? <><span className="inline-block w-2 h-2 rounded-full bg-amber-500 mr-1.5" />Unsaved changes in {dirtyKeys.map((k) => TEMPLATE_META[k].title).join(', ')}</>
               : 'All changes saved. Reviewers see these questions now.'}
           </p>
+          {dirtyKeys.includes(tab) && (
+            <button type="button" onClick={discard}
+              className="min-h-[40px] px-3 rounded-xl text-sm font-semibold text-slate-500 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 dark:hover:text-slate-200 whitespace-nowrap">
+              Discard
+            </button>
+          )}
           <button type="button" onClick={save} disabled={saving || !dirtyKeys.length}
             className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-indigo-600 text-white text-sm font-bold hover:bg-indigo-700 disabled:opacity-50 whitespace-nowrap">
             <Save size={15} /> {saving ? 'Saving…' : 'Save Changes'}
           </button>
         </div>
-      </div>
+      </div>}
 
       <FloatingToast toast={toast} />
     </div>

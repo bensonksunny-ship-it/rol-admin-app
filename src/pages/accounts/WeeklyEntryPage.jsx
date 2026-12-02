@@ -13,7 +13,7 @@ import {
   approveFinanceWeeklyEntry,
   approveAllFinanceWeeklyEntries,
   getExpenseDepartments,
-  setFinanceExpenseReceipt,
+  setFinanceExpenseBillReceived,
   getFinanceDeptConfirmations,
   confirmFinanceDeptPeriod,
   getDeptHeadsFromDirectory,
@@ -55,7 +55,15 @@ function canAddEntry(entry) {
   return !blockedByDept(entry) && !!entry.receiptConfirmed
 }
 
-// One-click "bill received" toggle (physical bill handed in and checked) shown at the right of every transaction.
+// Physical bill received, only the department's confirmation left: no "Pending"
+// badge (the department-confirmation badge says what it's waiting for).
+function receivedAwaitingDept(entry) {
+  return !!entry.receiptConfirmed && blockedByDept(entry)
+}
+
+// One-click bill status toggle (physical bill handed in and checked) at the right of
+// every transaction: red = not received yet, green = received. Clicking flips it
+// either way, and a toast offers Undo right after (handleToggleReceipt).
 function ReceiptButton({ entry, busy, locked, onToggle }) {
   const done = !!entry.receiptConfirmed
   return (
@@ -63,14 +71,17 @@ function ReceiptButton({ entry, busy, locked, onToggle }) {
       type="button"
       onClick={() => onToggle(entry)}
       disabled={busy || locked}
-      title={done ? `Bill received${entry.receiptConfirmedBy ? ` · ${entry.receiptConfirmedBy}` : ''} — click to undo` : 'Physical bill checked and received'}
-      className={`shrink-0 px-2.5 py-1 rounded-lg text-xs font-medium border transition disabled:opacity-50 ${
+      aria-pressed={done}
+      title={done
+        ? `Bill received${entry.receiptConfirmedBy ? ` · ${entry.receiptConfirmedBy}` : ''} — click to mark not received`
+        : 'Bill not received yet — click when the physical bill is checked and received'}
+      className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border transition disabled:opacity-50 ${
         done
           ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-          : 'bg-white text-slate-600 border-slate-300 hover:border-emerald-400 hover:text-emerald-700'
+          : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
       }`}
     >
-      {busy ? '…' : done ? '✓ Bill received' : 'Bill received'}
+      {busy ? '…' : done ? <><span aria-hidden="true">✓</span> Bill received</> : <><span aria-hidden="true">✕</span> Bill not received</>}
     </button>
   )
 }
@@ -156,6 +167,15 @@ export default function WeeklyEntryPage() {
   // 'entries' = transaction list; 'departments' = per-department sign-off.
   const [view, setView] = useState('entries')
   const [receiptBusyId, setReceiptBusyId] = useState(null)
+  // Last bill-status change, for the "Undo" toast: { entry, label, received, added, before, key }.
+  const [receiptUndo, setReceiptUndo] = useState(null)
+  // "Bill No" asked for when a bill without one is marked received: { entry, value, error }.
+  const [billPrompt, setBillPrompt] = useState(null)
+  useEffect(() => {
+    if (!receiptUndo) return
+    const t = setTimeout(() => setReceiptUndo(null), 8000)
+    return () => clearTimeout(t)
+  }, [receiptUndo])
   const [confirmations, setConfirmations] = useState([])
   const [confirmingDept, setConfirmingDept] = useState(null)
   // Department Directors/Coordinators (from user_directory.deptHeadOf) and the
@@ -178,7 +198,7 @@ export default function WeeklyEntryPage() {
   useEffect(() => {
     getExpenseDepartments().then(dynamic => {
       if (!dynamic.length) return
-      const extra = dynamic.map(d => d.name).filter(n => !EXPENSE_CATEGORIES.includes(n))
+      const extra = dynamic.map(d => d.name).filter(n => !EXPENSE_CATEGORIES.includes(normalizeDepartmentName(n)))
       if (extra.length) setDeptOptions([...EXPENSE_CATEGORIES, ...extra])
     }).catch(() => {})
   }, [])
@@ -269,7 +289,7 @@ export default function WeeklyEntryPage() {
   // Accounts is the Finance Assistant's own department, so it's left out.
   const filedDepts = new Set(entries.filter(e => !e.enteredByFinanceAssistant).map(e => normalizeDepartmentName(e.department || e.category)))
   const expenseDepts = new Set(deptOptions.map(normalizeDepartmentName).filter(d => d !== 'Accounts'))
-  const reminderByKey = Object.fromEntries(reminders.map(r => [`${r.toUid}_${r.department}`, r]))
+  const reminderByKey = Object.fromEntries(reminders.map(r => [`${r.toUid}_${normalizeDepartmentName(r.department)}`, r]))
   const notFiled = []
   const seenHead = new Set()
   deptHeads.forEach(u => {
@@ -289,7 +309,7 @@ export default function WeeklyEntryPage() {
   // named Director/Coordinator is unlocked here.
   const canUnlock = isFounder || getDepartmentRole(userProfile, 'Accounts') === 'DIRECTOR'
   const monthClosed = isMonthClosedForEntry(monthKey)
-  const unlockByKey = Object.fromEntries(unlocks.filter(u => u.active).map(u => [`${u.toUid}_${u.department}`, u]))
+  const unlockByKey = Object.fromEntries(unlocks.filter(u => u.active).map(u => [`${u.toUid}_${normalizeDepartmentName(u.department)}`, u]))
   const headsByDept = {}
   deptHeads.forEach(u => {
     (u.deptHeadOf || []).forEach(raw => {
@@ -358,14 +378,43 @@ export default function WeeklyEntryPage() {
     else setActiveWeekStart(w => addWeeks(w, 1))
   }
 
-  async function handleToggleReceipt(entry) {
-    const received = !entry.receiptConfirmed
+  // Bill toggle. Receiving a bill needs its Bill No (asked for when blank); the
+  // physical bill then completes the entry — it is added to accounts in the same
+  // write unless the department still has to confirm it (or the month is locked).
+  // Marking not received only clears the receipt. A normal click offers Undo, which
+  // restores the earlier received flag, confirmer, Bill No and status exactly.
+  async function handleToggleReceipt(entry, { billNo, restore } = {}) {
+    let patch
+    if (restore) {
+      patch = { received: restore.received, by: restore.by, billNo: restore.billNo, status: restore.status }
+    } else if (!entry.receiptConfirmed) {
+      const no = String(billNo ?? entry.billNo ?? '').trim()
+      if (!no) { setBillPrompt({ entry, value: '', error: '' }); return }
+      const addNow = entry.status !== 'approved' && !blockedByDept(entry) && !entryLocked(entry)
+      patch = { received: true, by: actorName, billNo: no, ...(addNow ? { status: 'approved' } : {}) }
+    } else {
+      patch = { received: false }
+    }
+    const before = { received: !!entry.receiptConfirmed, by: entry.receiptConfirmedBy || '', billNo: entry.billNo || '', status: entry.status || 'pending' }
     setReceiptBusyId(entry.id)
     try {
-      await setFinanceExpenseReceipt(entry.id, received, actorName)
-      setEntries(prev => prev.map(e => e.id === entry.id
-        ? { ...e, receiptConfirmed: received, receiptConfirmedBy: received ? actorName : '' }
-        : e))
+      await setFinanceExpenseBillReceived(entry.id, patch)
+      const next = {
+        ...entry,
+        receiptConfirmed: patch.received,
+        receiptConfirmedBy: patch.received ? patch.by : '',
+        ...(patch.billNo !== undefined ? { billNo: patch.billNo } : {}),
+        ...(patch.status ? { status: patch.status } : {}),
+      }
+      setEntries(prev => prev.map(e => e.id === entry.id ? { ...e, ...next } : e))
+      setReceiptUndo(restore ? null : {
+        entry: next,
+        label: [entry.item || entry.description || 'Bill', patch.received && patch.billNo && `Bill No ${patch.billNo}`].filter(Boolean).join(' · '),
+        received: patch.received,
+        added: patch.status === 'approved' && before.status !== 'approved',
+        before,
+        key: Date.now(),
+      })
     } catch {
       setSaveError('Failed to update bill status. Please try again.')
       setTimeout(() => setSaveError(''), 4000)
@@ -579,7 +628,7 @@ export default function WeeklyEntryPage() {
 
   // Slightly wider than A4 (230mm ≈ 870px vs 210mm), centred.
   return (
-    <div className="mx-auto w-full max-w-[230mm] space-y-5 pb-12">
+    <div className="mx-auto w-full max-w-7xl space-y-5 pb-12">
 
       {/* Period: Week / Month toggle + picker */}
       <div className="flex flex-col items-center gap-2 py-3 px-4 rounded-2xl border border-white/70 bg-gradient-to-br from-white/85 via-emerald-50/60 to-teal-50/70 backdrop-blur-md shadow-[0_10px_30px_-14px_rgba(0,80,68,0.35)]">
@@ -879,7 +928,7 @@ export default function WeeklyEntryPage() {
         <p className="relative text-xs font-semibold uppercase tracking-[0.12em] text-emerald-900/70">
           Total This {period === 'month' ? 'Month' : 'Week'}
           {missingReceiptCount > 0 && (
-            <span className="block normal-case tracking-normal text-xs font-medium text-amber-700 mt-1">{missingReceiptCount} bill{missingReceiptCount === 1 ? '' : 's'} not yet handed over</span>
+            <span className="block normal-case tracking-normal text-xs font-semibold text-red-700 mt-1">{missingReceiptCount} bill{missingReceiptCount === 1 ? '' : 's'} not yet handed over</span>
           )}
         </p>
         <p className="relative text-3xl font-extrabold tracking-tight tabular-nums text-[#005044]">
@@ -887,6 +936,66 @@ export default function WeeklyEntryPage() {
         </p>
       </div>
       </div>
+
+      {/* Bill No needed before a bill can be marked received. */}
+      {billPrompt && (
+        <div className="fixed inset-0 z-[70] bg-slate-900/40 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onMouseDown={(ev) => { if (ev.target === ev.currentTarget) setBillPrompt(null) }}>
+          <form role="dialog" aria-modal="true" aria-labelledby="bill-no-title"
+            className="w-full sm:max-w-sm bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl p-5 space-y-3"
+            onSubmit={(ev) => {
+              ev.preventDefault()
+              const no = billPrompt.value.trim()
+              if (!no) { setBillPrompt((p) => ({ ...p, error: 'Enter the bill number to mark this bill received.' })); return }
+              const entry = billPrompt.entry
+              setBillPrompt(null)
+              handleToggleReceipt(entry, { billNo: no })
+            }}>
+            <div>
+              <p id="bill-no-title" className="text-base font-bold text-slate-900">Bill received — enter Bill No</p>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {[billPrompt.entry.item || billPrompt.entry.description, normalizeDepartmentName(billPrompt.entry.department || billPrompt.entry.category), `₹${Number(billPrompt.entry.amount || 0).toLocaleString('en-IN')}`].filter(Boolean).join(' · ')}
+              </p>
+            </div>
+            <label className="block space-y-1">
+              <span className="text-xs font-semibold text-slate-600">Bill No (from the physical bill)</span>
+              <input autoFocus value={billPrompt.value}
+                onChange={(ev) => setBillPrompt((p) => ({ ...p, value: ev.target.value, error: '' }))}
+                onKeyDown={(ev) => { if (ev.key === 'Escape') setBillPrompt(null) }}
+                placeholder="e.g. 4521"
+                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm" />
+            </label>
+            {billPrompt.error && <p className="text-xs text-red-600">{billPrompt.error}</p>}
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setBillPrompt(null)}
+                className="min-h-[40px] px-4 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
+              <button type="submit" disabled={!billPrompt.value.trim()}
+                className="min-h-[40px] px-4 rounded-xl bg-emerald-600 text-white text-sm font-bold hover:bg-emerald-700 disabled:opacity-50">✓ Mark bill received</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Bill status changed — Undo for an accidental click (auto-hides after 8s). */}
+      {receiptUndo && (
+        <div role="status" aria-live="polite"
+          className="fixed left-1/2 -translate-x-1/2 bottom-[calc(1.25rem+env(safe-area-inset-bottom,0px))] z-[60] w-[calc(100%-2rem)] max-w-md flex items-center gap-3 rounded-xl bg-slate-900 text-white shadow-2xl px-4 py-3">
+          <span className={`w-6 h-6 flex-shrink-0 rounded-full flex items-center justify-center text-xs font-bold ${receiptUndo.received ? 'bg-emerald-500' : 'bg-red-500'}`} aria-hidden="true">
+            {receiptUndo.received ? '✓' : '✕'}
+          </span>
+          <p className="flex-1 min-w-0 text-sm">
+            <span className="font-semibold">{receiptUndo.received ? `Bill received${receiptUndo.added ? ' · added to accounts' : ''}` : 'Bill marked not received'}</span>
+            <span className="block text-xs text-slate-300 truncate">{receiptUndo.label}</span>
+          </p>
+          <button type="button" disabled={receiptBusyId === receiptUndo.entry.id}
+            onClick={() => handleToggleReceipt(receiptUndo.entry, { restore: receiptUndo.before })}
+            className="flex-shrink-0 min-h-[36px] px-3 rounded-lg bg-white/10 hover:bg-white/20 text-sm font-bold text-amber-300 disabled:opacity-50">
+            Undo
+          </button>
+          <button type="button" onClick={() => setReceiptUndo(null)} aria-label="Dismiss"
+            className="flex-shrink-0 w-8 h-8 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 text-lg leading-none">×</button>
+        </div>
+      )}
 
       {/* Excel upload result toast */}
       {xlsxResult && (
@@ -903,9 +1012,9 @@ export default function WeeklyEntryPage() {
 
       {/* Review list — hidden until the period has entries */}
       {(loading || visibleEntries.length > 0) && (
-      <div className="bg-white/85 backdrop-blur rounded-2xl border border-slate-200/70 shadow-[0_10px_30px_-14px_rgba(15,23,42,0.25)] overflow-hidden">
+      <div className="bg-white/85 backdrop-blur rounded-2xl border border-slate-200/70 shadow-[0_10px_30px_-14px_rgba(15,23,42,0.25)] min-w-0">
         {/* List header with Add All */}
-        <div className="px-4 py-3 border-b border-emerald-100 bg-gradient-to-r from-emerald-50/80 via-white to-teal-50/60 flex items-center justify-between">
+        <div className="px-4 py-3 rounded-t-2xl border-b border-emerald-100 bg-gradient-to-r from-emerald-50/80 via-white to-teal-50/60 flex items-center justify-between">
           <p className="text-sm font-semibold text-[#005044]">
             {period === 'month' ? 'Monthly' : 'Weekly'} Entries
             {pendingEntries.length > 0 && (
@@ -956,7 +1065,7 @@ export default function WeeklyEntryPage() {
                     </div>
                     <div className="flex items-center gap-2">
                       <div className="flex items-center gap-2">
-                        {isApproved ? <AddedBadge entry={entry} /> : <><PendingBadge />{isManualEntry(entry) && <ManualTag />}</>}
+                        {isApproved ? <AddedBadge entry={entry} /> : <>{!receivedAwaitingDept(entry) && <PendingBadge />}{isManualEntry(entry) && <ManualTag />}</>}
                         <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600">
                           {normalizeDepartmentName(entry.department || entry.category)}
                         </span>
@@ -991,64 +1100,65 @@ export default function WeeklyEntryPage() {
                 )
               })}
             </div>
-            {/* Desktop table */}
-            <div className="hidden sm:block overflow-x-auto">
-              <table className="w-full text-sm">
+            {/* Desktop table — scrolls sideways (min width) instead of squeezing the
+                right-hand Bill / status / action columns against the card edge. */}
+            <div className="hidden sm:block w-full overflow-x-auto">
+              <table className="w-full min-w-[820px] text-sm">
                 <thead>
                   <tr className="border-b border-slate-200/80 bg-slate-50/80 text-left text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                    <th className="px-4 py-3 text-center w-10">No.</th>
-                    <th className="px-4 py-3">Date</th>
-                    <th className="px-4 py-3">Department</th>
-                    <th className="px-4 py-3">Item</th>
-                    <th className="px-4 py-3">Bill No</th>
-                    <th className="px-4 py-3 text-right">Amount</th>
-                    <th className="px-4 py-3 text-right">Bill</th>
-                    <th className="px-4 py-3"></th>
+                    <th className="px-3 py-2.5 text-center w-10 whitespace-nowrap">No.</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">Date</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">Department</th>
+                    <th className="px-3 py-2.5 w-full min-w-[180px]">Item</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">Bill No</th>
+                    <th className="px-3 py-2.5 text-right whitespace-nowrap">Amount</th>
+                    <th className="px-3 py-2.5 text-right whitespace-nowrap">Bill</th>
+                    <th className="px-3 py-2.5 text-right whitespace-nowrap"><span className="sr-only">Status and actions</span></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {visibleEntries.map((entry, idx) => {
                     const isApproved = entry.status === 'approved'
                     return (
-                      <tr key={entry.id} className={`transition-colors ${isApproved ? 'bg-emerald-50/30 hover:bg-emerald-50/70' : 'hover:bg-teal-50/50'}`}>
-                        <td className="px-4 py-3 text-center text-xs text-slate-400 font-medium">{idx + 1}</td>
-                        <td className="px-4 py-3 text-slate-700">
+                      <tr key={entry.id} className={`align-middle transition-colors ${isApproved ? 'bg-emerald-50/30 hover:bg-emerald-50/70' : 'hover:bg-teal-50/50'}`}>
+                        <td className="px-3 py-2.5 text-center text-xs text-slate-400 font-medium whitespace-nowrap">{idx + 1}</td>
+                        <td className="px-3 py-2.5 text-slate-700 whitespace-nowrap tabular-nums">
                           {entry.date instanceof Date
                             ? format(entry.date, 'dd/MM/yyyy')
                             : format(new Date(entry.date), 'dd/MM/yyyy')}
                         </td>
-                        <td className="px-4 py-3 text-slate-700">{normalizeDepartmentName(entry.department || entry.category)}</td>
-                        <td className="px-4 py-3 text-slate-700">
+                        <td className="px-3 py-2.5 text-slate-700 whitespace-nowrap">{normalizeDepartmentName(entry.department || entry.category)}</td>
+                        <td className="px-3 py-2.5 text-slate-700 break-words">
                           {entry.item || '—'}
                           {!isApproved && isManualEntry(entry) && <span className="ml-1.5 align-middle"><ManualTag /></span>}
                           {!isApproved && blockedByDept(entry) && <div className="mt-1"><DeptConfirmBadge entry={entry} /></div>}
                         </td>
-                        <td className="px-4 py-3 text-slate-500">{entry.billNo || '—'}</td>
-                        <td className="px-4 py-3 text-right font-semibold tabular-nums text-slate-900">
+                        <td className="px-3 py-2.5 text-slate-500 whitespace-nowrap">{entry.billNo || '—'}</td>
+                        <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-slate-900 whitespace-nowrap">
                           ₹{Number(entry.amount).toLocaleString('en-IN')}
                         </td>
-                        <td className="px-4 py-3 text-right">
+                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
                           <ReceiptButton entry={entry} busy={receiptBusyId === entry.id} locked={entryLocked(entry)} onToggle={handleToggleReceipt} />
                         </td>
-                        <td className="px-4 py-3 text-right">
+                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
                           {isApproved ? (
-                            <AddedBadge entry={entry} />
+                            <span className="inline-flex shrink-0 justify-end"><AddedBadge entry={entry} /></span>
                           ) : entryLocked(entry) ? (
-                            <span className="inline-flex items-center gap-2"><PendingBadge /><span className="text-xs text-slate-400">🔒 Locked</span></span>
+                            <span className="inline-flex shrink-0 items-center justify-end gap-2">{!receivedAwaitingDept(entry) && <PendingBadge />}<span className="text-xs text-slate-400">🔒 Locked</span></span>
                           ) : deletingId === entry.id ? (
-                            <span className="flex items-center justify-end gap-2 text-xs text-slate-600">
+                            <span className="inline-flex shrink-0 items-center justify-end gap-2 text-xs text-slate-600">
                               <span>Confirm delete?</span>
-                              <button type="button" onClick={() => handleDelete(entry.id)} className="text-red-600 font-medium hover:underline">Yes</button>
-                              <button type="button" onClick={() => setDeletingId(null)} className="text-slate-500 hover:underline">No</button>
+                              <button type="button" onClick={() => handleDelete(entry.id)} className="shrink-0 text-red-600 font-medium hover:underline">Yes</button>
+                              <button type="button" onClick={() => setDeletingId(null)} className="shrink-0 text-slate-500 hover:underline">No</button>
                             </span>
                           ) : (
-                            <span className="flex items-center justify-end gap-2">
-                              <PendingBadge />
+                            <span className="inline-flex shrink-0 items-center justify-end gap-1.5">
+                              {!receivedAwaitingDept(entry) && <PendingBadge />}
                               {canAddEntry(entry) && (
-                                <button type="button" onClick={() => handleApprove(entry.id)} disabled={approvingId === entry.id} className="px-2.5 py-1 rounded-lg bg-[#005044] hover:bg-[#00695a] text-white text-xs font-semibold disabled:opacity-50 transition">{approvingId === entry.id ? '…' : 'Add'}</button>
+                                <button type="button" onClick={() => handleApprove(entry.id)} disabled={approvingId === entry.id} className="shrink-0 px-2.5 py-1 rounded-lg bg-[#005044] hover:bg-[#00695a] text-white text-xs font-semibold disabled:opacity-50 transition">{approvingId === entry.id ? '…' : 'Add'}</button>
                               )}
-                              <button type="button" onClick={() => handleEdit(entry)} className="p-1.5 rounded hover:bg-indigo-50 text-indigo-500 hover:text-indigo-700 transition" aria-label="Edit">✏️</button>
-                              <button type="button" onClick={() => setDeletingId(entry.id)} className="p-1.5 rounded hover:bg-red-50 text-red-400 hover:text-red-600 transition" aria-label="Delete">🗑️</button>
+                              <button type="button" onClick={() => handleEdit(entry)} className="shrink-0 p-1.5 rounded hover:bg-indigo-50 text-indigo-500 hover:text-indigo-700 transition" aria-label="Edit">✏️</button>
+                              <button type="button" onClick={() => setDeletingId(entry.id)} className="shrink-0 p-1.5 rounded hover:bg-red-50 text-red-400 hover:text-red-600 transition" aria-label="Delete">🗑️</button>
                             </span>
                           )}
                         </td>

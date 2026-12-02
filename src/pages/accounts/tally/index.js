@@ -7,6 +7,7 @@ import { buildIncomeSheet } from './sheetIncome'
 import { buildDeptGridsSheet } from './sheetDeptGrids'
 import { buildExpenseSheet } from './sheetExpense'
 import { buildAccountsSheet } from './sheetAccounts'
+import { CLASSIFIED_TITLE, CLASSIFIED_NOTE, CLASSIFIED_XLSX_HEADER, CLASSIFIED_XLSX_FOOTER } from '../../../utils/financeClassified'
 
 /**
  * @param {{
@@ -35,6 +36,14 @@ export async function buildAccountSheetWorkbook(ctx) {
   const { sumRangeByLabel } = buildDeptGridsSheet(wb, ctx, deptBuckets)
   const { summaryTotalRef: expenseSummaryRef } = buildExpenseSheet(wb, ctx, deptBuckets, sumRangeByLabel)
   buildAccountsSheet(accountsWs, ctx, { incomeSummaryRef, expenseSummaryRef })
+
+  // Grade A Classified notice on every printed page of every sheet.
+  wb.subject = `${CLASSIFIED_TITLE} — ${CLASSIFIED_NOTE}`
+  wb.eachSheet((ws) => {
+    ws.headerFooter.oddHeader = CLASSIFIED_XLSX_HEADER
+    ws.headerFooter.evenHeader = CLASSIFIED_XLSX_HEADER
+    ws.headerFooter.firstHeader = CLASSIFIED_XLSX_HEADER
+  })
 
   return wb
 }

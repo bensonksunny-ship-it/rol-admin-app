@@ -229,7 +229,7 @@ export default function ExpensePage({ controlledMonth, onMonthChange } = {}) {
   useEffect(() => {
     getExpenseDepartments().then(dynamic => {
       if (!dynamic.length) return
-      const extra = dynamic.map(d => d.name).filter(n => !EXPENSE_CATEGORIES.includes(n))
+      const extra = dynamic.map(d => d.name).filter(n => !EXPENSE_CATEGORIES.includes(normalizeDepartmentName(n)))
       if (extra.length) setDeptOptions([...EXPENSE_CATEGORIES, ...extra])
     }).catch(() => {})
   }, [])
@@ -742,7 +742,9 @@ export default function ExpensePage({ controlledMonth, onMonthChange } = {}) {
     // A4-ish sheet width. A department card's editor opens in ExpenseDeptModal (a
     // portaled popup) rather than inline, so the grid itself never needs to widen.
     // Only one card is ever open at a time.
-    <div className="mx-auto space-y-5 pb-12 max-w-[250mm]">
+    // The weekly / monthly entries table needs more room than the A4 sheet (its
+    // right-hand status + action column was clipped), so that view goes wider.
+    <div className={`mx-auto w-full space-y-5 pb-12 ${viewMode === 'weekly' ? 'max-w-7xl' : 'max-w-[250mm]'}`}>
 
       {viewMode === 'grid' && (
         <FinanceMonthLockBanner

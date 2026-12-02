@@ -99,6 +99,9 @@ export default function IncomePage({ controlledMonth, onMonthChange } = {}) {
   // Writes run one at a time, in order, so an edit to a just-created row waits for
   // its create. idMap: temporary id (shown while a create is in flight) → real id.
   const opChainRef = useRef(Promise.resolve())
+  // Counts failed writes / rejected cell edits, so the popup's Save can tell whether
+  // everything it waited for went through.
+  const saveProblemsRef = useRef(0)
   const idMapRef = useRef(new Map())
   const undoStackRef = useRef([])
   const undoHandlerRef = useRef(null)
@@ -231,6 +234,7 @@ export default function IncomePage({ controlledMonth, onMonthChange } = {}) {
             : `${title}: the change could not be saved. The table has been reloaded — please re-enter it.`,
           'error'
         )
+        saveProblemsRef.current += 1
         await load()
         return false
       } finally {
@@ -385,8 +389,15 @@ export default function IncomePage({ controlledMonth, onMonthChange } = {}) {
       saveState: busy[section] ? 'saving' : justSaved[section] ? 'saved' : null,
       onApply: (ops, opts) => applyOps(section, ops, opts),
       onPastePlan: plan => handlePastePlan(section, plan),
-      onError: msg => showToast(msg, 'error'),
+      onError: msg => { saveProblemsRef.current += 1; showToast(msg, 'error') },
     }
+  }
+
+  // The section popup's Save: the cell typed in was committed by the popup (blur);
+  // wait for every queued write. True only if nothing failed or was rejected meanwhile.
+  async function saveOpenSection(problemsBefore) {
+    await opChainRef.current
+    return saveProblemsRef.current === problemsBefore
   }
 
   return (
@@ -509,7 +520,8 @@ export default function IncomePage({ controlledMonth, onMonthChange } = {}) {
       )}
 
       {openSection && (
-        <IncomeSectionModal title={SECTION_TITLES[openSection]} monthLabel={format(activeMonth, 'MMMM yyyy')} onClose={() => { setOpenSection(null); setLiveOffering(null) }}>
+        <IncomeSectionModal title={SECTION_TITLES[openSection]} monthLabel={format(activeMonth, 'MMMM yyyy')} onClose={() => { setOpenSection(null); setLiveOffering(null) }}
+          onSaveStart={() => saveProblemsRef.current} onSave={(before) => saveOpenSection(before)}>
           {/* Keyed by month so grid-local state (unsaved new rows, row order) starts fresh. */}
           {openSection === 'offering'
             ? (

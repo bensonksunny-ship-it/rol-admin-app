@@ -28,7 +28,8 @@ import PageAccessBar from '../access/PageAccessBar'
 // from My Workspace's greeting row) and to the routed page via Outlet context (My
 // Workspace's own desktop-only header row still renders them) — one subscription
 // instead of each consumer re-subscribing independently.
-const WIDE_LAYOUT_ROUTES = ['/worklist', '/']
+// Application Questions & Instructions (instructions + question builder side by side).
+const WIDE_LAYOUT_ROUTES = ['/worklist', '/', '/settings/application-questions']
 
 // Same idea as WIDE_LAYOUT_ROUTES, but for a single tab of a hub page rather than
 // a whole route (the tab lives in the ?tab= query string, so pathname alone can't
@@ -46,6 +47,10 @@ const WIDE_LAYOUT_TABS = [
   { pathname: '/department/river-kids', tab: 'register' },
   // Worship's Upcoming Sunday (the default tab): team roster + song list side by side.
   { pathname: '/department/worship', tab: 'upcomingSunday', tabIsDefault: true },
+  // Caring's Application Questions builder: instructions + questions side by side.
+  { pathname: '/department/caring', tab: 'applicationQuestions', wide: true },
+  // Event Management → Events: event list + roomy detail workspace (7xl).
+  { pathname: '/department/event-m', tab: 'events' },
 ]
 
 export default function MainLayout() {
@@ -56,12 +61,14 @@ export default function MainLayout() {
   } = useActionNotifications(userProfile, isFounder, user?.uid)
   const searchParams = new URLSearchParams(search)
   const activeTab = searchParams.get('tab')
-  const isWide = WIDE_LAYOUT_ROUTES.includes(pathname)
-  const isWideTab = WIDE_LAYOUT_TABS.some((w) => {
+  const tabMatches = (w) => {
     if (w.pathname !== pathname) return false
     if (activeTab) return activeTab === w.tab
     return !!w.tabIsDefault
-  })
+  }
+  const isWideTab = WIDE_LAYOUT_TABS.some(tabMatches)
+  // `wide: true` tabs get the full wide-route width (1400px), not just 7xl.
+  const isWide = WIDE_LAYOUT_ROUTES.includes(pathname) || WIDE_LAYOUT_TABS.some((w) => w.wide && tabMatches(w))
   const isAccountsFullWidth = pathname.startsWith('/department/accounts')
 
   return (

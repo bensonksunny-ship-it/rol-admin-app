@@ -206,8 +206,13 @@ const CARING_ASSISTANT_HIDDEN_TABS = ['finance', 'operations']
 const CARING_ASSISTANT_OPS_CHILDREN = ['planning']
 
 /** Hub tabs with the Caring Assistant's hidden ones removed. */
+// Finance → Insights (year analysis) is the Founder's alone (Dec 2026, user's call).
+const FOUNDER_ONLY_TABS = ['insights']
+const isFounderProfile = (p) => p?.globalRole === 'FOUNDER' || p?.role === 'Founder'
+
 export function filterTabsForUser(slug, tabs, userProfile) {
-  return isCaringAssistantView(slug, userProfile) ? tabs.filter((t) => !CARING_ASSISTANT_HIDDEN_TABS.includes(t)) : tabs
+  const list = isFounderProfile(userProfile) ? tabs : tabs.filter((t) => !FOUNDER_ONLY_TABS.includes(t))
+  return isCaringAssistantView(slug, userProfile) ? list.filter((t) => !CARING_ASSISTANT_HIDDEN_TABS.includes(t)) : list
 }
 
 export function getOperationsChildren(slug, userProfile = null) {

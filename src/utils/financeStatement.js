@@ -1,5 +1,6 @@
 import { format } from 'date-fns'
 import { categorizeEntries, toDate } from '../pages/accounts/income/incomeCategorize'
+import { stampClassifiedPdf } from './financeClassified'
 
 // Monthly Income / Expense statements shown once a month is marked "Entry
 // completed" (finance_month_unlocks.completed) — the on-screen report
@@ -251,6 +252,9 @@ export async function exportStatementPdf(st, mode = 'download') {
     doc.text(`${CHURCH_NAME} · ${st.title} · ${st.monthLabel}`, M, H - 8)
     doc.text(`${generated} · Page ${p} of ${pages}`, W - M, H - 8, { align: 'right' })
   }
+
+  // Grade A Classified notice + watermark on every page (utils/financeClassified.js).
+  stampClassifiedPdf(doc)
 
   const file = `${st.title.replace(/\s+/g, '_')}_${st.monthLabel.replace(/\s+/g, '_')}.pdf`
   if (mode === 'print') {

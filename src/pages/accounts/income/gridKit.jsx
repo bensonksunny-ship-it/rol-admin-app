@@ -55,6 +55,8 @@ export function GridCell({
         setFocused(false)
         onLiveChange?.(null)
         if (readOnly || text === value) return
+        // The popup was closed with × / click-outside: drop the half-typed text, don't save it.
+        if (ref.current?.dataset.discard === 'true') return
         if (onCommit(text) === false) setText(value)
       }}
       onKeyDown={e => {

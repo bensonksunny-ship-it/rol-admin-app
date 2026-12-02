@@ -295,7 +295,8 @@ export const EXPENSE_CATEGORIES = [
   'River Kids',
   'Outreach',
   'Building',
-  'Event M',
+  // Was 'Event M' — older expenses keep that stored value; it is an alias below.
+  'Event Management',
   'Mission',
   'Media',
   'Accounts',
@@ -317,7 +318,13 @@ const DEPARTMENT_NAME_ALIASES = {
   'Building Care': 'Building',
   'Human Resourses': 'Human Resources',
   'Gen Affairs': 'General Affairs',
+  // Nov 2026: one "Event Management" expense tile — records stored as 'Event M'
+  // are left as they are; this alias joins them to it.
+  'Event M': 'Event Management',
 }
+
+/** Alternate stored names ('Event M', 'Cell', …) that map onto an expense category. */
+export const DEPARTMENT_NAME_ALIAS_NAMES = Object.keys(DEPARTMENT_NAME_ALIASES)
 
 export function normalizeDepartmentName(name) {
   return DEPARTMENT_NAME_ALIASES[name] || name

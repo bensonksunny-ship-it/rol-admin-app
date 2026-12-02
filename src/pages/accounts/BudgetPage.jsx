@@ -52,7 +52,7 @@ export default function BudgetPage({ department } = {}) {
     getExpenseDepartments()
       .then(dynamic => {
         if (!dynamic.length) return
-        const extra = dynamic.map(d => d.name).filter(n => !EXPENSE_CATEGORIES.includes(n))
+        const extra = dynamic.map(d => d.name).filter(n => !EXPENSE_CATEGORIES.includes(normalizeDepartmentName(n)))
         if (extra.length) setDeptOptions([...EXPENSE_CATEGORIES, ...extra])
       })
       .catch(() => {})
