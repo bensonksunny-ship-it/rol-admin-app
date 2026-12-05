@@ -2,7 +2,7 @@ import { useParams, Link, Navigate, useSearchParams, Outlet, useLocation, useNav
 import { useEffect, useMemo, useState, useCallback, Fragment, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Pencil, Download, CheckCircle2, AlertTriangle, ChevronUp, ChevronDown, TrendingUp, TrendingDown, PiggyBank, ArrowDownLeft, ArrowUpRight, ClipboardList, ChevronRight, Building2 } from 'lucide-react'
+import { Pencil, Download, CheckCircle2, AlertTriangle, ChevronUp, ChevronDown, TrendingUp, TrendingDown, PiggyBank, ArrowDownLeft, ArrowUpRight, ClipboardList, ChevronRight, Building2, Plus } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { getDepartmentBySlug } from '../constants/departments'
 import { getDepartmentHubTabs, LEGACY_DEPARTMENT_NAMES, usesGenericSubDepartmentCollection } from '../constants/departmentTabs'
@@ -6604,8 +6604,43 @@ export default function DepartmentHub() {
           )}
 
           {(activeTab === 'team' || (activeTab === 'operations' && opsSubTab === 'team' && slug !== 'media')) && (
-            <div className={`bg-white rounded-xl border border-slate-200 shadow-sm space-y-6 ${slug === 'media' ? 'p-6' : 'p-5'} ${slug === 'd-light' ? 'w-full' : ''}`}>
-              <div className="flex items-center justify-between gap-3">
+            <div className={slug === 'media' ? 'space-y-6 pb-24' : `bg-white rounded-xl border border-slate-200 shadow-sm space-y-6 p-5 ${slug === 'd-light' ? 'w-full' : ''}`}>
+              {/* Media → The Team: same page header as Worship → The Team (title, active
+                  count, round ＋ top right). Sub-departments sit behind their own button. */}
+              {slug === 'media' && (() => {
+                const activeCount = team.filter((m) => !m.isFormer && m.status !== 'former').length
+                return (
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <h1 className="text-lg font-bold text-slate-800">The Team</h1>
+                      <p className="text-xs text-slate-400">{activeCount} active member{activeCount !== 1 ? 's' : ''}</p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button type="button" onClick={() => setMediaSubDeptPanelOpen((o) => !o)} aria-expanded={mediaSubDeptPanelOpen}
+                        className={`px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${mediaSubDeptPanelOpen ? 'bg-indigo-50 border-indigo-200 text-indigo-700' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
+                        Sub-departments ({subDepartments.length})
+                      </button>
+                      {canEdit && (
+                        <button type="button" title="Add a team member" aria-label="Add a team member"
+                          onClick={() => {
+                            setEditingMember(null)
+                            setTeamMemberSearch('')
+                            setMemberForm({
+                              name: '', role: '', subDepartment: '', subDepartments: [], phone: '', status: 'active',
+                              memberSince: new Date().toISOString().slice(0, 10), isFormer: false, isDirector: false,
+                              memberType: 'core', notes: '', visitorId: '', source: '', childId: '',
+                            })
+                            setShowAddMemberModal(true)
+                          }}
+                          className="w-12 h-12 rounded-full bg-indigo-600 text-white flex items-center justify-center shadow-lg hover:bg-indigo-700 active:scale-95 shrink-0">
+                          <Plus size={26} strokeWidth={2.5} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )
+              })()}
+              <div className={`flex items-center justify-between gap-3 ${slug === 'media' ? 'hidden' : ''}`}>
               <h2 className="font-semibold text-slate-800">{slug === 'media' ? 'The Team' : 'Team'}</h2>
                 {canEdit && (
                   <div className="flex items-center gap-2">
@@ -7532,7 +7567,22 @@ export default function DepartmentHub() {
                           />
                           {teamMemberSearchOpen && teamMemberSearch.trim().length > 0 && (() => {
                             const q = teamMemberSearch.trim().toLowerCase()
-                            const matches = teamVisitors.filter((v) => v.name && v.name.toLowerCase().includes(q)).slice(0, 8)
+                            // Best matches first: exact name, then name / any word starting with
+                            // the search, then anywhere inside. Plain alphabetical order cut
+                            // "Riya" (River Kids) off behind Priya / Supriya / Ariya (Dec 2026).
+                            const rank = (n) => {
+                              const s = n.toLowerCase()
+                              if (s === q) return 0
+                              if (s.startsWith(q)) return 1
+                              if (s.split(/\s+/).some((w) => w.startsWith(q))) return 2
+                              return 3
+                            }
+                            const matches = teamVisitors
+                              .filter((v) => v.name && v.name.toLowerCase().includes(q))
+                              .map((v) => [rank(v.name), v])
+                              .sort((a, b) => a[0] - b[0] || a[1].name.localeCompare(b[1].name))
+                              .slice(0, 15)
+                              .map(([, v]) => v)
                             return (
                               <div className="absolute left-0 right-0 top-full mt-1.5 bg-white rounded-xl border border-slate-200 shadow-xl z-20 overflow-hidden max-h-56 overflow-y-auto">
                                 {matches.length === 0 ? (

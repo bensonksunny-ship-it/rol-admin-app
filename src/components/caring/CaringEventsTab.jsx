@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { useAuth } from '../../context/AuthContext'
 import { canMakeCaringDecisions } from '../../utils/access'
@@ -21,9 +22,22 @@ import DateInput from '../DateInput'
 const TYPE_CLS = {
   baptism: 'bg-sky-100 text-sky-800 border-sky-200',
   marriage: 'bg-rose-100 text-rose-800 border-rose-200',
+  engagement: 'bg-fuchsia-100 text-fuchsia-800 border-fuchsia-200',
   dedication: 'bg-amber-100 text-amber-800 border-amber-200',
   burial: 'bg-slate-200 text-slate-700 border-slate-300',
 }
+
+// Registry Bento colours per event type ('pair' = a linked Marriage & Engagement).
+const THEME = {
+  baptism: { pill: 'from-sky-500 to-blue-600', accent: 'border-l-sky-500', tint: 'bg-sky-50/70', hover: 'hover:bg-sky-50/60', tab: 'bg-sky-600 border-sky-600 text-white' },
+  marriage: { pill: 'from-rose-500 to-pink-600', accent: 'border-l-rose-500', tint: 'bg-rose-50/70', hover: 'hover:bg-rose-50/60', tab: 'bg-rose-600 border-rose-600 text-white' },
+  engagement: { pill: 'from-fuchsia-500 to-violet-600', accent: 'border-l-fuchsia-500', tint: 'bg-fuchsia-50/70', hover: 'hover:bg-fuchsia-50/60', tab: 'bg-violet-600 border-violet-600 text-white' },
+  pair: { pill: 'from-violet-500 to-purple-600', accent: 'border-l-violet-500', tint: 'bg-violet-50/70', hover: 'hover:bg-violet-50/60' },
+  dedication: { pill: 'from-amber-400 to-orange-500', accent: 'border-l-amber-500', tint: 'bg-amber-50/70', hover: 'hover:bg-amber-50/60', tab: 'bg-amber-500 border-amber-500 text-white' },
+  burial: { pill: 'from-slate-500 to-teal-600', accent: 'border-l-teal-600', tint: 'bg-teal-50/50', hover: 'hover:bg-teal-50/50', tab: 'bg-teal-700 border-teal-700 text-white' },
+  all: { tab: 'bg-slate-800 border-slate-800 text-white' },
+}
+const themeOf = (key) => THEME[key] || THEME.burial
 
 const todayISO = () => {
   const d = new Date()
@@ -35,8 +49,10 @@ const newKey = () => `p${Date.now().toString(36)}${Math.random().toString(36).sl
 // into member_profiles.
 const personFromEntry = (e) => ({
   pcsEntryId: e.isVisitor ? '' : e.id, visitorId: e.visitorId || '', personId: e.personId || '',
-  name: e.name || '', legalName: e.legalName || '', membershipNumber: e.membershipNumber || '',
+  name: e.name || '', displayName: String(e.displayName || '').trim(), legalName: e.legalName || '', membershipNumber: e.membershipNumber || '',
 })
+// Everyday name on screen; Official Name (verified legal name, else profile name) on certificates.
+const officialOf = (x) => String(x?.legalName || '').trim() || x?.name || ''
 // Human-facing identifier only: the church membership number. Internal PCS /
 // Firestore document ids are never shown (Dec 2026, user's call) — they stay in state.
 const memberNoLabel = (p) => (p?.membershipNumber ? `Member No. ${p.membershipNumber}` : '')
@@ -48,7 +64,7 @@ function PcsPersonPicker({ entries, exclude = [], onPick, placeholder = 'Search 
   const term = q.trim().toLowerCase()
   const matches = term.length < 2 ? [] : entries
     .filter((e) => !exclude.includes(e.id) && !(e.visitorId && exclude.includes(e.visitorId)))
-    .filter((e) => String(e.name || '').toLowerCase().includes(term) || String(e.phone || '').replace(/\s+/g, '').includes(term.replace(/\s+/g, '')))
+    .filter((e) => String(e.name || '').toLowerCase().includes(term) || String(e.displayName || '').toLowerCase().includes(term) || String(e.phone || '').replace(/\s+/g, '').includes(term.replace(/\s+/g, '')))
     .slice(0, 8)
   const pick = (p) => { onPick(p); setQ(''); setOpen(false) }
   return (
@@ -62,7 +78,7 @@ function PcsPersonPicker({ entries, exclude = [], onPick, placeholder = 'Search 
           {matches.map((e) => (
             <button key={e.id} type="button" onMouseDown={(ev) => ev.preventDefault()} onClick={() => pick(personFromEntry(e))}
               className="w-full text-left px-3 py-2 text-sm hover:bg-indigo-50 flex justify-between gap-2">
-              <span className="font-medium text-slate-800 truncate">{e.name}</span>
+              <span className="font-medium text-slate-800 truncate">{String(e.displayName || '').trim() || e.name}</span>
               <span className="text-xs text-slate-400 flex-shrink-0">
                 {e.isVisitor && <span className="mr-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 font-semibold">D-Light visitor</span>}
                 {e.membershipNumber ? `Member No. ${e.membershipNumber}` : e.phone || (e.isVisitor && e.year ? e.year : '')}
@@ -81,8 +97,10 @@ function PcsPersonPicker({ entries, exclude = [], onPick, placeholder = 'Search 
   )
 }
 
-function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], riverKids, dedicationApps, defaultOfficiant, savedBy, onClose }) {
+function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], riverKids, dedicationApps, defaultOfficiant, savedBy, canDelete = false, onReopen, onDelete, onClose }) {
   const isEdit = !!initial?.id
+  const [confirmDelete, setConfirmDelete] = useState(null) // event id awaiting "Yes, delete"
+  const [actionBusy, setActionBusy] = useState('')
   const [form, setForm] = useState(() => initial || {
     type: 'baptism', date: todayISO(), time: '', batchCode: '', venue: CARING_EVENT_DEFAULT_VENUE,
     officiant: defaultOfficiant || '', notes: '', participants: [], status: 'scheduled',
@@ -90,8 +108,11 @@ function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], rive
   const [codeTouched, setCodeTouched] = useState(isEdit)
   // "+ Also schedule / link Marriage Engagement event" (Marriage only, when it has none yet).
   const [withEngagement, setWithEngagement] = useState(false)
-  const [engagement, setEngagement] = useState(() => ({ date: '', time: '', venue: initial?.venue || CARING_EVENT_DEFAULT_VENUE, officiant: initial?.officiant || defaultOfficiant || '' }))
-  const linkedEngagement = form.engagementEventId ? events.find((e) => e.id === form.engagementEventId) : null
+  // A wedding with a linked engagement edits both together (one modal, one save).
+  const linkedEngagement = form.type === 'marriage' && form.engagementEventId ? events.find((e) => e.id === form.engagementEventId && e.type === 'engagement') || null : null
+  const [engagement, setEngagement] = useState(() => (linkedEngagement
+    ? { date: linkedEngagement.date || '', time: linkedEngagement.time || '', venue: linkedEngagement.venue || '', officiant: linkedEngagement.officiant || '' }
+    : { date: '', time: '', venue: initial?.venue || CARING_EVENT_DEFAULT_VENUE, officiant: initial?.officiant || defaultOfficiant || '' }))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const set = (patch) => setForm((f) => ({ ...f, ...patch }))
@@ -138,8 +159,8 @@ function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], rive
     if (!form.date) { setError('Choose the event date.'); return }
     if (!participants.length) { setError('Add at least one participant.'); return }
     if (form.type === 'dedication' && participants.some((p) => !String(p.childName || '').trim())) { setError('Every dedication row needs the child\'s name.'); return }
-    if (isCoupleEvent(form.type) && participants.some((p) => !p.spouse?.name)) { setError(`Every ${type.short.toLowerCase()} row needs both partners.`); return }
     if (form.type === 'marriage' && withEngagement && !engagement.date) { setError('Choose the engagement date, or turn off the engagement section.'); return }
+    if (linkedEngagement && !engagement.date) { setError('Choose the engagement date.'); return }
     setSaving(true)
     try {
       // Baptism: serials continue across all batches; other events number 1..n in row order.
@@ -159,6 +180,19 @@ function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], rive
           participants: numbered.map((p) => ({ ...p, key: newKey() })),
         }, { savedBy })
         engagementEventId = res.id
+      } else if (linkedEngagement) {
+        // Edited together: engagement takes its own date / time / venue / officiant
+        // from this modal, the wedding's role + side, and the same couple(s) — rows
+        // already on the engagement keep their key.
+        const ids = (p) => [p.pcsEntryId || p.visitorId || p.name, p.spouse?.pcsEntryId || p.spouse?.visitorId || p.spouse?.name].sort().join('+')
+        const engRows = numbered.map((p) => {
+          const prev = (linkedEngagement.participants || []).find((x) => ids(x) === ids(p))
+          return { ...p, key: prev?.key || newKey() }
+        })
+        await saveCaringEvent({
+          ...linkedEngagement, date: engagement.date, time: engagement.time, venue: engagement.venue, officiant: engagement.officiant,
+          churchRole: churchRoleOf(form), churchSide: form.churchSide || 'both', participants: engRows,
+        }, { previous: linkedEngagement, savedBy })
       }
       const { warnings } = await saveCaringEvent({ ...form, ...(isCoupleEvent(form.type) ? { churchRole: churchRoleOf(form), churchSide: form.churchSide || 'both' } : {}), id: initial?.id, participants: numbered, ...(engagementEventId ? { engagementEventId } : {}) }, { previous: isEdit ? initial : null, savedBy })
       if (warnings.length) {
@@ -217,10 +251,10 @@ function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], rive
     }
     return (
       <PcsPersonPicker entries={form.type === 'baptism' || isCoupleEvent(form.type) ? [...pcsEntries, ...visitorEntries] : pcsEntries} exclude={chosenIds}
-        placeholder={isCoupleEvent(form.type) ? 'Add a couple: search the first partner in PCS or D-Light visitors…'
+        placeholder={isCoupleEvent(form.type) ? 'Add participant: search PCS or D-Light visitors by name or phone…'
           : form.type === 'baptism' ? 'Add participant: search PCS or D-Light visitors by name or phone…'
           : 'Add participant: search PCS by name or phone…'}
-        onPick={(person) => setParticipants((l) => [...l, { key: newKey(), ...person, ...(isCoupleEvent(form.type) ? { spouse: null } : {}) }])} />
+        onPick={(person) => setParticipants((l) => [...l, { key: newKey(), ...person }])} />
     )
   })()
 
@@ -229,7 +263,7 @@ function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], rive
       <div role="dialog" aria-modal="true" aria-label={isEdit ? 'Edit event' : 'Create new event'}
         className="w-full sm:max-w-2xl max-h-[92dvh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="sticky top-0 z-20 bg-[#1e3a5f] text-white px-5 py-4 flex items-center gap-3">
-          <p className="flex-1 font-bold">{isEdit ? `Edit ${type.short} · ${initial.batchCode || ''}` : 'Create New Event'}</p>
+          <p className="flex-1 font-bold">{isEdit ? (linkedEngagement ? `Edit Marriage & Engagement · ${[linkedEngagement.batchCode, initial.batchCode].filter(Boolean).join(' + ')}` : `Edit ${type.short} · ${initial.batchCode || ''}`) : 'Create New Event'}</p>
           <button type="button" onClick={onClose} aria-label="Close" className="w-9 h-9 rounded-full hover:bg-white/15 text-lg">×</button>
         </div>
 
@@ -305,7 +339,7 @@ function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], rive
                         ? <p className="text-sm font-semibold text-slate-800">{p.childName} <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-100 text-violet-700 border border-violet-200">🔒 Surprise name</span></p>
                         : <input value={p.childName || ''} onChange={(e) => updateRow(p.key, { childName: e.target.value })} placeholder="Child's name" className={inp} />
                     ) : (
-                      <p className="text-sm font-semibold text-slate-800">{p.name}</p>
+                      <p className="text-sm font-semibold text-slate-800">{String(p.displayName || '').trim() || p.name}</p>
                     )}
                   </div>
                   <div className="flex gap-1 flex-shrink-0">
@@ -315,13 +349,8 @@ function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], rive
                   </div>
                 </div>
 
-                {isCoupleEvent(form.type) && (
-                  p.spouse ? (
-                    <p className="text-sm text-slate-700 pl-9">& <b>{p.spouse.name}</b> {!p.spouse.pcsEntryId && <span className="text-xs text-slate-400">not in PCS</span>}
-                      <button type="button" onClick={() => updateRow(p.key, { spouse: null })} className="ml-2 text-xs text-slate-400 hover:text-red-500">change</button></p>
-                  ) : (
-                    <div className="pl-9"><PcsPersonPicker entries={[...pcsEntries, ...visitorEntries]} exclude={chosenIds} placeholder="Partner: search PCS or D-Light visitors (new names: add at Visitor Entry first)" onPick={(sp) => updateRow(p.key, { spouse: sp })} /></div>
-                  )
+                {isCoupleEvent(form.type) && p.spouse && (
+                  <p className="text-sm text-slate-700 pl-9">& <b>{p.spouse.name}</b> {!p.spouse.pcsEntryId && <span className="text-xs text-slate-400">not in PCS</span>}</p>
                 )}
 
                 {form.type === 'dedication' && (
@@ -348,9 +377,19 @@ function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], rive
           <label className="block">{label('Notes (optional)')}<textarea rows={2} value={form.notes} onChange={(e) => set({ notes: e.target.value })} className={`${inp} resize-none`} /></label>
 
           {form.type === 'marriage' && (linkedEngagement ? (
-            <p className="text-xs text-rose-800 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
-              💍 Linked engagement: <b>{linkedEngagement.batchCode || 'Engagement'}</b>{linkedEngagement.date ? ` · ${formatShortDate(linkedEngagement.date)}` : ''}{linkedEngagement.venue ? ` · ${linkedEngagement.venue}` : ''}
-            </p>
+            <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-3 space-y-3">
+              <p className="text-sm font-bold text-rose-800">
+                💍 Engagement: {linkedEngagement.batchCode || 'Engagement'}
+                <span className="ml-2 text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-rose-200">{linkedEngagement.status === 'completed' ? 'Completed' : 'Scheduled'}</span>
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block">{label('Engagement date')}<DateInput value={engagement.date} onChange={(e) => setEngagement((x) => ({ ...x, date: e.target.value }))} className={inp} /></label>
+                <label className="block">{label('Time (optional)')}<input type="time" value={engagement.time} onChange={(e) => setEngagement((x) => ({ ...x, time: e.target.value }))} className={inp} /></label>
+                <label className="block">{label(participating ? 'Officiating Pastor / Minister (outside)' : 'Officiating Pastor / Minister')}<input value={engagement.officiant} onChange={(e) => setEngagement((x) => ({ ...x, officiant: e.target.value }))} className={inp} /></label>
+                <label className="block">{label(participating ? 'Venue / Church location (outside)' : 'Venue / Church location')}<input value={engagement.venue} onChange={(e) => setEngagement((x) => ({ ...x, venue: e.target.value }))} className={inp} /></label>
+                <p className="sm:col-span-2 text-[11px] text-rose-700">Saved together with this wedding. Church Role, Side and the couple(s) above apply to the engagement too.</p>
+              </div>
+            </div>
           ) : (
             <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-3 space-y-3">
               <label className="flex items-center gap-2 text-sm font-semibold text-rose-800 cursor-pointer">
@@ -371,12 +410,62 @@ function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], rive
 
           <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
             {form.type === 'baptism' && 'Saving marks each participant as baptised in PCS, with this date, venue, batch code and their serial number.'}
-            {form.type === 'marriage' && 'Saving sets both partners to Married in PCS, with this wedding date, and links them as each other\'s spouse.'}
+            {form.type === 'marriage' && 'Saving sets each participant to Married in PCS with this wedding date. With exactly two participants, they are linked as each other\'s spouse.'}
             {form.type === 'engagement' && 'Saving records the engagement date and fiancé(e) on both partners\' profiles and links their marriage application. Marital status is not changed.'}
             {form.type === 'dedication' && 'Saving records the dedication date and pastor on each child, inside the linked parents\' PCS profiles.'}
             {form.type === 'burial' && 'Saving marks each participant as Promoted to Glory in PCS. They stay in PCS and drop out of all absence warnings.'}
             {isEdit && ' Participants removed here have what this event wrote taken back out of their profile.'}
           </p>
+
+          {isEdit && (onReopen || onDelete) && (() => {
+            // Reopen / Delete for this event (and its linked engagement), kept here
+            // rather than on the registry card so they can't be clicked by accident.
+            const live = events.find((e) => e.id === initial.id) || initial
+            const targets = [linkedEngagement, { ...live, status: form.status }].filter(Boolean)
+              .filter((ev) => ev.status === 'completed' || canDelete)
+            if (!targets.length) return null
+            const run = async (key, fn) => { setActionBusy(key); try { return await fn() } finally { setActionBusy('') } }
+            return (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Event status & removal</p>
+                {targets.map((ev) => {
+                  const label = `${caringEventType(ev.type).short} ${ev.batchCode || ''}`.trim()
+                  const isMain = ev.id === initial.id
+                  return (
+                    <div key={ev.id} className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-slate-700 min-w-0 flex-1">{label}</span>
+                      {ev.status === 'completed' && (
+                        <button type="button" disabled={!!actionBusy || saving}
+                          onClick={() => run(`reopen:${ev.id}`, async () => { if (await onReopen(ev) && isMain) set({ status: 'scheduled' }) })}
+                          className="min-h-[40px] px-4 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50">
+                          {actionBusy === `reopen:${ev.id}` ? 'Reopening…' : 'Reopen'}
+                        </button>
+                      )}
+                      {canDelete && (confirmDelete === ev.id ? (
+                        <span className="flex flex-wrap items-center gap-2 text-xs text-red-700">
+                          Delete {label}? What it wrote into {ev.participants?.length || 0} PCS profile(s) is taken back out.
+                          <button type="button" disabled={!!actionBusy || saving}
+                            onClick={() => run(`delete:${ev.id}`, async () => {
+                              const ok = await onDelete(ev)
+                              setConfirmDelete(null)
+                              if (ok && isMain) onClose()
+                            })}
+                            className="min-h-[40px] px-3 rounded-xl bg-red-600 text-white font-bold hover:bg-red-700 disabled:opacity-50">
+                            {actionBusy === `delete:${ev.id}` ? 'Deleting…' : 'Yes, delete'}
+                          </button>
+                          <button type="button" disabled={!!actionBusy} onClick={() => setConfirmDelete(null)}
+                            className="min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white font-semibold text-slate-600">Keep</button>
+                        </span>
+                      ) : (
+                        <button type="button" disabled={!!actionBusy || saving} onClick={() => setConfirmDelete(ev.id)}
+                          className="min-h-[40px] px-4 rounded-xl border border-red-200 bg-white text-sm font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50">Delete</button>
+                      ))}
+                    </div>
+                  )
+                })}
+              </div>
+            )
+          })()}
 
           {error && <p className="text-sm text-red-600">{error}</p>}
           <div className="flex gap-2">
@@ -447,7 +536,7 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
     const profile = vid ? await getMemberProfile(vid).catch(() => null) : null
     return {
       inHouse: true, // a Caring Events baptism service is performed by ROLCC
-      name: p.name || pcs?.name || '',
+      name: officialOf(pcs) || officialOf(p),
       parents: parentsLine(profile?.fatherName, profile?.motherName) || (profile?.parents || []).map((x) => x?.name).filter(Boolean).join(' & '),
       gender: profile?.gender || '',
       birthplace: pcs?.nativity || '',
@@ -511,6 +600,26 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
       return participants !== ev.participants ? { ...ev, participants } : ev
     })
   }, [rawEvents, nameFor, renumbering])
+  // Current Display Name + verified Official Name from PCS on every person ref
+  // (participant, partner, dedication parents), so rosters show today's everyday
+  // name and certificates today's official one.
+  const pcsById = useMemo(() => new Map(pcsEntries.map((e) => [e.id, e])), [pcsEntries])
+  const withOfficialNames = (list) => (list || []).map((p) => {
+    const live = (ref) => {
+      const pcs = ref?.pcsEntryId && pcsById.get(ref.pcsEntryId)
+      return pcs ? { ...ref, displayName: String(pcs.displayName || '').trim(), legalName: pcs.legalName || ref.legalName || '' } : ref
+    }
+    return { ...live(p), ...(p.spouse ? { spouse: live(p.spouse) } : {}), ...(p.parents ? { parents: p.parents.map(live) } : {}) }
+  })
+  const shownEvents = useMemo(() => events && events.map((ev) => {
+    const refs = (ev.participants || []).flatMap((p) => [p, p.spouse, ...(p.parents || [])]).filter(Boolean)
+    const stale = refs.some((r) => { const pcs = r.pcsEntryId && pcsById.get(r.pcsEntryId); return pcs && String(pcs.displayName || '').trim() !== String(r.displayName || '').trim() })
+    if (!stale) return ev
+    return { ...ev, participants: (ev.participants || []).map((p) => {
+      const live = (r) => { const pcs = r?.pcsEntryId && pcsById.get(r.pcsEntryId); return pcs ? { ...r, displayName: String(pcs.displayName || '').trim() } : r }
+      return { ...live(p), ...(p.spouse ? { spouse: live(p.spouse) } : {}), ...(p.parents ? { parents: p.parents.map(live) } : {}) }
+    }) }
+  }), [events, pcsById])
   const healed = useRef(new Set())
   useEffect(() => {
     if (!canEdit || !pcsEntries.length || !rawEvents) return
@@ -526,7 +635,38 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
     })
   }, [canEdit, pcsEntries, rawEvents, nameFor, renumbering])
 
-  const shown = useMemo(() => (events || []).filter((e) => filter === 'all' || e.type === filter), [events, filter])
+  // A wedding and its engagement show as ONE registry entry. Linked by the wedding's
+  // engagementEventId; otherwise an unlinked wedding + engagement of exactly the same
+  // couple(s) are paired too (opening that pair's editor saves the link).
+  const rows = useMemo(() => {
+    const events = shownEvents // with live Display Names
+    if (!events) return []
+    const byId = new Map(events.map((e) => [e.id, e]))
+    const coupleKey = (ev) => {
+      // Everyone on the event (couple rows or individual rows), as one id set.
+      const people = (ev.participants || []).flatMap((p) => [p, ...(p.spouse ? [p.spouse] : [])])
+      const ids = people.map((x) => x.pcsEntryId || x.visitorId)
+      if (people.length < 2 || ids.some((x) => !x)) return ''
+      return ids.sort().join('|')
+    }
+    const engOf = new Map()
+    const claimed = new Set()
+    events.forEach((m) => {
+      const e = m.type === 'marriage' && m.engagementEventId ? byId.get(m.engagementEventId) : null
+      if (e?.type === 'engagement' && !claimed.has(e.id)) { engOf.set(m.id, e); claimed.add(e.id) }
+    })
+    events.forEach((m) => {
+      if (m.type !== 'marriage' || m.engagementEventId) return
+      const k = coupleKey(m)
+      const e = k && events.find((x) => x.type === 'engagement' && !claimed.has(x.id) && coupleKey(x) === k)
+      if (e) { engOf.set(m.id, e); claimed.add(e.id) }
+    })
+    return events.filter((e) => !claimed.has(e.id)).map((e) => (engOf.has(e.id)
+      ? { key: `pair:${e.id}`, event: e, engagement: engOf.get(e.id) }
+      : { key: e.id, event: e }))
+  }, [shownEvents])
+  const rowHasType = (r, type) => r.event.type === type || (type === 'engagement' && !!r.engagement)
+  const shown = rows.filter((r) => filter === 'all' || rowHasType(r, filter))
 
   const [renumberBusy, setRenumberBusy] = useState(false)
   const renumberTried = useRef('')
@@ -550,12 +690,13 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
     })()
   }, [canEdit, renumbering, savedBy])
 
+  // Called from the Edit modal, which has already asked for confirmation.
   const remove = async (event) => {
-    const t = caringEventType(event.type)
-    if (!window.confirm(`Delete ${t.short} event ${event.batchCode || ''}? What it wrote into ${event.participants?.length || 0} PCS profile(s) will be taken back out.`)) return
     setBusyId(event.id)
-    try { await deleteCaringEvent(event) } catch (err) { console.error(err); alert('Could not delete the event.') }
+    let ok = true
+    try { await deleteCaringEvent(event) } catch (err) { console.error(err); alert('Could not delete the event.'); ok = false }
     setBusyId(null)
+    return ok
   }
 
   // Mark Completed. For a dedication this also reveals surprise names: the event is
@@ -582,8 +723,10 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
   }
   const reopen = async (ev) => {
     setBusyId(ev.id)
-    try { await setCaringEventStatus(ev.id, 'scheduled') } catch { alert('Could not reopen the event.') }
+    let ok = true
+    try { await setCaringEventStatus(ev.id, 'scheduled') } catch { alert('Could not reopen the event.'); ok = false }
     setBusyId(null)
+    return ok
   }
   const revealFor = async (p) => {
     const name = await getDedicationSecretName(p.applicationId).catch(() => null)
@@ -591,8 +734,131 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
     else alert('The confidential name could not be read.')
   }
 
+  const statusPill = (done) => (done
+    ? <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">Completed</span>
+    : <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200">Scheduled</span>)
+  const roleSideBadges = (ev) => (
+    <>
+      {churchRoleOf(ev) && (
+        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${CHURCH_ROLES[churchRoleOf(ev)].cls}`}>{CHURCH_ROLES[churchRoleOf(ev)].label}</span>
+      )}
+      {churchSideOf(ev) && (
+        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${CHURCH_SIDES[churchSideOf(ev)].cls}`}>{CHURCH_SIDES[churchSideOf(ev)].label}</span>
+      )}
+    </>
+  )
+  // The expanded body of one event (participants table + actions).
+  const eventDetails = (ev, inPair = false) => {
+    const t = caringEventType(ev.type)
+    const warnings = ev.syncWarnings || []
+    return (
+      <>
+          <p className="text-xs text-slate-500">
+            {t.label}{ev.officiant ? ` · Officiated by ${ev.officiant}` : ''}{ev.notes ? ` · ${ev.notes}` : ''}
+          </p>
+          <div className="overflow-x-auto -mx-4 px-4">
+            <table className="w-full text-sm min-w-[520px]">
+              <thead>
+                <tr className="text-left text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-200">
+                  <th className="py-1.5 pr-3">Serial</th>
+                  <th className="py-1.5 pr-3">Name</th>
+                  <th className="py-1.5 pr-3">Membership No.</th>
+                  <th className="py-1.5 pr-3">Batch</th>
+                  <th className="py-1.5">Status</th>
+                  {ev.type === 'baptism' && <th className="py-1.5 pl-3">Certificate</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {(ev.participants || []).map((p) => (
+                  <tr key={p.key} className="border-b border-slate-100 last:border-0">
+                    <td className="py-2 pr-3 font-bold text-indigo-700">{p.serialNo ? serialLabel(p.serialNo) : '—'}</td>
+                    <td className="py-2 pr-3 text-slate-800">
+                      {revealedNames[p.key] || participantTitle(ev.type, p)}
+                      {p.isSurprise && !revealedNames[p.key] && <span className="ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-violet-100 text-violet-700 border border-violet-200">🔒 Surprise name</span>}
+                      {p.isSurprise && canReveal && !revealedNames[p.key] && (
+                        <button type="button" onClick={() => revealFor(p)} className="ml-2 text-xs font-bold text-violet-700 hover:underline">Reveal Confidential Name</button>
+                      )}
+                      {ev.type === 'dedication' && (p.parents || []).length > 0 && <span className="block text-xs text-slate-400">Parents: {p.parents.map((x) => x.name).join(', ')}</span>}
+                    </td>
+                    <td className="py-2 pr-3 text-slate-500">
+                      {(ev.type === 'dedication' ? (p.parents || []).map(memberNoLabel).filter(Boolean).join(', ')
+                        : isCoupleEvent(ev.type) ? [memberNoLabel(p), memberNoLabel(p.spouse)].filter(Boolean).join(' / ')
+                        : memberNoLabel(p)) || '—'}
+                    </td>
+                    <td className="py-2 pr-3 text-slate-500">{ev.batchCode || '—'}</td>
+                    <td className="py-2">
+                      {warnings.includes(p.key)
+                        ? <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">No profile record</span>
+                        : <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">PCS updated</span>}
+                    </td>
+                    {ev.type === 'baptism' && (
+                      <td className="py-2 pl-3 whitespace-nowrap">
+                        <button type="button" disabled={!!certBusy} onClick={() => runCerts(p.key, ev, [p], 'download')}
+                          className="text-xs font-bold text-[#1e3a5f] hover:underline disabled:opacity-50">{certBusy === p.key ? '…' : 'Download PDF'}</button>
+                        <span className="text-slate-300 mx-1.5">|</span>
+                        <button type="button" disabled={!!certBusy} onClick={() => runCerts(p.key, ev, [p], 'print')}
+                          className="text-xs font-bold text-[#1e3a5f] hover:underline disabled:opacity-50">Print</button>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {ev.type === 'baptism' && (ev.participants || []).length > 0 ? (
+              <>
+                {/* Official Certificate of Baptism template — one page per participant */}
+                <button type="button" disabled={!!certBusy} onClick={() => runCerts(ev.id, ev, ev.participants, 'download')}
+                  className="min-h-[40px] px-4 rounded-xl bg-[#1e3a5f] text-white text-sm font-bold hover:bg-[#16304f] disabled:opacity-60">
+                  {certBusy === ev.id ? 'Preparing…' : 'Download Baptism Certificates (PDF)'}
+                </button>
+                <button type="button" disabled={!!certBusy} onClick={() => runCerts(ev.id, ev, ev.participants, 'print')}
+                  className="min-h-[40px] px-4 rounded-xl border-2 border-[#1e3a5f] text-[#1e3a5f] text-sm font-bold hover:bg-slate-50 disabled:opacity-60">
+                  Print Certificates
+                </button>
+              </>
+            ) : churchRoleOf(ev) === 'participating' ? (
+              <span className="text-xs text-slate-500">Officiated elsewhere: no church certificate.</span>
+            ) : (
+              <button type="button" onClick={() => openCaringEventCertificates(ev, withOfficialNames(ev.participants))} className="min-h-[40px] px-4 rounded-xl bg-[#92400e] text-white text-sm font-bold hover:bg-[#7c3510]">
+                Print Event Certificates
+              </button>
+            )}
+            {canEdit && (
+              <>
+                {/* Reopen / Delete live in the Edit modal (Dec 2026, user's call: no accidental clicks here). */}
+                {ev.status !== 'completed' && <button type="button" disabled={busyId === ev.id} onClick={() => complete(ev)} className="min-h-[40px] px-4 rounded-xl bg-emerald-600 text-white text-sm font-bold hover:bg-emerald-700 disabled:opacity-50">{busyId === ev.id ? 'Working…' : 'Mark Completed'}</button>}
+                {!inPair && <button type="button" onClick={() => setEditing(ev)} className="min-h-[40px] px-4 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50">Edit Event</button>}
+              </>
+            )}
+          </div>
+      </>
+    )
+  }
+  const countLabel = (n) => `${n} participant${n === 1 ? '' : 's'}`
+  const when = (x) => [formatShortDate(x.date), x.time].filter(Boolean).join(' · ')
+  // A Bento summary tile inside an expanded card (skipped when empty).
+  const tile = (label, value, wide = false) => (value ? (
+    <div key={label} className={`min-w-0 rounded-xl bg-white border border-white shadow-sm px-3 py-2 ${wide ? 'col-span-2' : ''}`}>
+      <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">{label}</p>
+      <div className="mt-0.5 text-sm font-semibold text-slate-800 break-words">{value}</div>
+    </div>
+  ) : null)
+  const roleSideTile = (ev) => ((churchRoleOf(ev) || churchSideOf(ev))
+    ? tile('Church role & side', <span className="flex flex-wrap gap-1.5">{roleSideBadges(ev)}</span>, true) : null)
+  // Collapsed header: type pill + code + chevron only.
+  const header = (rowKey, open, theme, typeLabel, code) => (
+    <button type="button" onClick={() => setOpenId(open ? null : rowKey)} aria-expanded={open}
+      className={`w-full text-left p-4 sm:p-5 flex items-center gap-3 ${theme.hover}`}>
+      <span className={`text-xs font-bold px-3 py-1 rounded-full text-white shadow-sm bg-gradient-to-r ${theme.pill}`}>{typeLabel}</span>
+      <span className="text-base font-black tracking-tight text-slate-800 min-w-0 flex-1 truncate">{code || '—'}</span>
+      <ChevronDown className={`w-5 h-5 text-slate-400 flex-shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+    </button>
+  )
+
   return (
-    <div className="space-y-4">
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-slate-800">Pastoral Events & Lifecycle Registry</h2>
@@ -605,13 +871,16 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
         )}
       </div>
 
-      <div className="flex flex-wrap gap-1.5">
-        {[{ key: 'all', short: 'All' }, ...CARING_EVENT_TYPES].map((t) => (
-          <button key={t.key} type="button" aria-pressed={filter === t.key} onClick={() => setFilter(t.key)}
-            className={`px-3 py-1.5 rounded-full border text-xs font-semibold ${filter === t.key ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-600 border-slate-300 hover:border-slate-400'}`}>
-            {t.short}{t.key !== 'all' && events ? ` (${events.filter((e) => e.type === t.key).length})` : ''}
-          </button>
-        ))}
+      <div className="flex flex-wrap gap-2">
+        {[{ key: 'all', short: 'All' }, ...CARING_EVENT_TYPES].map((t) => {
+          const on = filter === t.key
+          return (
+            <button key={t.key} type="button" aria-pressed={on} onClick={() => setFilter(t.key)}
+              className={`min-h-[36px] px-4 rounded-full border text-xs font-bold shadow-sm transition-colors ${on ? themeOf(t.key).tab : 'bg-white text-slate-600 border-slate-200 hover:border-slate-400'}`}>
+              {t.short}{t.key !== 'all' && events ? ` (${rows.filter((r) => rowHasType(r, t.key)).length})` : ''}
+            </button>
+          )
+        })}
       </div>
 
       {renumberBusy && (filter === 'all' || filter === 'baptism') && (
@@ -623,120 +892,68 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
       {events === null ? (
         <p className="text-sm text-slate-400 text-center py-10">Loading…</p>
       ) : shown.length === 0 ? (
-        <div className="bg-white rounded-xl border border-slate-200 py-12 text-center text-sm text-slate-400">
+        <div className="bg-white rounded-2xl border border-slate-200 py-12 text-center text-sm text-slate-400">
           No {filter === 'all' ? '' : caringEventType(filter).short.toLowerCase() + ' '}events yet.
         </div>
       ) : (
-        <div className="space-y-2">
-          {shown.map((ev) => {
+        <div className="space-y-3">
+          {shown.map((row) => {
+            const ev = row.event
             const t = caringEventType(ev.type)
-            const open = openId === ev.id
-            const warnings = ev.syncWarnings || []
-            return (
-              <div key={ev.id} className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-                <button type="button" onClick={() => setOpenId(open ? null : ev.id)} aria-expanded={open}
-                  className="w-full text-left px-4 py-3 flex flex-wrap items-center gap-x-3 gap-y-1 hover:bg-slate-50">
-                  <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${TYPE_CLS[ev.type] || TYPE_CLS.burial}`}>{t.short}</span>
-                  <span className="text-sm font-black text-slate-800">{ev.batchCode || '—'}</span>
-                  {churchRoleOf(ev) && (
-                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${CHURCH_ROLES[churchRoleOf(ev)].cls}`}>{CHURCH_ROLES[churchRoleOf(ev)].label}</span>
-                  )}
-                  {churchSideOf(ev) && (
-                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${CHURCH_SIDES[churchSideOf(ev)].cls}`}>{CHURCH_SIDES[churchSideOf(ev)].label}</span>
-                  )}
-                  {ev.status === 'completed'
-                    ? <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">Completed</span>
-                    : <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200">Scheduled</span>}
-                  <span className="text-sm text-slate-600">{formatShortDate(ev.date)}{ev.time ? ` · ${ev.time}` : ''}</span>
-                  <span className="text-xs text-slate-400 truncate min-w-0 flex-1">{ev.venue}</span>
-                  <span className="text-xs font-semibold text-slate-500">{ev.participants?.length || 0} participant{ev.participants?.length === 1 ? '' : 's'}</span>
-                </button>
-
-                {open && (
-                  <div className="border-t border-slate-100 px-4 py-3 space-y-3">
-                    <p className="text-xs text-slate-500">
-                      {t.label}{ev.officiant ? ` · Officiated by ${ev.officiant}` : ''}{ev.notes ? ` · ${ev.notes}` : ''}
-                    </p>
-                    <div className="overflow-x-auto -mx-4 px-4">
-                      <table className="w-full text-sm min-w-[520px]">
-                        <thead>
-                          <tr className="text-left text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-200">
-                            <th className="py-1.5 pr-3">Serial</th>
-                            <th className="py-1.5 pr-3">Name</th>
-                            <th className="py-1.5 pr-3">Membership No.</th>
-                            <th className="py-1.5 pr-3">Batch</th>
-                            <th className="py-1.5">Status</th>
-                            {ev.type === 'baptism' && <th className="py-1.5 pl-3">Certificate</th>}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {(ev.participants || []).map((p) => (
-                            <tr key={p.key} className="border-b border-slate-100 last:border-0">
-                              <td className="py-2 pr-3 font-bold text-indigo-700">{p.serialNo ? serialLabel(p.serialNo) : '—'}</td>
-                              <td className="py-2 pr-3 text-slate-800">
-                                {revealedNames[p.key] || participantTitle(ev.type, p)}
-                                {p.isSurprise && !revealedNames[p.key] && <span className="ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-violet-100 text-violet-700 border border-violet-200">🔒 Surprise name</span>}
-                                {p.isSurprise && canReveal && !revealedNames[p.key] && (
-                                  <button type="button" onClick={() => revealFor(p)} className="ml-2 text-xs font-bold text-violet-700 hover:underline">Reveal Confidential Name</button>
-                                )}
-                                {ev.type === 'dedication' && (p.parents || []).length > 0 && <span className="block text-xs text-slate-400">Parents: {p.parents.map((x) => x.name).join(', ')}</span>}
-                              </td>
-                              <td className="py-2 pr-3 text-slate-500">
-                                {(ev.type === 'dedication' ? (p.parents || []).map(memberNoLabel).filter(Boolean).join(', ')
-                                  : isCoupleEvent(ev.type) ? [memberNoLabel(p), memberNoLabel(p.spouse)].filter(Boolean).join(' / ')
-                                  : memberNoLabel(p)) || '—'}
-                              </td>
-                              <td className="py-2 pr-3 text-slate-500">{ev.batchCode || '—'}</td>
-                              <td className="py-2">
-                                {warnings.includes(p.key)
-                                  ? <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">No profile record</span>
-                                  : <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">PCS updated</span>}
-                              </td>
-                              {ev.type === 'baptism' && (
-                                <td className="py-2 pl-3 whitespace-nowrap">
-                                  <button type="button" disabled={!!certBusy} onClick={() => runCerts(p.key, ev, [p], 'download')}
-                                    className="text-xs font-bold text-[#1e3a5f] hover:underline disabled:opacity-50">{certBusy === p.key ? '…' : 'Download PDF'}</button>
-                                  <span className="text-slate-300 mx-1.5">|</span>
-                                  <button type="button" disabled={!!certBusy} onClick={() => runCerts(p.key, ev, [p], 'print')}
-                                    className="text-xs font-bold text-[#1e3a5f] hover:underline disabled:opacity-50">Print</button>
-                                </td>
-                              )}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {ev.type === 'baptism' && (ev.participants || []).length > 0 ? (
-                        <>
-                          {/* Official Certificate of Baptism template — one page per participant */}
-                          <button type="button" disabled={!!certBusy} onClick={() => runCerts(ev.id, ev, ev.participants, 'download')}
-                            className="min-h-[40px] px-4 rounded-xl bg-[#1e3a5f] text-white text-sm font-bold hover:bg-[#16304f] disabled:opacity-60">
-                            {certBusy === ev.id ? 'Preparing…' : 'Download Baptism Certificates (PDF)'}
-                          </button>
-                          <button type="button" disabled={!!certBusy} onClick={() => runCerts(ev.id, ev, ev.participants, 'print')}
-                            className="min-h-[40px] px-4 rounded-xl border-2 border-[#1e3a5f] text-[#1e3a5f] text-sm font-bold hover:bg-slate-50 disabled:opacity-60">
-                            Print Certificates
-                          </button>
-                        </>
-                      ) : churchRoleOf(ev) === 'participating' ? (
-                        <span className="text-xs text-slate-500">Officiated elsewhere: no church certificate.</span>
-                      ) : (
-                        <button type="button" onClick={() => openCaringEventCertificates(ev)} className="min-h-[40px] px-4 rounded-xl bg-[#92400e] text-white text-sm font-bold hover:bg-[#7c3510]">
-                          Print Event Certificates
-                        </button>
-                      )}
+            const open = openId === row.key
+            if (row.engagement) {
+              const eng = row.engagement
+              const both = [eng, ev]
+              const theme = THEME.pair
+              return (
+                <div key={row.key} className={`bg-white rounded-2xl border border-slate-200 border-l-4 ${theme.accent} shadow-sm overflow-hidden`}>
+                  {header(row.key, open, theme, 'Marriage & Engagement', [eng.batchCode, ev.batchCode].filter(Boolean).join(' + '))}
+                  {open && (
+                    <div className={`border-t border-slate-100 ${theme.tint} p-4 sm:p-5 space-y-4`}>
+                      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                        {tile('Status', statusPill(both.every((x) => x.status === 'completed')))}
+                        {tile('Participants', countLabel(ev.participants?.length || 0))}
+                        {roleSideTile(ev)}
+                        {tile('Engagement', when(eng) || '—')}
+                        {tile('Marriage', when(ev) || '—')}
+                        {tile('Venue', eng.venue && eng.venue !== ev.venue ? `${eng.venue} • ${ev.venue || '—'}` : ev.venue, true)}
+                      </div>
+                      {both.map((x) => (
+                        <section key={x.id} className={`rounded-2xl bg-white border border-slate-200 border-l-4 ${themeOf(x.type).accent} p-4 sm:p-5 space-y-3 shadow-sm`}>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full text-white bg-gradient-to-r ${themeOf(x.type).pill}`}>{caringEventType(x.type).short}</span>
+                            <span className="text-sm font-black text-slate-800">{x.batchCode || '—'}</span>
+                            {statusPill(x.status === 'completed')}
+                            <span className="text-sm text-slate-600">{when(x)}</span>
+                            {x.venue && <span className="text-xs text-slate-400">{x.venue}</span>}
+                          </div>
+                          {eventDetails(x, true)}
+                        </section>
+                      ))}
                       {canEdit && (
-                        <>
-                          {ev.status === 'completed'
-                            ? <button type="button" disabled={busyId === ev.id} onClick={() => reopen(ev)} className="min-h-[40px] px-4 rounded-xl border border-slate-300 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50">Reopen</button>
-                            : <button type="button" disabled={busyId === ev.id} onClick={() => complete(ev)} className="min-h-[40px] px-4 rounded-xl bg-emerald-600 text-white text-sm font-bold hover:bg-emerald-700 disabled:opacity-50">{busyId === ev.id ? 'Working…' : 'Mark Completed'}</button>}
-                          <button type="button" onClick={() => setEditing(ev)} className="min-h-[40px] px-4 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50">Edit</button>
-                          {canDelete && <button type="button" disabled={busyId === ev.id} onClick={() => remove(ev)} className="min-h-[40px] px-4 rounded-xl border border-red-200 text-sm font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50">
-                            {busyId === ev.id ? 'Deleting…' : 'Delete'}
-                          </button>}
-                        </>
+                        <button type="button" onClick={() => setEditing({ ...ev, engagementEventId: eng.id })}
+                          className="min-h-[44px] px-5 rounded-xl bg-gradient-to-r from-violet-600 to-purple-600 text-white text-sm font-bold shadow-sm hover:from-violet-700 hover:to-purple-700">Edit Marriage & Engagement</button>
                       )}
+                    </div>
+                  )}
+                </div>
+              )
+            }
+            const theme = themeOf(ev.type)
+            return (
+              <div key={row.key} className={`bg-white rounded-2xl border border-slate-200 border-l-4 ${theme.accent} shadow-sm overflow-hidden`}>
+                {header(row.key, open, theme, t.short, ev.batchCode)}
+                {open && (
+                  <div className={`border-t border-slate-100 ${theme.tint} p-4 sm:p-5 space-y-4`}>
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                      {tile('Status', statusPill(ev.status === 'completed'))}
+                      {tile('Date & time', when(ev) || '—')}
+                      {tile('Participants', countLabel(ev.participants?.length || 0))}
+                      {roleSideTile(ev)}
+                      {tile('Venue', ev.venue, true)}
+                    </div>
+                    <div className="rounded-2xl bg-white border border-slate-200 p-4 sm:p-5 space-y-3 shadow-sm">
+                      {eventDetails(ev)}
                     </div>
                   </div>
                 )}
@@ -756,6 +973,9 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
           dedicationApps={dedicationApps}
           defaultOfficiant={defaultOfficiant}
           savedBy={savedBy}
+          canDelete={canDelete}
+          onReopen={reopen}
+          onDelete={remove}
           onClose={() => setEditing(null)}
         />
       )}

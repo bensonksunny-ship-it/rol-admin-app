@@ -38,6 +38,7 @@ import { SCHEDULER_FIELDS, schedulerFields, schedulerStamp } from '../utils/song
 import { splitNames } from '../utils/programPeople'
 import { TEMP_ACCESS_COLLECTION, TEMP_ACCESS_LOG_COLLECTION, TEMP_ACCESS_GRANTEE_DEPARTMENT, MAX_TEMP_ACCESS_HOURS, isGrantableDepartment } from '../utils/tempAccess'
 import { normalizeMemberName, cellConflictMessage } from '../utils/cellDuplicates'
+import { couplePartnerOf } from '../constants/caringEvents'
 
 // Firestore's writes reject any `undefined` field value, including ones nested inside
 // array elements (e.g. one row of a dynamically-built assignments array). Recursively
@@ -9376,7 +9377,10 @@ function caringEventFieldWrites(event) {
       })
       add(p.key, PEOPLE_COLLECTION, p.personId, 'update', { baptised: 'yes', baptismDate: event.date, baptismChurch: event.venue || '' })
     } else if (event.type === 'marriage') {
-      const pair = [[p, p.spouse || {}], [p.spouse || {}, p]]
+      // Couple row: writes both partners. Individual row: writes this person only
+      // (their partner is a row of its own).
+      const partner = couplePartnerOf(event, p) || {}
+      const pair = p.spouse ? [[p, partner], [partner, p]] : [[p, partner]]
       for (const [me, other] of pair) {
         add(p.key, MEMBER_PROFILES_COLLECTION, me.visitorId, 'merge', {
           maritalStatus: 'Married', marriageDate: event.date, spouseName: other.name || '',
@@ -9388,7 +9392,8 @@ function caringEventFieldWrites(event) {
         })
       }
     } else if (event.type === 'engagement') {
-      for (const [me, other] of [[p, p.spouse || {}], [p.spouse || {}, p]]) {
+      const partner = couplePartnerOf(event, p) || {}
+      for (const [me, other] of (p.spouse ? [[p, partner], [partner, p]] : [[p, partner]])) {
         add(p.key, MEMBER_PROFILES_COLLECTION, me.visitorId, 'merge', {
           engagementDate: event.date, engagedTo: other.name || '', engagementEventId: event.id,
           engagementChurchSide: event.churchSide || '',
@@ -9876,12 +9881,16 @@ function mapMarriageApplication(d) {
   }
 }
 
-export async function createMarriageApplication({ pcsEntryId, visitorId, personId, prefill }, createdBy = '') {
+export async function createMarriageApplication({ pcsEntryId, visitorId, personId, prefill, linkedEventId = '' }, createdBy = '') {
   if (!db || !pcsEntryId) throw new Error('Missing PCS entry')
   const token = randomToken()
   const payload = {
     pcsEntryId, visitorId: visitorId || '', personId: personId || '',
     prefill: prefill || {}, applicant: {},
+    // The Marriage event the couple is on (Dec 2026: an application is opened only
+    // after that event exists with both partners on it).
+    ...(linkedEventId ? { linkedEventId } : {}),
+    changeRequests: [],
     photoDataUrl: '', signatureDataUrl: '', declarationAccepted: false,
     status: 'pending', officeNotes: '',
     createdAt: Timestamp.now(), createdBy,
@@ -9906,16 +9915,127 @@ export function subscribeMarriageApplicationsForEntry(pcsEntryId, onChange, onEr
 }
 
 /** Applicant submission from the public page (signed-out). */
-export async function submitMarriageApplication(token, { applicant, photoDataUrl, signatureDataUrl }) {
+export async function submitMarriageApplication(token, { applicant, photoDataUrl, signatureDataUrl, changeRequests = [] }) {
   if (!db || !token) throw new Error('Missing link')
   await updateDoc(doc(db, MARRIAGE_APPLICATIONS, token), {
     applicant: applicant || {},
+    // "Suggest Change" requests on locked / pre-filled details: Pending Caring
+    // Review. Nothing changes until Caring confirms (decideMarriageChangeRequest).
+    changeRequests: Array.isArray(changeRequests) ? changeRequests : [],
     photoDataUrl: photoDataUrl || '',
     signatureDataUrl: signatureDataUrl || '',
     declarationAccepted: true,
     status: 'submitted',
     submittedAt: Timestamp.now(),
   })
+}
+
+const splitFullName = (full) => {
+  const parts = String(full || '').trim().split(/\s+/).filter(Boolean)
+  return {
+    firstName: parts[0] || '',
+    middleName: parts.length > 2 ? parts.slice(1, -1).join(' ') : '',
+    lastName: parts.length > 1 ? parts[parts.length - 1] : '',
+  }
+}
+
+/**
+ * Caring confirms or rejects one "Suggest Change" request on a marriage application.
+ * Rejecting only marks it. Confirming applies it:
+ *  - a couple name (bride / groom / applicant / partner) → the application, the
+ *    Marriage event's participant (its Official Name, `legalName`) and that person's
+ *    PCS Official Name (caring_pcs.legalName; the everyday `name` that attendance is
+ *    matched on is left alone);
+ *  - any other detail → the application only.
+ * Returns { warnings: [what could not be updated] }.
+ */
+export async function decideMarriageChangeRequest(token, requestId, decision, decidedBy = '') {
+  if (!db || !token || !requestId) throw new Error('Missing request')
+  const ref = doc(db, MARRIAGE_APPLICATIONS, token)
+  const snap = await getDoc(ref)
+  if (!snap.exists()) throw new Error('Application not found')
+  const app = snap.data()
+  const list = Array.isArray(app.changeRequests) ? app.changeRequests : []
+  const req = list.find((r) => r.id === requestId)
+  if (!req || req.status !== 'pending') throw new Error('This request was already decided')
+  const confirmed = decision === 'confirm'
+  const updates = {
+    changeRequests: list.map((r) => (r.id === requestId
+      ? { ...r, status: confirmed ? 'confirmed' : 'rejected', decidedBy, decidedAt: new Date().toISOString() }
+      : r)),
+  }
+  const warnings = []
+  const value = String(req.suggested || '').trim()
+  if (confirmed && value) {
+    const pre = app.prefill || {}
+    const isName = ['brideName', 'groomName', 'applicantName', 'partnerName'].includes(req.field)
+    if (!isName) {
+      updates[`${app.status === 'pending' ? 'prefill' : 'applicant'}.${req.field}`] = value
+    } else {
+      const side = req.field === 'applicantName' ? 'applicant'
+        : req.field === 'partnerName' ? 'partner'
+        : (req.field === 'brideName') === (pre.applicantRole === 'bride') ? 'applicant' : 'partner'
+      const split = splitFullName(value)
+      updates[`prefill.${req.field}`] = value
+      updates[`prefill.${side === 'applicant' ? 'applicantName' : 'partnerName'}`] = value
+      if (side === 'applicant') {
+        Object.assign(updates, { 'prefill.firstName': split.firstName, 'prefill.middleName': split.middleName, 'prefill.lastName': split.lastName })
+        if (app.status !== 'pending') {
+          Object.assign(updates, { 'applicant.legalFullName': value, 'applicant.firstName': split.firstName, 'applicant.middleName': split.middleName, 'applicant.lastName': split.lastName })
+        }
+      } else if (app.status !== 'pending') {
+        Object.assign(updates, { 'applicant.partnerLegalFullName': value, 'applicant.partnerFirstName': split.firstName, 'applicant.partnerMiddleName': split.middleName, 'applicant.partnerLastName': split.lastName })
+      }
+
+      // That person on the Marriage event (their Official Name there) …
+      let pcsId = side === 'applicant' ? app.pcsEntryId : ''
+      if (app.linkedEventId) {
+        try {
+          const evRef = doc(db, CARING_EVENTS, app.linkedEventId)
+          const evSnap = await getDoc(evRef)
+          const participants = evSnap.exists() ? (evSnap.data().participants || []) : []
+          const isMe = (r) => !!r?.pcsEntryId && r.pcsEntryId === app.pcsEntryId
+          const rowIdx = participants.findIndex((r) => isMe(r) || isMe(r.spouse))
+          let next = null
+          if (rowIdx >= 0) {
+            const row = participants[rowIdx]
+            const meIsRow = isMe(row)
+            const rename = (r) => { if (side === 'partner' && r?.pcsEntryId) pcsId = r.pcsEntryId; return { ...r, legalName: value } }
+            if (side === 'applicant') {
+              next = participants.map((r, i) => (i !== rowIdx ? r : meIsRow ? rename(r) : { ...r, spouse: rename(r.spouse) }))
+            } else if (meIsRow && row.spouse) {
+              next = participants.map((r, i) => (i === rowIdx ? { ...r, spouse: rename(r.spouse) } : r))
+            } else if (!meIsRow) {
+              next = participants.map((r, i) => (i === rowIdx ? rename(r) : r))
+            } else if (participants.length === 2 && !participants.some((r) => r.spouse)) {
+              // Couple added as two separate rows: the partner is the other row.
+              next = participants.map((r, i) => (i !== rowIdx ? rename(r) : r))
+            }
+          }
+          if (next) await updateDoc(evRef, { participants: next })
+          else warnings.push('the Marriage event (partner not found on it)')
+        } catch (err) {
+          console.warn('decideMarriageChangeRequest event:', err?.code || err)
+          warnings.push('the Marriage event')
+        }
+      }
+      // … and their PCS profile's Official Name.
+      if (pcsId) {
+        try {
+          await updateDoc(doc(db, CARING_PCS_COLLECTION, pcsId), {
+            legalName: value, legalNameParts: split,
+            legalNameSource: 'Marriage application (Caring confirmed change)',
+            legalNameVerifiedAt: Timestamp.now(), updatedAt: Timestamp.now(),
+          })
+        } catch (err) {
+          console.warn('decideMarriageChangeRequest PCS:', err?.code || err)
+          warnings.push('the PCS profile')
+        }
+      }
+    }
+  }
+  await updateDoc(ref, updates)
+  return { warnings }
 }
 
 export async function updateMarriageApplication(token, data) {

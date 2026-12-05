@@ -51,11 +51,25 @@ export function suggestBatchCode(type, date, events) {
 
 export const serialLabel = (n) => `#${String(n).padStart(2, '0')}`
 
-/** Display name of a participant row (a couple for marriage, the child for dedication). */
+/** Display name of a participant row (a couple for marriage, the child for dedication).
+ *  Everyday Display Name; certificates use the official name instead. */
+const shownName = (x) => String(x?.displayName || '').trim() || x?.name || ''
 export function participantTitle(type, p) {
-  if (isCoupleEvent(type)) return [p.name, p.spouse?.name].filter(Boolean).join(' & ')
+  if (isCoupleEvent(type)) return [shownName(p), shownName(p.spouse)].filter(Boolean).join(' & ')
   if (type === 'dedication') return p.childName || ''
-  return p.name || ''
+  return shownName(p)
+}
+
+/**
+ * Marriage / Engagement partner of a row. Older events stored couple rows
+ * ({ ...partner1, spouse: partner2 }); since Dec 2026 participants are added one by
+ * one, and an event listing exactly two individuals pairs them with each other.
+ */
+export function couplePartnerOf(ev, p) {
+  if (p?.spouse) return p.spouse
+  const list = ev?.participants || []
+  if (!p || !isCoupleEvent(ev?.type) || list.length !== 2 || list.some((x) => x.spouse)) return null
+  return list.find((x) => x.key !== p.key) || null
 }
 
 // ── Baptism serial numbers run continuously across every batch (Nov 2026, user's

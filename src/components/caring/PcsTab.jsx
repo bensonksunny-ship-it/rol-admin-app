@@ -58,7 +58,7 @@ import { logAction } from '../../utils/auditLog'
 import { format } from 'date-fns'
 import { isProfileAwayOn, isCurrentlyAway, awaySummary, awayReturnHistoryLabel, AWAY_BADGE_CLS } from '../../utils/awayStatus'
 import { isRelocated, churchTillDate, RELOCATED_BADGE_CLS } from '../../utils/relocation'
-import { getMemberDisplayName } from '../../utils/displayName'
+import { getMemberDisplayName, getOfficialName } from '../../utils/displayName'
 import { formatShortDate, formatDisplayDate, calculateTenure, formatTimestampFull, isoToDMY } from '../../utils/date'
 import DateInput from '../DateInput'
 import SubmittedApplicationViewer from './SubmittedApplicationViewer'
@@ -70,6 +70,9 @@ import { createPortal } from 'react-dom'
 import MembershipApplicationModal from './MembershipApplicationModal'
 import BaptismApplicationModal from './BaptismApplicationModal'
 import MarriageApplicationModal from './MarriageApplicationModal'
+import MarriageChangesChip from './MarriageChangesChip'
+import useCaringEvents from '../../hooks/useCaringEvents'
+import { findMarriageEventFor, coupleForApplication } from '../../utils/marriageCouple'
 import { Pencil, Download, CheckCircle2, Trash2, ChevronLeft, ChevronDown } from 'lucide-react'
 import { downloadPastoralClosureLetter } from '../../utils/pastoralClosureLetter'
 import DeaconOfficeCard from './DeaconOfficeCard'
@@ -217,6 +220,8 @@ export default function PcsTab({
   const [pcsMembershipOpenFor, setPcsMembershipOpenFor] = useState(null) // PCS entry id whose Membership Application modal is open
   const [pcsDedicationOpenFor, setPcsDedicationOpenFor] = useState(null) // PCS entry id whose Baby Dedication Application modal is open
   const [pcsMarriageOpenFor, setPcsMarriageOpenFor] = useState(null) // PCS entry id whose Marriage Application modal is open
+  // Marriage applications open only for a couple on a Marriage event (Caring → Events).
+  const caringEvents = useCaringEvents()
   const [pcsClosureLetterBusy, setPcsClosureLetterBusy] = useState(false)
   const [pcsCertBusy, setPcsCertBusy] = useState(false)
   // Spiritual → green "Baptised" badge: the PCS entry id whose baptism details are open.
@@ -822,8 +827,8 @@ export default function PcsTab({
                 ? <p className={`text-xs font-medium leading-tight truncate ${isExpanded ? 'text-indigo-200' : 'text-emerald-600'}`}>{entryCell?.cellName || 'Cell member'}</p>
                 : <p className={`text-xs leading-tight truncate ${isExpanded ? 'text-indigo-300' : 'text-blue-400'}`}>Not a member</p>
             }
-            {String(entry.displayName || '').trim() && (
-              <p className={`text-[10px] leading-tight truncate ${isExpanded ? 'text-white/60' : 'text-slate-400'}`} title={entry.name}>Legal: {entry.name}</p>
+            {getOfficialName(entry) !== getMemberDisplayName(entry) && (
+              <p className={`text-[10px] leading-tight truncate ${isExpanded ? 'text-white/60' : 'text-slate-400'}`} title={getOfficialName(entry)}>Official: {getOfficialName(entry)}</p>
             )}
           </div>
           {/* Three-dots menu button — pinned to a fixed slot at the card's
@@ -1108,6 +1113,15 @@ export default function PcsTab({
     // application button and modal; the QR pages also lock without a cell (the
     // application records the cell it was created under in prefill.cellGroupId).
     const hasActiveCellGroup = !!_cg || isSeniorPastorName(entry.name)
+    // Marriage: the couple must be on a Marriage event first; both names come from it.
+    const marriageOfficialName = getOfficialName({ ...f, legalName: entry.legalName, displayName: f.displayName || entry.displayName })
+    const marriageHit = findMarriageEventFor(caringEvents, entry.id)
+    const marriageCouple = coupleForApplication(marriageHit, {
+      pcsById: new Map(pcsEntries.map((e) => [e.id, e])), myOfficialName: marriageOfficialName, myGender: f.gender,
+    })
+    const marriageGate = caringEvents === null ? 'Checking Marriage events…'
+      : !marriageHit ? 'Create a Marriage event in Caring → Events and add this couple to it first.'
+      : !marriageCouple ? 'Add the partner to the Marriage event in Caring → Events first.' : ''
     const openApplication = (setter) => { if (hasActiveCellGroup) setter(entry.id) }
     const appTriggerGuard = hasActiveCellGroup ? {} : {
       disabled: true, 'aria-disabled': true,
@@ -1384,12 +1398,16 @@ export default function PcsTab({
               />
             )
           })()}
-          {pcsMarriageOpenFor === entry.id && hasActiveCellGroup && (() => {
+          {pcsMarriageOpenFor === entry.id && hasActiveCellGroup && marriageCouple && (() => {
             // Pre-fill the applicant from PCS; the partner and wedding details are asked.
-            const [firstName, ...rest] = String(entry.legalName || f.name || '').trim().split(/\s+/)
+            // Application fields use the Official Name (Display Name only when blank).
+            const officialName = marriageOfficialName
+            const [firstName, ...rest] = String(officialName).trim().split(/\s+/)
             return (
               <MarriageApplicationModal
                 entry={entry}
+                officialName={officialName}
+                couple={marriageCouple}
                 userEmail={userProfile?.email || ''}
                 onClose={() => setPcsMarriageOpenFor(null)}
                 prefill={{
@@ -1422,10 +1440,10 @@ export default function PcsTab({
                 </div>
                 <div className="min-w-0">
                   <p className="text-[9px] font-bold uppercase tracking-[0.18em] text-slate-400">Personal Caring System — Member Profile</p>
-                  {/* Display Name is the primary title; the legal name sits beneath it. */}
+                  {/* Display Name is the primary title; the Official Name sits beneath it when different. */}
                   <p className="text-lg font-extrabold text-[#1e3a5f] dark:text-white leading-tight tracking-tight break-words">{getMemberDisplayName(f) || '—'}</p>
-                  {String(f.displayName || '').trim() && f.name && (
-                    <p className="text-xs text-slate-400 break-words">Legal: {f.name}</p>
+                  {getOfficialName({ ...f, legalName: entry.legalName }) !== getMemberDisplayName(f) && (
+                    <p className="text-xs text-slate-400 break-words">Official Name: {getOfficialName({ ...f, legalName: entry.legalName })}</p>
                   )}
                   <div className="flex flex-wrap gap-1.5 mt-1">
                     {/* Key status: Active (unless Away / Relocated / departed) + Visitor / In Progress / Member */}
@@ -1504,7 +1522,7 @@ export default function PcsTab({
               <div className="min-w-0">
 
                 <Section title="Contact & Personal" color="#1d4ed8">
-                  {entry.legalName && entry.legalName !== f.name && row('Legal Name', `${entry.legalName} ✓`, { wide: true })}
+                  {getOfficialName({ ...f, legalName: entry.legalName }) !== getMemberDisplayName(f) && row('Official Name', `${getOfficialName({ ...f, legalName: entry.legalName })}${entry.legalName ? ' ✓' : ''}`, { wide: true })}
                   {row('Phone', f.phone)}
                   {row('Email', f.email)}
                   {row('Date of Birth', fmtD(f.dob))}
@@ -1566,10 +1584,18 @@ export default function PcsTab({
                     )}
                     {canEdit && !isPendingDiscard && !pcsExpandedLoading && f.maritalStatus !== 'Married' && (
                       <div className="col-span-2 pt-2">
-                        <button type="button" {...appTriggerGuard} onClick={() => openApplication(setPcsMarriageOpenFor)}
+                        <button type="button"
+                          {...(hasActiveCellGroup && marriageGate
+                            ? { disabled: true, 'aria-disabled': true, title: marriageGate, style: { opacity: 0.45, cursor: 'not-allowed' } }
+                            : appTriggerGuard)}
+                          onClick={() => { if (marriageCouple) openApplication(setPcsMarriageOpenFor) }}
                           className="w-full flex items-center justify-center gap-2 min-h-[40px] rounded-xl text-sm font-bold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors">
                           + Marriage Application
+                          <MarriageChangesChip pcsEntryId={entry.id} />
                         </button>
+                        {hasActiveCellGroup && marriageGate && (
+                          <p className="mt-1.5 text-xs text-slate-500">🔒 {marriageGate}</p>
+                        )}
                       </div>
                     )}
                   </Section>
@@ -1624,7 +1650,7 @@ export default function PcsTab({
                           setPcsClosureLetterBusy(true)
                           try {
                             await downloadPastoralClosureLetter({
-                              name: f.name || entry.name,
+                              name: getOfficialName({ ...entry, ...f, legalName: entry.legalName }),
                               destination: entry.relocatedDestination,
                               firstVisit: f.attendedDate,
                               lastDate: entry.relocatedLastDate,
@@ -1719,7 +1745,7 @@ export default function PcsTab({
                                 }
                                 const cert = () => [{
                                   inHouse: true,
-                                  name: f.name || entry.name,
+                                  name: getOfficialName({ ...entry, ...f, legalName: entry.legalName }),
                                   // Father & mother from the profile; else linked parent profiles
                                   parents: parentsLine(f.fatherName, f.motherName) || (pcsExpandedProfile?.parents || []).map(x => x?.name).filter(Boolean).join(' & '),
                                   gender: f.gender || '',
@@ -1860,13 +1886,13 @@ export default function PcsTab({
                       <div className="col-span-2 pt-2">
                         <button type="button"
                           onClick={() => openMembershipCertificate(membershipCertificateData(
-                            { name: f.name || entry.name, membershipNumber: f.membershipNumber, serviceAttended: f.serviceAttended }, pcsMembershipApp))}
+                            { name: getOfficialName({ ...entry, ...f, legalName: entry.legalName }), membershipNumber: f.membershipNumber, serviceAttended: f.serviceAttended }, pcsMembershipApp))}
                           className="w-full min-h-[40px] rounded-xl bg-[#0d5c46] text-white text-sm font-bold hover:bg-[#168a68] disabled:opacity-60">
                           View Membership Certificate
                         </button>
                         <button type="button"
                           onClick={() => openMembershipIdCard(membershipCertificateData(
-                            { name: f.name || entry.name, membershipNumber: f.membershipNumber, serviceAttended: f.serviceAttended }, pcsMembershipApp))}
+                            { name: getOfficialName({ ...entry, ...f, legalName: entry.legalName }), membershipNumber: f.membershipNumber, serviceAttended: f.serviceAttended }, pcsMembershipApp))}
                           className="mt-2 w-full min-h-[40px] rounded-xl border border-[#0d5c46] text-[#0d5c46] text-sm font-bold hover:bg-emerald-50">
                           View Membership ID Card
                         </button>
@@ -2048,14 +2074,23 @@ export default function PcsTab({
           <div className="px-4 py-3 border-b border-slate-100 border-l-4 border-l-blue-300">
             <SecHeader label="Visitor Data" fill={s1Fill} labelColor="text-blue-700" headerBg="bg-blue-50 border-b border-blue-100" />
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {fld('Name', 'name')}
-              {/* Display Name — optional; other departments' rosters show this
-                  instead of the official name (see utils/displayName.js). */}
+              {/* Display Name — the everyday name on every list, roster, assignment and
+                  event; blank = the Official Name. Official Name (`name`) — used on
+                  application forms, certificates and official records (utils/displayName.js). */}
               <div className="space-y-0.5">
                 <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Display Name</p>
-                <input type="text" placeholder="e.g. Sam, Alex, Jo" value={f.displayName || ''}
+                <input type="text" placeholder={f.name || 'e.g. Sam, Alex, Jo'} value={f.displayName || ''}
                   onChange={e => setF(p => ({ ...p, displayName: e.target.value }))} className={inp} />
-                <p className="text-[9px] text-slate-400 leading-snug">Shown across all other department rosters instead of the full official name.</p>
+                <p className="text-[9px] text-slate-400 leading-snug">Everyday name on lists, rosters, assignments and events. Leave blank to use the Official Name.</p>
+              </div>
+              <div className="space-y-0.5">
+                <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Official Name</p>
+                <input type="text" value={f.name || ''} onChange={e => setF(p => ({ ...p, name: e.target.value }))} className={inp} />
+                <p className="text-[9px] text-slate-400 leading-snug">
+                  {entry.legalName && entry.legalName !== f.name
+                    ? <>Verified on application: <b>{entry.legalName}</b> ✓ (used on forms &amp; certificates).</>
+                    : 'Full name as on ID: used on application forms, certificates and official records.'}
+                </p>
               </div>
               {/* Phone — country code + number */}
               {(() => {

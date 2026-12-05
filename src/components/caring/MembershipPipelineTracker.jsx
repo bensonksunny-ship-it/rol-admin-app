@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { getOfficialName } from '../../utils/displayName'
 import { setMembershipStage, completeMembershipPipeline, updateApplication, markMembershipRevisionResubmitted, closeMembershipApplication } from '../../services/firestore'
 import { advanceBlockReason, currentStage, stageSummary, undoableStageKey, progressMirror } from '../../utils/membershipPipeline'
 import { membershipCertificateData } from '../../utils/membershipCertificate'
@@ -85,7 +86,7 @@ export default function MembershipPipelineTracker({
     const now = new Date().toISOString()
     local('certificateAndCardIssued', { status: 'completed', completedAt: now, issuedAt: now, by }, { status: 'completed', completedAt: now })
     onChanged?.(entry.id, null, { membershipNumber: String(membershipNumber || '').trim() || entry.membershipNumber })
-    const data = membershipCertificateData({ name: entry.name, membershipNumber, serviceAttended: entry.serviceAttended }, application)
+    const data = membershipCertificateData({ name: getOfficialName(entry), membershipNumber, serviceAttended: entry.serviceAttended }, application)
     openMembershipCertificate({ ...data, memberSince: data.memberSince || new Date().getFullYear() })
   })
 

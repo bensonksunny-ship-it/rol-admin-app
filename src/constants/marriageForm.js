@@ -51,7 +51,10 @@ export const MARRIAGE_PARTNER_FIELDS = [
 ]
 
 export const MARRIAGE_WEDDING_FIELDS = [
-  { key: 'proposedDate',   label: 'Proposed Wedding Date',          required: true, type: 'date' },
+  // Optional: often not known yet. The Marriage Engagement event (Caring → Events)
+  // shows it until the event itself has a date.
+  { key: 'preferredEngagementDate', label: 'Preferable Date for Marriage Engagement', required: false, type: 'date' },
+  { key: 'proposedDate',  label: 'Proposed Wedding Date',          required: true, type: 'date' },
   { key: 'preferredVenue', label: 'Preferred Venue',                required: false, placeholder: 'e.g. ROLCC Main Hall' },
   { key: 'counselling',    label: 'Pre-marital Counselling',        required: true, options: ['Completed', 'Not yet — please schedule'] },
   { key: 'notes',          label: 'Anything the office should know', required: false, wide: true, multiline: true },

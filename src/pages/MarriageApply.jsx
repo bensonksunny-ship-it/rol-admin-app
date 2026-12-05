@@ -8,9 +8,10 @@ import {
 } from '../constants/marriageForm'
 import { imageFileToDataUrl } from '../utils/imageDataUrl'
 import SignaturePad from '../components/SignaturePad'
-import LegalNameInputGroup from '../components/LegalNameInputGroup'
 import FamilyDetailsSection from '../components/FamilyDetailsSection'
-import { LEGAL_NAME_KEYS, legalFullName, legalNamePayload, isLegalNameComplete, splitName } from '../utils/legalName'
+import { LEGAL_NAME_KEYS, legalNamePayload, splitName } from '../utils/legalName'
+import { coupleNameFields, hasCoupleNames } from '../utils/marriageCouple'
+import SuggestChangeSheet from '../components/SuggestChangeSheet'
 import { initialFamilyState, familyPayload } from '../utils/familyDetails'
 import DateInput from '../components/DateInput'
 
@@ -35,10 +36,9 @@ export default function MarriageApply() {
   const [photo, setPhoto] = useState('')
   const [signature, setSignature] = useState('')
   const [agreed, setAgreed] = useState(false)
-  const [legal, setLegal] = useState({ firstName: '', middleName: '', lastName: '' })
-  const [nameConfirmed, setNameConfirmed] = useState(false)
-  const [partner, setPartner] = useState({ firstName: '', middleName: '', lastName: '' })
-  const [partnerConfirmed, setPartnerConfirmed] = useState(false)
+  // "Suggest Change" requests on locked / pre-filled details (Pending Caring Review).
+  const [changes, setChanges] = useState([])
+  const [suggestFor, setSuggestFor] = useState(null) // { field, label, current, type }
   // Read-only snapshot of the PCS family (spouse / children) — shown and submitted as-is.
   const [family, setFamily] = useState({ spouse: {}, children: [] })
   const [submitting, setSubmitting] = useState(false)
@@ -51,9 +51,10 @@ export default function MarriageApply() {
         if (!a) { setState('notFound'); return }
         setApp(a)
         setPhoto(a.photoDataUrl || '')
-        setLegal(splitName([a.prefill?.firstName, a.prefill?.middleName, a.prefill?.lastName].filter(Boolean).join(' ')))
         setFamily(initialFamilyState(a.prefill))
-        setState(a.status === 'pending' ? (applicationHasCell(a) ? 'ready' : 'locked') : 'submitted')
+        // Opened only once the couple is on a Marriage event (the office stamps both
+        // names on the link); older links wait until the office reopens them.
+        setState(a.status !== 'pending' ? 'submitted' : !applicationHasCell(a) ? 'locked' : !hasCoupleNames(a.prefill) ? 'notReady' : 'ready')
       })
       // Permission-denied here means the link expired (rules stop serving it).
       .catch(() => setState('notFound'))
@@ -64,16 +65,25 @@ export default function MarriageApply() {
   const askFields = [...applicantFields.filter((f) => !locked(f.key)), ...MARRIAGE_PARTNER_FIELDS, ...MARRIAGE_WEDDING_FIELDS]
   const knownFields = applicantFields.filter((f) => locked(f.key))
   const missingRequired = askFields.filter((f) => f.required && !hasValue(answers[f.key]))
-  const fullName = legalFullName(legal)
-  const partnerName = legalFullName(partner)
+  // Both names are locked: they come from the Marriage event + PCS (Official Names).
+  const nameFields = coupleNameFields(app?.prefill)
+  const fullName = String(nameFields.find((f) => f.side === 'applicant')?.value || '').trim()
+  const partnerName = String(nameFields.find((f) => f.side === 'partner')?.value || '').trim()
+  const changeFor = (field) => changes.find((c) => c.field === field)
+  const saveSuggestion = ({ suggested, note }) => {
+    const f = suggestFor
+    setChanges((list) => [
+      ...list.filter((c) => c.field !== f.field),
+      { id: `cr_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, field: f.field, label: f.label,
+        current: String(f.current || ''), suggested, note, status: 'pending', requestedAt: new Date().toISOString() },
+    ])
+    setSuggestFor(null)
+  }
   const setAnswer = (key, v) => setAnswers((a) => ({ ...a, [key]: v }))
 
   const submit = async () => {
     setError('')
-    if (!isLegalNameComplete(legal)) { setError('Please enter your first and last name as on your government ID.'); return }
-    if (!nameConfirmed) { setError('Please confirm that your name matches your government ID.'); return }
-    if (!isLegalNameComplete(partner)) { setError("Please enter your partner's first and last name as on their government ID."); return }
-    if (!partnerConfirmed) { setError("Please confirm that your partner's name matches their government ID."); return }
+    if (!fullName || !partnerName) { setError('This application is not ready yet. Please contact the church office.'); return }
     if (missingRequired.length) { setError(`Please fill: ${missingRequired.map((f) => f.label).join(', ')}`); return }
     if (!agreed) { setError('Please tick the declaration.'); return }
     if (!signature) { setError('Please sign, or upload a signature image.'); return }
@@ -82,16 +92,19 @@ export default function MarriageApply() {
     try {
       // Only the applicant's own answers are sent; pre-filled PCS values stay as they are.
       const applicant = Object.fromEntries(askFields.filter((f) => hasValue(answers[f.key])).map((f) => [f.key, String(answers[f.key]).trim()]))
-      Object.assign(applicant, legalNamePayload(legal), { legalNameConfirmed: true })
-      const p = legalNamePayload(partner)
+      // Names as locked on the link; a suggested correction waits for Caring.
+      const myField = nameFields.find((f) => f.side === 'applicant')?.key
+      const partnerField = nameFields.find((f) => f.side === 'partner')?.key
+      Object.assign(applicant, legalNamePayload(splitName(fullName)), { legalNameConfirmed: !changeFor(myField) })
+      const p = legalNamePayload(splitName(partnerName))
       Object.assign(applicant, {
         partnerFirstName: p.firstName, partnerMiddleName: p.middleName, partnerLastName: p.lastName,
-        partnerLegalFullName: p.legalFullName, partnerNameConfirmed: true,
+        partnerLegalFullName: p.legalFullName, partnerNameConfirmed: !changeFor(partnerField),
         // Children only — the partner becomes the spouse once the wedding is recorded.
         family: familyPayload(family, { includeSpouse: false }),
       })
-      await submitMarriageApplication(token, { applicant, photoDataUrl: photo, signatureDataUrl: signature })
-      setApp((a) => ({ ...a, applicant, photoDataUrl: photo, signatureDataUrl: signature, status: 'submitted', submittedAt: new Date() }))
+      await submitMarriageApplication(token, { applicant, photoDataUrl: photo, signatureDataUrl: signature, changeRequests: changes })
+      setApp((a) => ({ ...a, applicant, changeRequests: changes, photoDataUrl: photo, signatureDataUrl: signature, status: 'submitted', submittedAt: new Date() }))
       setState('submitted')
     } catch {
       setError('Could not submit. The link may have expired. Please contact the church office.')
@@ -112,6 +125,13 @@ export default function MarriageApply() {
       <div className="w-12 h-12 mx-auto rounded-full bg-amber-100 text-amber-700 flex items-center justify-center text-xl">🔒</div>
       <p className="text-lg font-bold text-slate-800 mt-3">{APPLICATION_LOCKED_TITLE}</p>
       <p className="text-sm text-slate-500 mt-2">{APPLICATION_LOCKED_TEXT}</p>
+    </div>
+  )
+  if (state === 'notReady') return shell(
+    <div className="p-10 text-center">
+      <div className="w-12 h-12 mx-auto rounded-full bg-amber-100 text-amber-700 flex items-center justify-center text-xl">🔒</div>
+      <p className="text-lg font-bold text-slate-800 mt-3">Application not open yet</p>
+      <p className="text-sm text-slate-500 mt-2">The church office is still setting up your wedding details. Please try this link again later, or contact the church office.</p>
     </div>
   )
   if (state === 'notFound') return shell(
@@ -145,11 +165,40 @@ export default function MarriageApply() {
       ))}
     </div>
   )
+  // A locked value (names from the Marriage event, details from PCS) with "Suggest Change".
+  const lockedCard = ({ field, label, value, shown, type, wide, tone = 'emerald' }) => {
+    const pending = changeFor(field)
+    const tones = { emerald: 'bg-emerald-50/60 border-emerald-200 text-emerald-700', slate: 'bg-slate-50 border-slate-300 text-slate-600' }
+    return (
+      <div key={field} className={`rounded-xl border px-3 py-2 ${tones[tone]} ${wide ? 'sm:col-span-2' : ''}`}>
+        <div className="flex items-start justify-between gap-2">
+          <p className="text-[10px] font-bold uppercase tracking-wider">🔒 {label}</p>
+          <button type="button" onClick={() => setSuggestFor({ field, label, current: value, type })}
+            className="shrink-0 text-[11px] font-bold text-blue-700 hover:underline">
+            {pending ? 'Edit suggestion' : 'Suggest Change'}
+          </button>
+        </div>
+        <p className="text-sm font-semibold text-slate-800 break-words">{shown ?? value}</p>
+        {pending && (
+          <div className="mt-1.5 rounded-lg bg-amber-50 border border-amber-200 px-2 py-1.5">
+            <p className="text-[11px] font-bold text-amber-800">Suggested: {type === 'date' ? fmtDate(pending.suggested) : pending.suggested} · Pending Caring review</p>
+            {pending.note && <p className="text-[11px] text-amber-700 break-words">{pending.note}</p>}
+            <button type="button" onClick={() => setChanges((list) => list.filter((c) => c.field !== field))}
+              className="text-[11px] font-semibold text-slate-500 hover:text-slate-700">Remove suggestion</button>
+          </div>
+        )}
+      </div>
+    )
+  }
   const sectionTitle = (text, color = 'text-blue-700 border-blue-700') => (
     <h2 className={`text-[11px] font-extrabold uppercase tracking-[0.15em] border-b-2 pb-1 ${color}`}>{text}</h2>
   )
 
   return shell(<>
+    {suggestFor && (
+      <SuggestChangeSheet label={suggestFor.label} current={suggestFor.type === 'date' ? fmtDate(suggestFor.current) : suggestFor.current}
+        type={suggestFor.type} initial={changeFor(suggestFor.field)} onCancel={() => setSuggestFor(null)} onSave={saveSuggestion} />
+    )}
     <div className="bg-[#1e3a5f] px-5 py-5 text-white">
       <p className="text-[11px] font-black tracking-[0.12em] text-blue-200">{MARRIAGE_CHURCH_NAME}</p>
       <h1 className="text-xl font-extrabold mt-1">{MARRIAGE_FORM_TITLE}</h1>
@@ -179,26 +228,23 @@ export default function MarriageApply() {
 
         <section>
           {sectionTitle('Your details')}
-          <div className="mt-3">
-            <LegalNameInputGroup value={legal} onChange={setLegal} confirmed={nameConfirmed} onConfirm={setNameConfirmed} idPrefix="marriage-name" />
+          <p className="text-xs text-slate-500 mt-3">
+            These details are from the church's records and are locked. If anything is wrong, tap <b>Suggest Change</b>: the Caring team will check it before it is changed.
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+            {nameFields.filter((f) => f.side === 'applicant').map((f) => lockedCard({ field: f.key, label: f.label, value: f.value, wide: true, tone: 'slate' }))}
+            {knownFields.map((f) => lockedCard({
+              field: f.key, label: f.label, value: app.prefill[f.key], type: f.type, wide: f.wide,
+              shown: f.type === 'date' ? fmtDate(app.prefill[f.key]) : app.prefill[f.key],
+            }))}
           </div>
-          {knownFields.length > 0 && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
-              {knownFields.map((f) => (
-                <div key={f.key} className={`rounded-xl bg-emerald-50/60 border border-emerald-200 px-3 py-2 ${f.wide ? 'sm:col-span-2' : ''}`}>
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">{f.label} ✓</p>
-                  <p className="text-sm font-medium text-slate-800 break-words">{f.type === 'date' ? fmtDate(app.prefill[f.key]) : app.prefill[f.key]}</p>
-                </div>
-              ))}
-            </div>
-          )}
           {fieldGrid(applicantFields.filter((f) => !locked(f.key)))}
         </section>
 
         <section>
           {sectionTitle('Your partner', 'text-rose-700 border-rose-700')}
-          <div className="mt-3">
-            <LegalNameInputGroup value={partner} onChange={setPartner} confirmed={partnerConfirmed} onConfirm={setPartnerConfirmed} idPrefix="marriage-partner" />
+          <div className="grid grid-cols-1 gap-3 mt-3">
+            {nameFields.filter((f) => f.side === 'partner').map((f) => lockedCard({ field: f.key, label: f.label, value: f.value, tone: 'slate' }))}
           </div>
           {fieldGrid(MARRIAGE_PARTNER_FIELDS)}
         </section>
@@ -230,6 +276,11 @@ export default function MarriageApply() {
           {signature && signature.startsWith('data:image/jpeg') && <img src={signature} alt="Uploaded signature" className="mt-2 max-h-16 border border-slate-200 rounded" />}
         </section>
 
+        {changes.length > 0 && (
+          <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+            {changes.length} suggested change{changes.length > 1 ? 's' : ''} will be sent with your application. Nothing is changed until the Caring team confirms.
+          </p>
+        )}
         {error && <p className="text-sm font-medium text-red-600">{error}</p>}
         <button type="button" disabled={submitting} onClick={submit}
           className="w-full min-h-[48px] rounded-xl bg-[#1e3a5f] text-white font-bold text-sm hover:bg-[#16304f] disabled:opacity-60">

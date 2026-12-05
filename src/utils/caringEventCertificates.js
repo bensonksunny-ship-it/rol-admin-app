@@ -1,5 +1,5 @@
 import {
-  caringEventType, serialLabel, CARING_EVENT_CHURCH_NAME, CARING_EVENT_CHURCH_PLACE,
+  caringEventType, serialLabel, CARING_EVENT_CHURCH_NAME, CARING_EVENT_CHURCH_PLACE, isCoupleEvent, couplePartnerOf,
 } from '../constants/caringEvents'
 
 const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -14,12 +14,13 @@ function certificateBody(event, p) {
   const date = esc(longDate(event.date))
   const venue = esc(event.venue || `${CARING_EVENT_CHURCH_NAME}, ${CARING_EVENT_CHURCH_PLACE}`)
   const name = (n) => `<span class="name">${esc(n)}</span>`
-  const legal = (person) => person?.legalName || person?.name || ''
+  // Official Name on certificates (verified legal name, else the profile name).
+  const legal = (person) => String(person?.legalName || '').trim() || person?.name || String(person?.displayName || '').trim()
   switch (event.type) {
     case 'marriage':
-      return `This is to certify that ${name(legal(p))} and ${name(legal(p.spouse))} were united in Holy Matrimony on ${date} at ${venue}, in the presence of God and these witnesses.`
+      return `This is to certify that ${name(legal(p))} and ${name(legal(couplePartnerOf(event, p)))} were united in Holy Matrimony on ${date} at ${venue}, in the presence of God and these witnesses.`
     case 'engagement':
-      return `This records that ${name(legal(p))} and ${name(legal(p.spouse))} were engaged to be married on ${date} at ${venue}, with the blessing of the church.`
+      return `This records that ${name(legal(p))} and ${name(legal(couplePartnerOf(event, p)))} were engaged to be married on ${date} at ${venue}, with the blessing of the church.`
     case 'dedication': {
       const parents = (p.parents || []).map(legal).filter(Boolean).join(' and ')
       return `This is to certify that ${name(p.childName)}${parents ? `, child of ${esc(parents)},` : ''} was dedicated to the Lord on ${date} at ${venue}.`
@@ -34,7 +35,16 @@ function certificateBody(event, p) {
 /** Open one A4-landscape certificate per participant, ready to print / save as PDF. */
 export function openCaringEventCertificates(event, participants = event.participants || []) {
   const t = caringEventType(event.type)
-  const pages = participants.map((p) => `
+  // A couple entered as two individual rows gets one certificate, not two.
+  const seen = new Set()
+  const rows = !isCoupleEvent(event.type) ? participants : participants.filter((p) => {
+    if (seen.has(p.key)) return false
+    seen.add(p.key)
+    const partner = couplePartnerOf(event, p)
+    if (partner?.key && !p.spouse) seen.add(partner.key)
+    return true
+  })
+  const pages = rows.map((p) => `
     <section class="page">
       <div class="frame">
         <div class="church">${esc(CARING_EVENT_CHURCH_NAME)}</div>

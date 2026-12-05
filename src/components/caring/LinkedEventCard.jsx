@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { CalendarCheck2 } from 'lucide-react'
 import { subscribeCaringEvents } from '../../services/firestore'
-import { caringEventType, serialLabel, isCoupleEvent, CHURCH_ROLES, churchRoleOf, CHURCH_SIDES, churchSideOf } from '../../constants/caringEvents'
+import { caringEventType, serialLabel, isCoupleEvent, CHURCH_ROLES, churchRoleOf, CHURCH_SIDES, churchSideOf, couplePartnerOf } from '../../constants/caringEvents'
 
 const HEADING = { baptism: 'Baptism Details', engagement: 'Engagement Details', marriage: 'Wedding Details', dedication: 'Dedication Details' }
 
@@ -19,6 +19,8 @@ const fmtTime = (hhmm) => {
 /** The Caring event an application is on: by linkedEventId, else the participant row
  *  carrying its applicationId, else (no application link yet) its PCS entry. */
 // A couple row matches either partner's PCS entry.
+// Shown inside application forms: the Official Name.
+const official = (x) => String(x?.legalName || '').trim() || x?.name || ''
 const isPerson = (p, pcsEntryId) => !!pcsEntryId && (p.pcsEntryId === pcsEntryId || p.spouse?.pcsEntryId === pcsEntryId)
 
 function findLinkedEvent(events, type, app, pcsEntryId) {
@@ -48,26 +50,31 @@ function findLinkedEvent(events, type, app, pcsEntryId) {
  * venue, officiant, notes, order) shows here straight away. Renders nothing when the
  * person isn't on an event of that type yet.
  */
-export default function LinkedEventCard({ type, app, pcsEntryId, className = '' }) {
+// preferredDate: the application's preferable date (engagement) — shown beside the
+// event date, and in its place while the event has no date yet.
+// fallback: rendered when the person isn't on an event of this type.
+export default function LinkedEventCard({ type, app, pcsEntryId, preferredDate = '', fallback = null, className = '' }) {
   const [events, setEvents] = useState(null)
   useEffect(() => subscribeCaringEvents(setEvents, () => setEvents([])), [])
   if (!events) return null
   const hit = findLinkedEvent(events, type, app, pcsEntryId || app?.pcsEntryId)
-  if (!hit) return null
+  if (!hit) return fallback
   const { event: ev, row } = hit
   const t = caringEventType(ev.type)
   const done = ev.status === 'completed'
   const order = row ? (ev.participants || []).indexOf(row) + 1 : 0
   // Couple events: the other partner (from this person's side when known).
   const me = pcsEntryId || app?.pcsEntryId
+  const other = row && isCoupleEvent(ev.type) ? couplePartnerOf(ev, row) : null
   const partner = !row || !isCoupleEvent(ev.type) ? ''
-    : row.spouse?.pcsEntryId && row.spouse.pcsEntryId === me ? row.name : (row.spouse?.name || '')
-  const couple = row && isCoupleEvent(ev.type) ? [row.name, row.spouse?.name].filter(Boolean).join(' & ') : ''
+    : row.spouse?.pcsEntryId && row.spouse.pcsEntryId === me ? official(row) : official(other)
+  const couple = row && isCoupleEvent(ev.type) ? [official(row), official(other)].filter(Boolean).join(' & ') : ''
   const fields = [
     ['Event Type', t.label],
     ['Church Role', churchRoleOf(ev) ? CHURCH_ROLES[churchRoleOf(ev)].option : ''],
     ['Church Representation / Side', churchSideOf(ev) ? `${CHURCH_SIDES[churchSideOf(ev)].option} (${CHURCH_SIDES[churchSideOf(ev)].hint})` : ''],
-    ['Date', fmtDate(ev.date)],
+    ['Date', fmtDate(ev.date) || (preferredDate ? 'To be fixed' : '')],
+    ['Preferable Date (from application)', fmtDate(preferredDate)],
     ['Time', fmtTime(ev.time)],
     ['Batch / Event Code', ev.batchCode],
     [couple && !partner ? 'Couple' : 'Partner', partner || couple],

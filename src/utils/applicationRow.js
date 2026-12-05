@@ -22,6 +22,9 @@ export function priorityBadge(app, cur) {
   if (app.status === 'rejected') return { label: 'Not approved', cls: 'bg-red-100 text-red-700 border-red-200' }
   if (app.closedAt) return { label: 'Closed', cls: 'bg-slate-100 text-slate-600 border-slate-200' }
   if (app.status === 'info_requested') return { label: 'More info requested', cls: 'bg-orange-100 text-orange-800 border-orange-200' }
+  // Marriage "Suggest Change" requests waiting for Caring.
+  const changes = (app.changeRequests || []).filter((r) => r.status === 'pending').length
+  if (changes) return { label: `${changes} change${changes > 1 ? 's' : ''} to review`, cls: 'bg-violet-100 text-violet-800 border-violet-200' }
   if (app.cellLeaderRequest?.status === 'Requested') return { label: 'Cell Leader Sign-off Requested', cls: 'bg-sky-100 text-sky-800 border-sky-200' }
   if (cur?.state === 'blocked') return { label: cur.note || 'Blocked', cls: 'bg-red-100 text-red-700 border-red-200' }
   if (app.status === 'pending') return { label: 'Link sent', cls: 'bg-slate-100 text-slate-600 border-slate-200' }

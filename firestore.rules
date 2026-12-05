@@ -919,7 +919,7 @@ service cloud.firestore {
             && request.resource.data.status == 'submitted'
             && request.resource.data.declarationAccepted == true
             && request.resource.data.diff(resource.data).affectedKeys()
-                 .hasOnly(['applicant', 'photoDataUrl', 'signatureDataUrl', 'declarationAccepted', 'status', 'submittedAt']));
+                 .hasOnly(['applicant', 'photoDataUrl', 'signatureDataUrl', 'declarationAccepted', 'status', 'submittedAt', 'changeRequests']));
       // Marriage Applications ribbon → Withhold / Continue (only the withheld fields)
       // and Cancel: Senior Pastor, First Lady, SP Office (Caring + Founder above).
       allow update: if isSignedIn()
