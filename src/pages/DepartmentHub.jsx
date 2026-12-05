@@ -123,6 +123,7 @@ import {
   getSundayAttendanceCountsByName,
   subscribeToRecentSundayAttendanceWeeks,
 } from '../services/firestore'
+import MediaTeamCard from '../components/media/MediaTeamCard'
 import { getMemberDisplayName } from '../utils/displayName'
 import { findDuplicateCellMembers, normalizeMemberName, cellConflictMessage, looseNameKey } from '../utils/cellDuplicates'
 import { APPLICATION_TYPE_KEYS } from '../utils/pastoralApplications'
@@ -1286,7 +1287,8 @@ export default function DepartmentHub() {
   // (plus an "Other" bucket) all stacked on screen at once.
   const [rkSubDeptCategoryTab, setRkSubDeptCategoryTab] = useState('sunday-school')
   // Media's "The Team" tab hosts sub-department management inline (collapsible).
-  const [mediaSubDeptPanelOpen, setMediaSubDeptPanelOpen] = useState(true)
+  // Media → The Team: the Sub-departments panel opens from the header button.
+  const [mediaSubDeptPanelOpen, setMediaSubDeptPanelOpen] = useState(false)
   const [dlightTeamSubOpts, setDlightTeamSubOpts] = useState([])
   // Assign / Archives / shared-image duty rows, following the live sub-department list.
   const dlightAssignRows = useMemo(() => buildDlightAssignRows(dlightTeamSubOpts), [dlightTeamSubOpts])
@@ -6878,8 +6880,9 @@ export default function DepartmentHub() {
                 )
               })()}
 
-              {/* ── Sub-Departments (Media only) — managed exclusively here ── */}
-              {slug === 'media' && (
+              {/* ── Sub-Departments (Media only) — managed exclusively here, opened
+                  from the header's "Sub-departments" button so the card grid stays clean ── */}
+              {slug === 'media' && mediaSubDeptPanelOpen && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50/60 overflow-hidden">
                   <div className="flex items-center justify-between gap-3 px-4 py-3">
                     <button
@@ -6997,6 +7000,94 @@ export default function DepartmentHub() {
                   if (teamShowFormerMembers) return `border-l-4 border-l-transparent bg-slate-50/60 opacity-75 ${hoverCls}`
                   if (m.isDirector) return 'border-l-4 border-l-indigo-600 bg-indigo-50/50 hover:bg-indigo-50'
                   return `border-l-4 border-l-transparent ${hoverCls}`
+                }
+                // Media → The Team: Worship-style card grid (Active members, then
+                // Former members below). Sub-departments, attendance and assignments
+                // are in each member's record (tap a card) and the Edit form.
+                if (slug === 'media') {
+                  const openEditMember = (m) => {
+                    setEditingMember(m)
+                    setMemberForm({
+                      name: m.name || '', role: m.role || '', subDepartment: m.subDepartment || '', subDepartments: liveSubDepts(m),
+                      phone: m.phone || '', status: m.status || 'active',
+                      memberSince: m.memberSince || new Date().toISOString().slice(0, 10),
+                      isFormer: !!m.isFormer, isDirector: !!m.isDirector, memberType: m.memberType === 'guest' ? 'guest' : 'core',
+                      notes: m.notes || '', visitorId: m.visitorId || '', source: m.source || '', childId: m.childId || '',
+                    })
+                  }
+                  const removeTeamMember = async (m) => {
+                    if (!window.confirm(`Remove ${getMemberDisplayName(m)} from the team?`)) return
+                    try {
+                      await deleteDepartmentTeamMember(m.id)
+                      setTeam((prev) => prev.filter((x) => x.id !== m.id))
+                    } catch (err) { console.error(err); alert('Failed to remove member') }
+                  }
+                  const tenureOf = (m) => {
+                    if (!m.memberSince) return ''
+                    const { end, unknown } = getMemberTenureEnd(m)
+                    const since = `Since ${formatDMY(m.memberSince)}`
+                    if (unknown) return `${since} · left date not recorded`
+                    const d = formatMemberDuration(m.memberSince, end)
+                    return d ? `${since} · ${d}` : since
+                  }
+                  const byArea = (list) => (teamServingAreaFilter
+                    ? list.filter((m) => liveSubDepts(m).some((n) => subDeptServingAreaByName.get(n) === teamServingAreaFilter))
+                    : list)
+                  const cardsFor = (list, isFormer) => (
+                    <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                      {list.map((m) => (
+                        <MediaTeamCard
+                          key={m.id}
+                          member={m}
+                          isFormer={isFormer}
+                          subDepts={liveSubDepts(m)}
+                          tenure={tenureOf(m)}
+                          onOpen={(mm) => openMemberDetail(mm, null, { mediaTeam: true })}
+                          onEdit={canEdit ? openEditMember : undefined}
+                          onLink={canEdit && isFounder ? (mm) => setTeamMemberLinking(mm) : undefined}
+                          linkLabel={m.visitorId ? 'Relink to profile' : 'Link to profile'}
+                          onDelete={canEdit ? removeTeamMember : undefined}
+                        />
+                      ))}
+                    </div>
+                  )
+                  const activeShown = byArea(activeTeamMembers)
+                  const formerShown = byArea(formerTeamMembers)
+                  const section = (title, list, isFormer, emptyText, extra = null) => (
+                    <div className="bg-white rounded-xl border border-slate-200 shadow-sm">
+                      <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                        <h2 className="font-semibold text-slate-800">{title}</h2>
+                        {extra}
+                      </div>
+                      {loadingTeam ? (
+                        <div className="p-5 text-center text-slate-500">Loading...</div>
+                      ) : list.length === 0 ? (
+                        <div className="p-5 text-center text-slate-500">{teamServingAreaFilter ? 'No members match this serving area.' : emptyText}</div>
+                      ) : cardsFor(list, isFormer)}
+                    </div>
+                  )
+                  const areaFilter = teamServingAreaOptions.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={teamServingAreaFilter}
+                        onChange={(e) => setTeamServingAreaFilter(e.target.value)}
+                        aria-label="Filter by serving area"
+                        className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-300"
+                      >
+                        <option value="">All Serving Areas</option>
+                        {teamServingAreaOptions.map((area) => <option key={area} value={area}>{area}</option>)}
+                      </select>
+                      {teamServingAreaFilter && (
+                        <button type="button" onClick={() => setTeamServingAreaFilter('')} className="text-xs font-medium text-indigo-600 hover:text-indigo-800 hover:underline">Clear</button>
+                      )}
+                    </div>
+                  )
+                  return (
+                    <>
+                      {section('Active members', activeShown, false, 'No team members yet.', areaFilter)}
+                      {section('Former members', formerShown, true, 'No former members.')}
+                    </>
+                  )
                 }
                 return (
                 <>
@@ -8649,11 +8740,11 @@ export default function DepartmentHub() {
                 <div className="sticky top-0 bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800 px-5 py-4 flex items-start justify-between gap-3">
                   <div className="flex items-start gap-3 min-w-0">
                     <span className="w-10 h-10 rounded-full bg-indigo-100 text-indigo-700 text-sm font-bold flex items-center justify-center flex-shrink-0">
-                      {(detailMember.name || '?').charAt(0).toUpperCase()}
+                      {(getMemberDisplayName(detailMember) || '?').charAt(0).toUpperCase()}
                     </span>
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <p className="font-bold text-slate-900 dark:text-slate-100 truncate">{detailMember.name || '—'}</p>
+                        <p className="font-bold text-slate-900 dark:text-slate-100 truncate">{getMemberDisplayName(detailMember) || '—'}</p>
                         {detailMember.childId
                           ? <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700">River Kids</span>
                           : (detailMember.visitorId
