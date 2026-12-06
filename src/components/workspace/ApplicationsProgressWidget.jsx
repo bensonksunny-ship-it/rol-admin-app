@@ -12,6 +12,7 @@ import { ROW_CLS, NEXT_LEVEL, stageText, priorityBadge, stageSummaryCard } from 
 import { StageProgress, StageSummaryCard, StageList, RowChevron } from './applicationRowParts'
 import BaptismStageActions from './BaptismStageActions'
 import EventStageActions from './EventStageActions'
+import MarriagePipelineTracker from '../caring/MarriagePipelineTracker'
 
 // Every status an application can be in, link-sent included.
 const ALL_STATUSES = ['pending', 'submitted', 'info_requested', 'declaration_requested', 'revision_requested', 'approved', 'rejected']
@@ -52,9 +53,18 @@ function ApplicationRow({ type, app, levels, cur, finished, events, level, onTog
   // Baptism: the current stage's own controls, inline. In the stage card on the
   // summary level, next to the current step once the full list is open.
   // Dedication / Marriage: Approve · Request Info · Reject → Link to Event → Completed.
-  const actions = finished || level === 'collapsed' || !rights?.canAct ? null
+  // Marriage: the Senior Pastor and First Lady record their own pipeline stages too.
+  const mayAct = rights?.canAct || (type === 'marriage' && (rights?.canPastor || rights?.canFirstLady))
+  const actions = finished || level === 'collapsed' || !mayAct ? null
     : type === 'baptism' ? <BaptismStageActions app={app} cur={cur} events={events} rights={rights} />
-    : type === 'dedication' || type === 'marriage' ? <EventStageActions type={type} app={app} cur={cur} events={events} rights={rights} />
+    : type === 'marriage' ? (
+      <div onClick={(e) => e.stopPropagation()}>
+        <MarriagePipelineTracker app={app} events={events} compact by={rights.by || ''} rights={{
+          canCaring: !!rights.canAct, canDecide: !!rights.canDecide, canPastor: !!rights.canPastor, canFirstLady: !!rights.canFirstLady,
+        }} />
+      </div>
+    )
+    : type === 'dedication' ? <EventStageActions type={type} app={app} cur={cur} events={events} rights={rights} />
     : null
   const badge = priorityBadge(app, cur)
   const name = applicationName(type, app)

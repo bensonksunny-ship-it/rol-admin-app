@@ -4,7 +4,8 @@
 import { BAPTISM_FIELDS, baptismFieldValue, BAPTISM_DECLARATION_TEXT } from '../constants/baptismForm'
 import { MEMBERSHIP_PREFILL_FIELDS, MEMBERSHIP_APPLICANT_FIELDS, membershipFieldValue, membershipFullName } from '../constants/membershipForm'
 import { DEDICATION_PARENT_FIELDS, DEDICATION_BABY_FIELDS, dedicationFieldValue, dedicationDisplayName } from '../constants/dedicationForm'
-import { MARRIAGE_APPLICANT_FIELDS, MARRIAGE_PARTNER_FIELDS, MARRIAGE_WEDDING_FIELDS, marriageFieldValue, marriageCoupleName, marriagePartnerName, MARRIAGE_DECLARATION_TEXT, marriageApplicantName } from '../constants/marriageForm'
+import { MARRIAGE_WEDDING_FIELDS, MARRIAGE_CELL_FIELDS, marriageFieldValue, marriageCoupleName, marriagePartnerName, MARRIAGE_DECLARATION_TEXT, marriageApplicantName, marriageSides, marriagePersonFields, marriageFormApplicant } from '../constants/marriageForm'
+import { openMarriageFormPrint } from './marriageFormPrint'
 import { childDisplayName, childAgeText } from './familyDetails'
 import { openBaptismFormPrint, applicantFullName } from './baptismFormPrint'
 import { openMembershipFormPrint } from './membershipFormPrint'
@@ -59,15 +60,20 @@ export const APPLICATION_TYPES = {
     cls: 'bg-rose-50 text-rose-700 border-rose-200',
     title: (app) => marriageCoupleName(app),
     sections: (app) => [
-      { title: 'Applicant', rows: MARRIAGE_APPLICANT_FIELDS.map((f) => [f.label, marriageFieldValue(app, f.key)]) },
-      { title: 'Partner', rows: [['Name', marriagePartnerName(app)], ...MARRIAGE_PARTNER_FIELDS.map((f) => [f.label, marriageFieldValue(app, f.key)])] },
-      { title: 'Wedding', rows: MARRIAGE_WEDDING_FIELDS.map((f) => [f.label, marriageFieldValue(app, f.key)]) },
+      { title: 'Applicant', rows: [['Name of the Applicant', marriageFormApplicant(app).name], ['Relationship', marriageFormApplicant(app).relation]] },
+      // Bride, then Groom — the same field set for both (official form).
+      ...marriageSides(app).map((s) => ({
+        title: s.label,
+        rows: [['Official Name', s.name], ...marriagePersonFields(s.side).map((f) => [f.label, marriageFieldValue(app, f.key)])],
+      })),
+      { title: 'Marriage, Engagement & Counselling', rows: MARRIAGE_WEDDING_FIELDS.map((f) => [f.label, marriageFieldValue(app, f.key)]) },
+      { title: 'Cell Meeting', rows: [...MARRIAGE_CELL_FIELDS.map((f) => [f.label, marriageFieldValue(app, f.key)]), ['Cell Leader Endorsement', app.cellLeaderEndorsement?.status === 'endorsed' ? 'Endorsed' : 'Pending']] },
       ...familySection(app, { includeSpouse: false }),
     ],
     declaration: (app) => app.declarationAccepted
       ? MARRIAGE_DECLARATION_TEXT.replace('{name}', marriageApplicantName(app) || '—').replace('{partner}', marriagePartnerName(app) || '—')
       : '',
-    print: null,
+    print: openMarriageFormPrint,
   },
 }
 export const APPLICATION_TYPE_KEYS = ['baptism', 'dedication', 'marriage', 'membership']

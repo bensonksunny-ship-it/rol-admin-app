@@ -16,6 +16,7 @@ import {
   numberBaptismBatch, baptismSerialRenumbering, isCoupleEvent, CHURCH_ROLES, churchRoleOf, CHURCH_SIDES, churchSideOf,
 } from '../../constants/caringEvents'
 import { openCaringEventCertificates } from '../../utils/caringEventCertificates'
+import { linkEventParticipants } from '../../utils/marriageCouple'
 import { formatShortDate } from '../../utils/date'
 import DateInput from '../DateInput'
 
@@ -194,7 +195,7 @@ function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], rive
           churchRole: churchRoleOf(form), churchSide: form.churchSide || 'both', participants: engRows,
         }, { previous: linkedEngagement, savedBy })
       }
-      const { warnings } = await saveCaringEvent({ ...form, ...(isCoupleEvent(form.type) ? { churchRole: churchRoleOf(form), churchSide: form.churchSide || 'both' } : {}), id: initial?.id, participants: numbered, ...(engagementEventId ? { engagementEventId } : {}) }, { previous: isEdit ? initial : null, savedBy })
+      const { warnings } = await saveCaringEvent({ ...form, ...(isCoupleEvent(form.type) ? { churchRole: churchRoleOf(form), churchSide: form.churchSide || 'both' } : {}), id: initial?.id, participants: linkEventParticipants(numbered, pcsEntries, form.type) || numbered, ...(engagementEventId ? { engagementEventId } : {}) }, { previous: isEdit ? initial : null, savedBy })
       if (warnings.length) {
         const names = numbered.filter((p) => warnings.includes(p.key)).map((p) => participantTitle(form.type, p))
         alert(`Saved. These participants have no linked profile record, so nothing was written to PCS for them:\n\n${names.join('\n')}`)
@@ -596,10 +597,11 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
     const fixed = new Map(renumbering.map((r) => [r.event.id, r.participants]))
     return rawEvents.map((ev) => {
       const base = fixed.get(ev.id) || ev.participants
-      const participants = renameEventParticipants(base, nameFor) || base
+      const renamed = renameEventParticipants(base, nameFor) || base
+      const participants = linkEventParticipants(renamed, pcsEntries, ev.type) || renamed
       return participants !== ev.participants ? { ...ev, participants } : ev
     })
-  }, [rawEvents, nameFor, renumbering])
+  }, [rawEvents, nameFor, renumbering, pcsEntries])
   // Current Display Name + verified Official Name from PCS on every person ref
   // (participant, partner, dedication parents), so rosters show today's everyday
   // name and certificates today's official one.
@@ -628,7 +630,9 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
       // A batch waiting for its serial re-save (below) is name-fixed after it, so
       // this plain write can't put the old serials back.
       if (pendingSerials.has(ev.id)) return
-      const next = renameEventParticipants(ev.participants, nameFor)
+      const renamed = renameEventParticipants(ev.participants, nameFor)
+      // Marriage / Engagement rows not yet tied to a PCS profile get linked too.
+      const next = linkEventParticipants(renamed || ev.participants, pcsEntries, ev.type) || renamed
       if (!next || healed.current.has(ev.id)) return
       healed.current.add(ev.id)
       updateCaringEventParticipants(ev.id, next).catch((err) => console.error('updateCaringEventParticipants', err))
@@ -669,6 +673,31 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
   const shown = rows.filter((r) => filter === 'all' || rowHasType(r, filter))
 
   const [renumberBusy, setRenumberBusy] = useState(false)
+  // "Sync / Link Existing Events": tie Marriage / Engagement rows to PCS profiles and
+  // re-save those events, which also writes Married / Engaged into each profile.
+  const [syncMsg, setSyncMsg] = useState('') // '' | 'busy' | message ('!' prefix = problem)
+  const syncEventLinks = async () => {
+    if (!rawEvents || syncMsg === 'busy') return
+    setSyncMsg('busy')
+    let linked = 0
+    let failed = 0
+    for (const ev of rawEvents) {
+      const next = linkEventParticipants(ev.participants, pcsEntries, ev.type)
+      if (!next) continue
+      try {
+        await saveCaringEvent({ ...ev, participants: next }, { previous: ev, savedBy })
+        healed.current.add(ev.id)
+        linked += 1
+      } catch (err) {
+        console.error('syncEventLinks', ev.id, err)
+        failed += 1
+      }
+    }
+    setSyncMsg(failed ? `!Linked ${linked} event${linked === 1 ? '' : 's'}; ${failed} could not be saved. Please try again.`
+      : linked ? `Linked ${linked} event${linked === 1 ? '' : 's'} to PCS profiles.`
+      : 'All Marriage & Engagement events are already linked to PCS profiles.')
+  }
+
   const renumberTried = useRef('')
   const renumberRunning = useRef(false) // each save re-fires this effect via the live snapshot
   useEffect(() => {
@@ -865,11 +894,23 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
           <p className="text-xs text-slate-500">Baptisms, weddings, dedications and burials. Saving an event updates each participant's PCS profile.</p>
         </div>
         {canEdit && (
-          <button type="button" onClick={() => setEditing('new')} className="min-h-[44px] px-4 rounded-xl bg-[#1e3a5f] text-white text-sm font-bold hover:bg-[#16304f] flex-shrink-0">
-            + Create New Event
-          </button>
+          <div className="flex flex-wrap gap-2 flex-shrink-0">
+            <button type="button" onClick={syncEventLinks} disabled={syncMsg === 'busy' || !rawEvents || !pcsEntries.length}
+              title="Link people on existing Marriage & Engagement events to their PCS profiles"
+              className="min-h-[44px] px-4 rounded-xl border border-slate-300 bg-white text-slate-700 text-sm font-bold hover:bg-slate-50 disabled:opacity-60">
+              {syncMsg === 'busy' ? 'Linking…' : 'Sync / Link Existing Events'}
+            </button>
+            <button type="button" onClick={() => setEditing('new')} className="min-h-[44px] px-4 rounded-xl bg-[#1e3a5f] text-white text-sm font-bold hover:bg-[#16304f]">
+              + Create New Event
+            </button>
+          </div>
         )}
       </div>
+      {syncMsg && syncMsg !== 'busy' && (
+        <p role="status" className={`text-xs font-semibold rounded-lg px-3 py-2 border ${syncMsg.startsWith('!') ? 'bg-red-50 border-red-200 text-red-700' : 'bg-emerald-50 border-emerald-200 text-emerald-700'}`}>
+          {syncMsg.replace(/^!/, '')}
+        </p>
+      )}
 
       <div className="flex flex-wrap gap-2">
         {[{ key: 'all', short: 'All' }, ...CARING_EVENT_TYPES].map((t) => {

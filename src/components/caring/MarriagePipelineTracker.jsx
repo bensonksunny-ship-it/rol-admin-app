@@ -1,0 +1,529 @@
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import {
+  setMarriageStage, setMarriagePipelineFacts, recordMarriageDirectorMeeting, recordMarriagePastoralApproval,
+  requestMarriageCellSignoff, recordMarriageCellSignoffByStaff,
+} from '../../services/firestore'
+import {
+  resolveMarriageStages, currentMarriageStage, marriageStageSummary, marriageStageBlock, marriageRoleBlock,
+  undoableMarriageStage, marriageEventFor, engagementEventFor, LEGAL_ID_TYPES, BOARD_DECISIONS, MARRIAGE_STAGE_COUNT,
+} from '../../utils/marriagePipeline'
+import { marriageSides, marriageFieldValue } from '../../constants/marriageForm'
+import { serialLabel } from '../../constants/caringEvents'
+import { openCaringEventCertificates } from '../../utils/caringEventCertificates'
+import { imageFileToDataUrl } from '../../utils/imageDataUrl'
+
+const fmt = (d) => {
+  const dt = typeof d?.toDate === 'function' ? d.toDate() : d instanceof Date ? d : d ? new Date(d) : null
+  return dt && !isNaN(dt.getTime()) ? dt.toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' }) : ''
+}
+const today = () => new Date().toISOString().slice(0, 10)
+const inp = 'w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300'
+const PRIMARY = 'min-h-[40px] px-4 rounded-xl bg-indigo-600 text-white text-sm font-bold hover:bg-indigo-700 disabled:opacity-50'
+const SECONDARY = 'min-h-[40px] px-4 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50'
+const STATE_STYLE = {
+  done: 'bg-emerald-500 border-emerald-500 text-white',
+  waived: 'bg-amber-400 border-amber-400 text-white',
+  skipped: 'bg-slate-200 border-slate-300 text-slate-500',
+  current: 'bg-amber-50 border-amber-400 text-amber-700',
+  blocked: 'bg-red-50 border-red-400 text-red-700',
+  waiting: 'bg-white border-slate-200 text-slate-400',
+}
+const STATE_LABEL = { done: 'Done', waived: 'Waived', skipped: 'Not applicable', current: 'Current', blocked: 'On hold', waiting: 'Waiting' }
+
+const Field = ({ label, children, hint }) => (
+  <label className="block space-y-1">
+    <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">{label}</span>
+    {children}
+    {hint && <span className="block text-[11px] text-slate-400">{hint}</span>}
+  </label>
+)
+
+/** The applicant's row on the Marriage event (for the certificate's serial). */
+function coupleRow(app, ev) {
+  const rows = ev?.participants || []
+  return rows.find((p) => p.applicationId === app.id)
+    || rows.find((p) => app.pcsEntryId && (p.pcsEntryId === app.pcsEntryId || p.spouse?.pcsEntryId === app.pcsEntryId)) || null
+}
+
+/**
+ * Marriage Lifecycle Pipeline (13 stages) for one marriage application — the
+ * progress line, the current stage's action and a window per stage (click a number).
+ * Used in the office Marriage Application modal (with `facts` from PCS, mirrored onto
+ * the application) and, `compact`, in My Workspace → Marriage Applications rows.
+ *
+ * rights = { canCaring, canDecide, canPastor, canFirstLady }; `by` = who is acting.
+ * cellGroup = { id, cellName, leader, leaderPersonId } for the Cell Leader request.
+ */
+export default function MarriagePipelineTracker({ app, events = [], rights = {}, by = '', facts = null, cellGroup = null, compact = false }) {
+  const [openKey, setOpenKey] = useState(null)
+  const stages = resolveMarriageStages(app, events)
+  const cur = currentMarriageStage(stages)
+  const doneCount = stages.filter((s) => s.finished).length
+
+  // Mirror PCS baptism / membership onto the application (Workspace + other screens
+  // read the application only). Written when out of date, by staff who can write it.
+  const factsSig = facts ? JSON.stringify(facts) : ''
+  const wrote = useRef('')
+  useEffect(() => {
+    if (!facts || !app?.id || !(rights.canCaring || rights.canPastor)) return
+    const stored = app.pipeline?.facts || {}
+    const same = Object.entries(facts).every(([k, v]) => (stored[k] ?? null) === (v ?? null))
+    if (same || wrote.current === app.id + factsSig) return
+    wrote.current = app.id + factsSig
+    setMarriagePipelineFacts(app.id, facts).catch((e) => { console.error('Marriage pipeline facts', e); wrote.current = '' })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app?.id, factsSig, app?.pipeline?.facts])
+
+  const block = cur ? marriageStageBlock(cur, stages, rights) : ''
+  const openStage = stages.find((s) => s.key === openKey) || null
+  return (
+    <div className={compact ? 'space-y-2' : 'space-y-3'}>
+      <div className="flex items-center" role="list" aria-label={`Marriage progress: ${marriageStageSummary(stages)}`}>
+        {stages.map((s, i) => (
+          <div key={s.key} className="flex items-center flex-1 last:flex-none" role="listitem">
+            <button type="button" onClick={() => setOpenKey(s.key)}
+              title={`${s.n}. ${s.label} — ${STATE_LABEL[s.state]}${s.note ? ` · ${s.note}` : ''}`}
+              aria-label={`Stage ${s.n}: ${s.label}, ${STATE_LABEL[s.state]}`}
+              className={`flex-shrink-0 ${compact ? 'w-5 h-5 text-[8px]' : 'w-6 h-6 text-[9px]'} rounded-full flex items-center justify-center font-bold border-2 hover:scale-110 transition-transform ${STATE_STYLE[s.state]}`}>
+              {s.state === 'done' ? '✓' : s.state === 'waived' ? 'W' : s.state === 'skipped' ? '–' : s.n}
+            </button>
+            {i < stages.length - 1 && <span className={`h-0.5 flex-1 mx-px rounded ${s.finished ? 'bg-emerald-400' : 'bg-slate-200'}`} />}
+          </div>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-2 justify-between">
+        <p className={`text-xs font-semibold ${!cur ? 'text-emerald-700' : cur.state === 'blocked' ? 'text-red-700' : 'text-amber-800'}`}>
+          {marriageStageSummary(stages)}{cur?.note && <span className="font-normal text-slate-500"> · {cur.note}</span>}
+        </p>
+        <span className="text-[10px] text-slate-400">{doneCount}/{MARRIAGE_STAGE_COUNT} done</span>
+      </div>
+      {cur && (block
+        ? <p className="text-[11px] text-slate-400">{block}</p>
+        : <button type="button" onClick={() => setOpenKey(cur.key)} className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700">
+            {cur.key === 'baptism' ? 'Baptism / Waiver' : cur.key === 'membership' ? 'Check Membership' : cur.action || 'Open'}
+          </button>)}
+      {!compact && (
+        <ol className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 pt-1">
+          {stages.map((s) => (
+            <li key={s.key}>
+              <button type="button" onClick={() => setOpenKey(s.key)} className="w-full flex items-start gap-2 text-left text-xs rounded-lg px-1.5 py-1 hover:bg-slate-50">
+                <span className={`mt-0.5 shrink-0 ${s.finished ? 'text-emerald-600' : s.state === 'current' ? 'text-amber-600' : s.state === 'blocked' ? 'text-red-600' : 'text-slate-300'}`}>
+                  {s.state === 'done' ? '✓' : s.state === 'waived' ? '⚑' : s.state === 'skipped' ? '–' : '○'}
+                </span>
+                <span className={`min-w-0 ${s.finished || s.state === 'current' ? 'text-slate-800' : 'text-slate-400'}`}>
+                  <b className="font-semibold">{s.n}. {s.label}</b>
+                  {s.note && <span className="text-slate-500"> · {s.note}</span>}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
+      {openStage && (
+        <StageWindow stage={openStage} stages={stages} app={app} events={events} rights={rights} by={by} facts={facts || app.pipeline?.facts || {}}
+          cellGroup={cellGroup} onClose={() => setOpenKey(null)} />
+      )}
+    </div>
+  )
+}
+
+/** One stage's window: what it checks, its record, and (when it's this stage's turn) its form. */
+function StageWindow({ stage, stages, app, events, rights, by, facts, cellGroup, onClose }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [msg, setMsg] = useState('')
+  const rec = stage.rec || {}
+  const [form, setForm] = useState(() => ({ ...initialForm(stage.key, app, rec) }))
+  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }))
+  const sides = marriageSides(app)
+  const ev = marriageEventFor(app, events)
+  const engEv = engagementEventFor(app, events)
+  const isCur = currentMarriageStage(stages)?.key === stage.key
+  const turnBlock = marriageStageBlock(stage, stages, rights)
+  const roleBlock = marriageRoleBlock(stage, rights)
+  const canEdit = isCur && !turnBlock
+  const undoKey = undoableMarriageStage(stages)
+  const canUndo = undoKey === stage.key && !roleBlock
+
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose() }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  const run = async (fn, done = '') => {
+    setBusy(true); setError(''); setMsg('')
+    try { const r = await fn(); setMsg(typeof done === 'function' ? done(r) : done); if (!done) onClose() } catch (e) {
+      console.error('Marriage pipeline', e)
+      setError(e?.code === 'permission-denied' ? 'You do not have permission to save this stage (or the database rules are not deployed yet).' : (e?.message || 'Could not save. Please try again.'))
+    }
+    setBusy(false)
+  }
+  const save = (value, extra) => run(() => setMarriageStage(app.id, stage.key, value, by, extra))
+  const undo = () => {
+    if (!window.confirm(`Undo “${stage.label}”?`)) return
+    if (stage.key === 'pastoralApproval') run(() => recordMarriagePastoralApproval(app, null, by))
+    else if (stage.key === 'directorMeeting') run(() => setMarriageStage(app.id, stage.key, null, by))
+    else save(null)
+  }
+
+  const body = (() => {
+    switch (stage.key) {
+      case 'baptism': return (
+        <div className="space-y-3">
+          <Facts rows={[
+            [sides.find((s) => s.side === 'applicant')?.label || 'Applicant', facts.baptised ? 'Baptised (PCS)' : 'No baptism on PCS'],
+            [sides.find((s) => s.side === 'partner')?.label || 'Partner', !facts.partnerInPcs ? 'Not on PCS — baptism proof checked at Verification' : facts.partnerBaptised ? 'Baptised (PCS)' : 'No baptism on PCS'],
+          ]} />
+          {stage.state === 'waived' && <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">Baptism requirement waived{rec.reason ? `: ${rec.reason}` : ''}{rec.by ? ` — by ${rec.by}` : ''}{rec.completedAt ? `, ${fmt(rec.completedAt)}` : ''}.</p>}
+          {canEdit && stage.state !== 'done' && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3 space-y-2">
+              <p className="text-xs font-bold text-amber-900">Waive Off Baptism Requirement</p>
+              <textarea rows={2} value={form.reason} onChange={(e) => set('reason', e.target.value)} placeholder="Brief reason for the waiver (required)" className={`${inp} resize-none`} />
+              <button type="button" disabled={busy || !form.reason.trim()} onClick={() => save({ status: 'waived', reason: form.reason.trim() })} className={PRIMARY}>Waive Baptism Requirement</button>
+            </div>
+          )}
+          {!canEdit && stage.state !== 'done' && stage.state !== 'waived' && <p className="text-xs text-slate-500">Record the baptism on the PCS profile and this completes automatically.</p>}
+        </div>
+      )
+      case 'membership': return (
+        <div className="space-y-3">
+          <Facts rows={[
+            [sides.find((s) => s.side === 'applicant')?.label || 'Applicant', facts.member ? 'Active member (PCS)' : 'Not a member on PCS'],
+            ...(facts.partnerInPcs ? [[sides.find((s) => s.side === 'partner')?.label || 'Partner', facts.partnerMember ? 'Active member (PCS)' : 'Not a member on PCS']] : []),
+          ]} />
+          {stage.state !== 'done' && <p className="text-xs text-slate-500">Not a member yet? Start <b>Initiate Membership Process</b> on the PCS profile — this completes when the membership is recorded.</p>}
+          {canEdit && stage.state !== 'done' && (
+            <div className="rounded-xl border border-slate-200 p-3 space-y-2">
+              <Field label="Verified by Caring (e.g. member of a partner church)">
+                <input value={form.note} onChange={(e) => set('note', e.target.value)} placeholder="How membership was verified" className={inp} />
+              </Field>
+              <button type="button" disabled={busy || !form.note.trim()} onClick={() => save({ note: form.note.trim() })} className={PRIMARY}>Mark Membership Verified</button>
+            </div>
+          )}
+        </div>
+      )
+      case 'application': return (
+        <Facts rows={[
+          ['Marriage event', ev ? [ev.batchCode, fmt(ev.date)].filter(Boolean).join(' · ') || 'Linked' : 'Not linked — add the couple in Caring → Events'],
+          ['Form', app.status === 'pending' ? 'Link sent — not submitted yet' : `Submitted ${fmt(app.submittedAt)}`],
+          ['Suggested changes', `${(app.changeRequests || []).filter((r) => r.status === 'pending').length} pending review`],
+          ...sides.map((s) => [`${s.label} (Official Name)`, s.name]),
+        ]} />
+      )
+      case 'verification': return (
+        <div className="space-y-3">
+          {sides.map((s) => (
+            <div key={s.side} className="rounded-xl border border-slate-200 p-3 space-y-2">
+              <p className="text-xs font-extrabold uppercase tracking-wider text-slate-600">{s.label} — {s.name}</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <Field label="Legal ID">
+                  <select disabled={!canEdit} value={form[`${s.side}IdType`]} onChange={(e) => set(`${s.side}IdType`, e.target.value)} className={inp}>
+                    <option value="">Select…</option>{LEGAL_ID_TYPES.map((t) => <option key={t}>{t}</option>)}
+                  </select>
+                </Field>
+                <Field label="Baptism proof">
+                  <select disabled={!canEdit} value={form[`${s.side}Baptism`]} onChange={(e) => set(`${s.side}Baptism`, e.target.value)} className={inp}>
+                    <option value="">Select…</option>
+                    {['Baptism Certificate', 'Baptism Declaration', 'PCS baptism record', ...(stages[0].state === 'waived' ? ['Baptism Waiver (Stage 1)'] : [])].map((t) => <option key={t}>{t}</option>)}
+                  </select>
+                </Field>
+              </div>
+              <label className="flex items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox" disabled={!canEdit} checked={!!form[`${s.side}IdOk`]} onChange={(e) => set(`${s.side}IdOk`, e.target.checked)} className="w-4 h-4 accent-indigo-600" />
+                Legal ID seen &amp; verified
+              </label>
+              <label className="flex items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox" disabled={!canEdit} checked={!!form[`${s.side}BaptismOk`]} onChange={(e) => set(`${s.side}BaptismOk`, e.target.checked)} className="w-4 h-4 accent-indigo-600" />
+                Baptism proof verified
+              </label>
+            </div>
+          ))}
+          <div className="rounded-xl border border-slate-200 p-3 space-y-2">
+            <p className="text-xs font-extrabold uppercase tracking-wider text-slate-600">Membership Verification</p>
+            <Field label="Checked against">
+              <select disabled={!canEdit} value={form.membershipProof} onChange={(e) => set('membershipProof', e.target.value)} className={inp}>
+                <option value="">Select…</option>{['PCS active membership', 'Membership card', 'Membership verified at Stage 2'].map((t) => <option key={t}>{t}</option>)}
+              </select>
+            </Field>
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input type="checkbox" disabled={!canEdit} checked={!!form.membershipOk} onChange={(e) => set('membershipOk', e.target.checked)} className="w-4 h-4 accent-indigo-600" />
+              Membership verified
+            </label>
+          </div>
+          <Attachments app={app} sides={sides} />
+          {canEdit && (() => {
+            const missing = [
+              ...sides.flatMap((s) => [
+                !form[`${s.side}IdType`] || !form[`${s.side}IdOk`] ? `${s.label}'s Legal ID` : '',
+                !form[`${s.side}Baptism`] || !form[`${s.side}BaptismOk`] ? `${s.label}'s baptism proof` : '',
+              ]),
+              !form.membershipProof || !form.membershipOk ? 'Membership' : '',
+            ].filter(Boolean)
+            return <>
+              {missing.length > 0 && <p className="text-[11px] text-amber-700">Still to verify: {missing.join(', ')}</p>}
+              <button type="button" disabled={busy || missing.length > 0} onClick={() => save({ ...pick(form, VERIFY_KEYS) })} className={PRIMARY}>Mark Verified</button>
+            </>
+          })()}
+        </div>
+      )
+      case 'directorMeeting': return (
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <Field label="Meeting date"><input type="date" disabled={!canEdit} value={form.date} onChange={(e) => set('date', e.target.value)} className={inp} /></Field>
+            <Field label="Caring Director"><input disabled={!canEdit} value={form.director} onChange={(e) => set('director', e.target.value)} className={inp} /></Field>
+          </div>
+          <div className="rounded-xl border border-violet-200 bg-violet-50/50 p-3 space-y-2">
+            <p className="text-xs font-extrabold uppercase tracking-wider text-violet-800">Agenda (required): Schedule Premarital Counselling</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <Field label="Premarital Counsellor"><input disabled={!canEdit} value={form.counsellorName} onChange={(e) => set('counsellorName', e.target.value)} className={inp} /></Field>
+              <Field label="Counselling Centre"><input disabled={!canEdit} value={form.counsellingCentre} onChange={(e) => set('counsellingCentre', e.target.value)} className={inp} /></Field>
+            </div>
+            <Field label="Counselling schedule / dates" hint="e.g. 4 sessions: 12, 19, 26 Jan & 2 Feb, 7 pm">
+              <input disabled={!canEdit} value={form.counsellingSchedule} onChange={(e) => set('counsellingSchedule', e.target.value)} className={inp} />
+            </Field>
+            <p className="text-[11px] text-violet-700">Saved onto the application form (counsellor &amp; centre).</p>
+          </div>
+          <Field label="Meeting notes"><textarea rows={3} disabled={!canEdit} value={form.notes} onChange={(e) => set('notes', e.target.value)} className={`${inp} resize-none`} /></Field>
+          {canEdit && (() => {
+            const agendaOk = form.counsellorName.trim() && form.counsellingCentre.trim() && form.counsellingSchedule.trim()
+            const rec2 = pick(form, ['date', 'director', 'counsellorName', 'counsellingCentre', 'counsellingSchedule', 'notes'])
+            return <div className="flex flex-wrap gap-2">
+              <button type="button" disabled={busy || !form.date} onClick={() => save({ ...rec2, status: 'scheduled' })} className={SECONDARY}>Save as scheduled</button>
+              <button type="button" disabled={busy || !form.date || !agendaOk} onClick={() => run(() => recordMarriageDirectorMeeting(app, rec2, by))} className={PRIMARY}>Meeting held · Counselling scheduled</button>
+              {!agendaOk && <p className="w-full text-[11px] text-amber-700">Fill the counsellor, centre and schedule to complete this meeting.</p>}
+            </div>
+          })()}
+        </div>
+      )
+      case 'cellLeaderSigning': {
+        const endorse = app.cellLeaderEndorsement || {}
+        const req = app.cellLeaderRequest || {}
+        const cellName = marriageFieldValue(app, 'cellName') || cellGroup?.cellName || ''
+        const leader = marriageFieldValue(app, 'cellLeaderName') || cellGroup?.leader || ''
+        return (
+          <div className="space-y-3">
+            <Facts rows={[['Cell', cellName || '—'], ['Cell Leader', leader || '—'],
+              ['Request', req.status ? `${req.status}${req.recipientName ? ` · ${req.recipientName}` : ''}${req.requestedAt ? ` · ${fmt(req.requestedAt)}` : ''}` : 'Not sent']]} />
+            {endorse.status === 'endorsed' && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800 space-y-1">
+                <p className="font-bold">✓ {endorse.method === 'digital' ? 'Signed digitally' : 'Physical signature recorded'}{endorse.leaderName ? ` by ${endorse.leaderName}` : ''} · {fmt(endorse.at)}</p>
+                {endorse.notes && <p className="text-xs">{endorse.notes}</p>}
+                {endorse.recordedBy && <p className="text-xs text-emerald-700">Recorded by {endorse.recordedBy}</p>}
+                {(endorse.signatureDataUrl || endorse.signedPageDataUrl) && <img src={endorse.signatureDataUrl || endorse.signedPageDataUrl} alt="Cell Leader signature" className="max-h-24 bg-white border border-emerald-200 rounded" />}
+                {!roleBlock && <button type="button" disabled={busy} onClick={() => { if (window.confirm('Clear the Cell Leader signature?')) run(() => recordMarriageCellSignoffByStaff(app, { endorsed: false, by })) }} className="text-xs font-bold text-red-600 hover:underline">Clear signature</button>}
+              </div>
+            )}
+            {canEdit && endorse.status !== 'endorsed' && <>
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 space-y-2">
+                <p className="text-xs font-bold text-indigo-900">Digital signature</p>
+                <p className="text-[11px] text-slate-600">Sends a request to the Cell Leader's My Workspace; they sign there.</p>
+                <button type="button" disabled={busy || !leader} onClick={() => run(() => requestMarriageCellSignoff(app, {
+                  coupleName: sides.map((s) => s.name).filter(Boolean).join(' & '), cellName,
+                  cellGroup: cellGroup?.id || app.prefill?.cellGroupId ? { id: cellGroup?.id || app.prefill?.cellGroupId, cellId: cellGroup?.cellId || '', cellName } : null,
+                  cellLeaderName: leader, leaderPersonId: cellGroup?.leaderPersonId || app.prefill?.cellLeaderPersonId || '', by,
+                }), ({ account }) => (account ? `Sent to ${leader}'s My Workspace.` : `Saved, but ${leader} has no app account we could match — ask them directly, or record the physical signature below.`))}
+                  className={PRIMARY}>{req.status === 'Requested' ? 'Re-send to Cell Leader' : 'Send to Cell Leader'}</button>
+              </div>
+              <div className="rounded-xl border border-slate-200 p-3 space-y-2">
+                <p className="text-xs font-bold text-slate-800">Physical signature on the printed form</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <Field label="Signed by"><input value={form.leaderName} onChange={(e) => set('leaderName', e.target.value)} placeholder={leader} className={inp} /></Field>
+                  <Field label="Signed on"><input type="date" value={form.signedOn} onChange={(e) => set('signedOn', e.target.value)} className={inp} /></Field>
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-indigo-700 cursor-pointer">
+                  {form.image ? 'Replace photo of signed page' : 'Attach photo of signed page (optional)'}
+                  <input type="file" accept="image/*" className="hidden" onChange={async (e) => {
+                    const file = e.target.files?.[0]; if (!file) return
+                    try { set('image', await imageFileToDataUrl(file, 1000, 0.6)) } catch { setError('Could not read that image.') }
+                  }} />
+                </label>
+                {form.image && <img src={form.image} alt="" className="max-h-24 border border-slate-200 rounded" />}
+                <button type="button" disabled={busy} onClick={() => run(() => recordMarriageCellSignoffByStaff(app, {
+                  leaderName: form.leaderName.trim() || leader, signedOn: form.signedOn, imageDataUrl: form.image, by,
+                }))} className={SECONDARY}>Record physical signature</button>
+              </div>
+            </>}
+          </div>
+        )
+      }
+      case 'boardApproval': return (
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <Field label="Decision">
+              <select disabled={!canEdit} value={form.decision} onChange={(e) => set('decision', e.target.value)} className={inp}>
+                <option value="">Select…</option>{BOARD_DECISIONS.map((d) => <option key={d}>{d}</option>)}
+              </select>
+            </Field>
+            <Field label="Board meeting date"><input type="date" disabled={!canEdit} value={form.date} onChange={(e) => set('date', e.target.value)} className={inp} /></Field>
+          </div>
+          <Field label="Remarks"><textarea rows={3} disabled={!canEdit} value={form.remarks} onChange={(e) => set('remarks', e.target.value)} className={`${inp} resize-none`} /></Field>
+          {canEdit && <button type="button" disabled={busy || !form.decision || !form.date || (form.decision === 'Deferred' && !form.remarks.trim())}
+            onClick={() => save({ ...pick(form, ['decision', 'date', 'remarks']), status: form.decision === 'Approved' ? 'completed' : 'deferred' })}
+            className={PRIMARY}>Save Board Decision</button>}
+          {canEdit && form.decision === 'Deferred' && <p className="text-[11px] text-amber-700">Deferred keeps the pipeline on this stage; add remarks on what's needed.</p>}
+        </div>
+      )
+      case 'firstLadyMeeting': return (
+        <div className="space-y-3">
+          <Field label="Meet-up date"><input type="date" disabled={!canEdit} value={form.date} onChange={(e) => set('date', e.target.value)} className={inp} /></Field>
+          <Field label="Notes"><textarea rows={3} disabled={!canEdit} value={form.notes} onChange={(e) => set('notes', e.target.value)} className={`${inp} resize-none`} /></Field>
+          {canEdit && <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={busy || !form.date} onClick={() => save({ ...pick(form, ['date', 'notes']), status: 'scheduled' })} className={SECONDARY}>Save as scheduled</button>
+            <button type="button" disabled={busy || !form.date} onClick={() => save(pick(form, ['date', 'notes']))} className={PRIMARY}>Mark Meet-up Completed</button>
+          </div>}
+        </div>
+      )
+      case 'pastoralApproval': return (
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <Field label="Approved by"><input disabled={!canEdit} value={form.approvedBy} onChange={(e) => set('approvedBy', e.target.value)} className={inp} /></Field>
+            <Field label="Date"><input type="date" disabled={!canEdit} value={form.date} onChange={(e) => set('date', e.target.value)} className={inp} /></Field>
+          </div>
+          <Field label="Remarks"><textarea rows={2} disabled={!canEdit} value={form.remarks} onChange={(e) => set('remarks', e.target.value)} className={`${inp} resize-none`} /></Field>
+          {canEdit && <button type="button" disabled={busy || !form.approvedBy.trim()} onClick={() => run(() => recordMarriagePastoralApproval(app, pick(form, ['approvedBy', 'date', 'remarks']), by))} className={PRIMARY}>Give Pastoral Approval</button>}
+        </div>
+      )
+      case 'engagement': return (
+        <Facts rows={engEv ? [
+          ['Engagement event', engEv.batchCode || 'Linked'], ['Date', fmt(engEv.date) || 'To be fixed'], ['Venue', engEv.venue || '—'],
+          ['Status', engEv.status === 'completed' ? 'Completed' : 'Scheduled'],
+        ] : [['Engagement', marriageFieldValue(app, 'preferredEngagementDate')
+          ? `Preferred ${fmt(marriageFieldValue(app, 'preferredEngagementDate'))} — create a Marriage Engagement event in Caring → Events`
+          : 'Not applicable — no engagement event or preferred date']]} />
+      )
+      case 'banns': return (
+        <div className="space-y-3">
+          <p className="text-xs text-slate-500">Banns of marriage for <b>{sides.map((s) => s.name).filter(Boolean).join(' & ')}</b> (Official Names).</p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {['1st', '2nd', '3rd'].map((label, i) => (
+              <Field key={label} label={`${label} Sunday`}>
+                <input type="date" disabled={!canEdit} value={form.sundays[i] || ''} onChange={(e) => set('sundays', form.sundays.map((d, j) => (j === i ? e.target.value : d)))} className={inp} />
+              </Field>
+            ))}
+          </div>
+          <label className="flex items-center gap-2 text-sm text-slate-700">
+            <input type="checkbox" disabled={!canEdit} checked={!!form.cleared} onChange={(e) => set('cleared', e.target.checked)} className="w-4 h-4 accent-indigo-600" />
+            Banns cleared — no objections raised
+          </label>
+          <Field label="Notes"><input disabled={!canEdit} value={form.notes} onChange={(e) => set('notes', e.target.value)} className={inp} /></Field>
+          {canEdit && <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={busy || !form.sundays.some(Boolean)} onClick={() => save({ ...pick(form, ['sundays', 'cleared', 'notes']), status: 'scheduled' })} className={SECONDARY}>Save progress</button>
+            <button type="button" disabled={busy || form.sundays.filter(Boolean).length < 3 || !form.cleared} onClick={() => save(pick(form, ['sundays', 'cleared', 'notes']))} className={PRIMARY}>Banns Cleared</button>
+          </div>}
+        </div>
+      )
+      case 'marriage': return (
+        <Facts rows={ev ? [
+          ['Marriage event', ev.batchCode || 'Linked'], ['Solemnization date', fmt(ev.date) || 'To be fixed'], ['Venue', ev.venue || '—'],
+          ['Officiating pastor', ev.officiant || '—'], ['Status', ev.status === 'completed' ? 'Completed' : 'Scheduled'],
+        ] : [['Marriage event', 'Not linked — add the couple in Caring → Events']]} />
+      )
+      case 'certificate': {
+        const row = coupleRow(app, ev)
+        const certNo = form.certificateNo || [ev?.batchCode, row?.serialNo ? serialLabel(row.serialNo) : ''].filter(Boolean).join('-')
+        return (
+          <div className="space-y-3">
+            <Facts rows={[['Couple (Official Names)', sides.map((s) => s.name).filter(Boolean).join(' & ')],
+              ['Solemnized', [fmt(ev?.date), ev?.venue].filter(Boolean).join(' · ') || '—'], ['Officiating pastor', ev?.officiant || '—'],
+              ['Event / serial', [ev?.batchCode, row?.serialNo ? serialLabel(row.serialNo) : ''].filter(Boolean).join(' · ') || '—']]} />
+            <button type="button" disabled={!ev || !row} onClick={() => openCaringEventCertificates(ev, [row])} className={SECONDARY}>
+              Generate Marriage Certificate (print / PDF)
+            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <Field label="Certificate No."><input disabled={!canEdit} value={form.certificateNo} placeholder={certNo} onChange={(e) => set('certificateNo', e.target.value)} className={inp} /></Field>
+              <Field label="Issue date"><input type="date" disabled={!canEdit} value={form.issuedAt} onChange={(e) => set('issuedAt', e.target.value)} className={inp} /></Field>
+              <Field label="Handed over to"><input disabled={!canEdit} value={form.handedTo} onChange={(e) => set('handedTo', e.target.value)} className={inp} /></Field>
+            </div>
+            {canEdit && <button type="button" disabled={busy || !form.issuedAt} onClick={() => save({ certificateNo: form.certificateNo.trim() || certNo, issuedAt: form.issuedAt, handedTo: form.handedTo.trim() })} className={PRIMARY}>Record Certificate Issued</button>}
+          </div>
+        )
+      }
+      default: return null
+    }
+  })()
+
+  return createPortal(
+    <div className="fixed inset-0 z-[95] bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
+      <div className="w-full sm:max-w-xl max-h-[90vh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="sticky top-0 bg-[#1e3a5f] text-white px-5 py-3 flex items-center gap-3">
+          <span className="w-7 h-7 rounded-full bg-white/15 flex items-center justify-center text-xs font-black">{stage.n}</span>
+          <div className="flex-1 min-w-0">
+            <p className="font-bold truncate">{stage.label}</p>
+            <p className="text-[11px] text-blue-100 truncate">{STATE_LABEL[stage.state]}{stage.note ? ` · ${stage.note}` : ''}</p>
+          </div>
+          <button type="button" onClick={onClose} className="px-2 py-1 rounded-lg text-white/80 hover:bg-white/15 text-sm font-bold" aria-label="Close">✕</button>
+        </div>
+        <div className="p-5 space-y-3">
+          <p className="text-xs text-slate-500">{stage.detail}</p>
+          {body}
+          {!isCur && !stage.finished && <p className="text-[11px] text-slate-400">{turnBlock}</p>}
+          {isCur && turnBlock && <p className="text-[11px] text-slate-400">{turnBlock}</p>}
+          {msg && <p className="text-xs font-semibold text-emerald-700">{msg}</p>}
+          {error && <p className="text-xs font-semibold text-red-600">{error}</p>}
+          {canUndo && <button type="button" disabled={busy} onClick={undo} className="text-xs font-semibold text-slate-500 hover:text-red-600">Undo this stage</button>}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  )
+}
+
+const VERIFY_KEYS = ['applicantIdType', 'applicantIdOk', 'applicantBaptism', 'applicantBaptismOk', 'partnerIdType', 'partnerIdOk', 'partnerBaptism', 'partnerBaptismOk', 'membershipProof', 'membershipOk']
+const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k] ?? '']))
+
+function initialForm(key, app, rec) {
+  const ans = (k) => marriageFieldValue(app, k)
+  switch (key) {
+    case 'baptism': return { reason: rec.reason || '' }
+    case 'membership': return { note: rec.note || '' }
+    case 'verification': return Object.fromEntries(VERIFY_KEYS.map((k) => [k, rec[k] ?? (k.endsWith('Ok') ? false : '')]))
+    case 'directorMeeting': return {
+      date: rec.date || '', director: rec.director || '', notes: rec.notes || '',
+      counsellorName: rec.counsellorName || ans('counsellorName') || '', counsellingCentre: rec.counsellingCentre || ans('counsellingCentre') || '',
+      counsellingSchedule: rec.counsellingSchedule || ans('counsellingSchedule') || '',
+    }
+    case 'cellLeaderSigning': return { leaderName: '', signedOn: today(), image: '' }
+    case 'boardApproval': return { decision: rec.decision || '', date: rec.date || today(), remarks: rec.remarks || '' }
+    case 'firstLadyMeeting': return { date: rec.date || '', notes: rec.notes || '' }
+    case 'pastoralApproval': return { approvedBy: rec.approvedBy || '', date: rec.date || today(), remarks: rec.remarks || '' }
+    case 'banns': return { sundays: [0, 1, 2].map((i) => rec.sundays?.[i] || ''), cleared: !!rec.cleared, notes: rec.notes || '' }
+    case 'certificate': return { certificateNo: rec.certificateNo || '', issuedAt: rec.issuedAt || today(), handedTo: rec.handedTo || '' }
+    default: return {}
+  }
+}
+
+function Facts({ rows }) {
+  return (
+    <dl className="rounded-xl border border-slate-200 divide-y divide-slate-100">
+      {rows.map(([k, v]) => (
+        <div key={k} className="flex gap-3 px-3 py-2 text-sm">
+          <dt className="w-40 shrink-0 text-[11px] font-bold uppercase tracking-wider text-slate-400 pt-0.5">{k}</dt>
+          <dd className="min-w-0 text-slate-800 break-words">{v || '—'}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+/** Documents the applicant attached on the form (copies). */
+function Attachments({ app, sides }) {
+  const docs = app.applicant?.documents || {}
+  const list = [
+    ['identityCard', 'Identity card'], ['membershipCard', 'Membership card'],
+    ['baptismBride', `Baptism certificate — ${sides.find((s) => s.role === 'bride')?.label || 'Bride'}`],
+    ['baptismGroom', `Baptism certificate — ${sides.find((s) => s.role === 'groom')?.label || 'Groom'}`],
+  ].filter(([k]) => docs[k])
+  if (!list.length) return <p className="text-[11px] text-slate-400">No documents attached on the form — check the copies brought to the office.</p>
+  return (
+    <div className="flex flex-wrap gap-3">
+      {list.map(([k, label]) => (
+        <a key={k} href={docs[k]} download={`${k}.jpg`} className="w-24 text-center text-[10px] font-semibold text-slate-600 hover:text-indigo-700">
+          <img src={docs[k]} alt="" className="w-24 h-20 object-cover rounded-lg border border-slate-200" />
+          {label}
+        </a>
+      ))}
+    </div>
+  )
+}

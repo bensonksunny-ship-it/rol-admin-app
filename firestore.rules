@@ -919,7 +919,19 @@ service cloud.firestore {
             && request.resource.data.status == 'submitted'
             && request.resource.data.declarationAccepted == true
             && request.resource.data.diff(resource.data).affectedKeys()
-                 .hasOnly(['applicant', 'photoDataUrl', 'signatureDataUrl', 'declarationAccepted', 'status', 'submittedAt', 'changeRequests']));
+                 .hasOnly(['applicant', 'photoDataUrl', 'signatureDataUrl', 'declarationAccepted', 'status', 'submittedAt', 'changeRequests']))
+        // Marriage pipeline Stage 6: the Cell Leader the request was sent to signs it.
+        || (isNotificationRecipient(resource.data.get('cellLeaderRequest', {}))
+            && resource.data.cellLeaderRequest.get('status', '') == 'Requested'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cellLeaderEndorsement', 'cellLeaderRequest'])
+            && request.resource.data.cellLeaderRequest.status == 'Completed'
+            && request.resource.data.cellLeaderEndorsement.status == 'endorsed');
+      // Marriage pipeline: Senior Pastor (Pastoral Approval, Board decision) and First
+      // Lady (her meet-up) record stages; Pastoral Approval also sets the decision.
+      allow update: if isSignedIn()
+        && (getUserRole() == 'Senior Pastor' || canAccessDept('First Lady'))
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pipeline', 'status', 'decidedBy', 'decidedAt'])
+        && request.resource.data.status in ['submitted', 'info_requested', 'approved'];
       // Marriage Applications ribbon → Withhold / Continue (only the withheld fields)
       // and Cancel: Senior Pastor, First Lady, SP Office (Caring + Founder above).
       allow update: if isSignedIn()

@@ -4,12 +4,14 @@ import { getMarriageApplicationByToken, submitMarriageApplication } from '../ser
 import { applicationHasCell, APPLICATION_LOCKED_TITLE, APPLICATION_LOCKED_TEXT } from '../utils/applicationCellGuard'
 import {
   MARRIAGE_CHURCH_NAME, MARRIAGE_FORM_TITLE, MARRIAGE_INTRO_POINTS, MARRIAGE_DECLARATION_TEXT,
-  MARRIAGE_APPLICANT_FIELDS, MARRIAGE_PARTNER_FIELDS, MARRIAGE_WEDDING_FIELDS, hasValue,
+  MARRIAGE_APPLICANT_EXTRA_FIELDS, MARRIAGE_WEDDING_FIELDS, MARRIAGE_CELL_FIELDS, MARRIAGE_DOCUMENTS,
+  MARRIAGE_DOCUMENTS_NOTE, MARRIAGE_FORM_APPLICANT_RELATIONS, MARRIAGE_PERM_ADDRESS_LABEL,
+  marriagePersonFields, marriagePersonKey, marriageAgeFrom, hasValue,
 } from '../constants/marriageForm'
 import { imageFileToDataUrl } from '../utils/imageDataUrl'
 import SignaturePad from '../components/SignaturePad'
 import FamilyDetailsSection from '../components/FamilyDetailsSection'
-import { LEGAL_NAME_KEYS, legalNamePayload, splitName } from '../utils/legalName'
+import { legalNamePayload, splitName } from '../utils/legalName'
 import { coupleNameFields, hasCoupleNames } from '../utils/marriageCouple'
 import SuggestChangeSheet from '../components/SuggestChangeSheet'
 import { initialFamilyState, familyPayload } from '../utils/familyDetails'
@@ -21,20 +23,30 @@ const fmtDate = (d) => {
   return isNaN(dt.getTime()) ? String(d) : dt.toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })
 }
 
-// Everything is stored inside one Firestore doc (1 MB cap).
+// Everything is stored inside one Firestore doc (1 MB cap): photo + signature + documents.
 const MAX_TOTAL_CHARS = 850_000
 
-// Public, signed-out page opened from the PCS marriage QR code: the applicant's
-// own details pre-filled from PCS (locked ✓ when known), then the partner, the
-// wedding request, any children, the declaration and a signature.
+// Each side's fields on the official form (Bride / Groom): the applicant's side also
+// keeps gender / marital status / email from PCS.
+const SIDE_FIELDS = {
+  applicant: [...MARRIAGE_APPLICANT_EXTRA_FIELDS, ...marriagePersonFields('applicant')],
+  partner: marriagePersonFields('partner'),
+}
+const CELL_KEYS = MARRIAGE_CELL_FIELDS.map((f) => f.key)
+
+// Public, signed-out page opened from the PCS marriage QR code — the church's official
+// Marriage Application Form. Pre-filled values (PCS for the applicant, PCS for a partner
+// who is on PCS, the linked Marriage event, the PCS cell) are locked with "Suggest
+// Change"; everything else is asked.
 export default function MarriageApply() {
   const [params] = useSearchParams()
   const token = params.get('token') || ''
   const [app, setApp] = useState(null)
-  const [state, setState] = useState('loading') // loading | ready | locked | notFound | submitted
+  const [state, setState] = useState('loading') // loading | ready | locked | notReady | notFound | submitted
   const [answers, setAnswers] = useState({})
   const [photo, setPhoto] = useState('')
   const [signature, setSignature] = useState('')
+  const [docs, setDocs] = useState({})
   const [agreed, setAgreed] = useState(false)
   // "Suggest Change" requests on locked / pre-filled details (Pending Caring Review).
   const [changes, setChanges] = useState([])
@@ -52,6 +64,7 @@ export default function MarriageApply() {
         setApp(a)
         setPhoto(a.photoDataUrl || '')
         setFamily(initialFamilyState(a.prefill))
+        setAnswers({ formApplicantRelation: 'Self', preferredEngagementDate: a.prefill?.preferredEngagementDate || '' })
         // Opened only once the couple is on a Marriage event (the office stamps both
         // names on the link); older links wait until the office reopens them.
         setState(a.status !== 'pending' ? 'submitted' : !applicationHasCell(a) ? 'locked' : !hasCoupleNames(a.prefill) ? 'notReady' : 'ready')
@@ -60,15 +73,41 @@ export default function MarriageApply() {
       .catch(() => setState('notFound'))
   }, [token])
 
-  const locked = (key) => hasValue(app?.prefill?.[key])
-  const applicantFields = MARRIAGE_APPLICANT_FIELDS.filter((f) => !LEGAL_NAME_KEYS.includes(f.key))
-  const askFields = [...applicantFields.filter((f) => !locked(f.key)), ...MARRIAGE_PARTNER_FIELDS, ...MARRIAGE_WEDDING_FIELDS]
-  const knownFields = applicantFields.filter((f) => locked(f.key))
-  const missingRequired = askFields.filter((f) => f.required && !hasValue(answers[f.key]))
+  const pre = app?.prefill || {}
+  const partnerInPcs = hasValue(pre.partnerInPcs)
+  // Locked = pre-filled: the applicant's side from PCS, the partner's only when the
+  // partner is on PCS, the wedding date / place / church / pastor from the Marriage
+  // event, the cell from PCS. Age and the counselling / notes answers are always asked.
+  const isLocked = (f, side = '') => {
+    if (f.age || !hasValue(pre[f.key])) return false
+    if (side === 'partner') return partnerInPcs
+    if (side === 'applicant') return true
+    return !!f.event || CELL_KEYS.includes(f.key)
+  }
+  const sideAsk = (side) => SIDE_FIELDS[side].filter((f) => !isLocked(f, side))
+  const askFields = [
+    ...sideAsk('applicant'), ...sideAsk('partner'),
+    ...MARRIAGE_WEDDING_FIELDS.filter((f) => !isLocked(f)), ...MARRIAGE_CELL_FIELDS.filter((f) => !isLocked(f)),
+  ].filter((f) => !f.age)
+  const relation = answers.formApplicantRelation || 'Self'
+  const missingRequired = [
+    ...askFields.filter((f) => f.required && !hasValue(answers[f.key])).map((f) => f.label),
+    ...(relation !== 'Self' && !hasValue(answers.formApplicantName) ? ['Name of the Applicant'] : []),
+  ]
   // Both names are locked: they come from the Marriage event + PCS (Official Names).
-  const nameFields = coupleNameFields(app?.prefill)
+  const nameFields = coupleNameFields(pre)
   const fullName = String(nameFields.find((f) => f.side === 'applicant')?.value || '').trim()
   const partnerName = String(nameFields.find((f) => f.side === 'partner')?.value || '').trim()
+  const sideTitle = (f) => f.label.replace(/\s*\(Official Name\)\s*$/, '')
+  const roleLabel = (role) => {
+    if (pre.applicantRole) return role === 'bride' ? 'Bride' : 'Groom'
+    return role === 'bride' ? 'Applicant' : 'Partner'
+  }
+  const docLabel = (d) => (d.role ? `${d.label} — ${roleLabel(d.role)}` : d.label)
+  // Age: typed (override), else worked out from the date of birth shown on the form.
+  const valueOf = (key) => (hasValue(answers[key]) ? answers[key] : pre[key] || '')
+  const computedAge = (side) => marriageAgeFrom(valueOf(marriagePersonKey(side, 'dob')))
+
   const changeFor = (field) => changes.find((c) => c.field === field)
   const saveSuggestion = ({ suggested, note }) => {
     const f = suggestFor
@@ -80,18 +119,24 @@ export default function MarriageApply() {
     setSuggestFor(null)
   }
   const setAnswer = (key, v) => setAnswers((a) => ({ ...a, [key]: v }))
+  const totalChars = () => (photo?.length || 0) + (signature?.length || 0) + Object.values(docs).reduce((n, v) => n + (v?.length || 0), 0)
 
   const submit = async () => {
     setError('')
     if (!fullName || !partnerName) { setError('This application is not ready yet. Please contact the church office.'); return }
-    if (missingRequired.length) { setError(`Please fill: ${missingRequired.map((f) => f.label).join(', ')}`); return }
+    if (missingRequired.length) { setError(`Please fill: ${missingRequired.join(', ')}`); return }
     if (!agreed) { setError('Please tick the declaration.'); return }
     if (!signature) { setError('Please sign, or upload a signature image.'); return }
-    if ((photo?.length || 0) + (signature?.length || 0) > MAX_TOTAL_CHARS) { setError('The photo or signature image is too large. Please use a smaller image.'); return }
+    if (totalChars() > MAX_TOTAL_CHARS) { setError('The photo, signature or document images are too large together. Please remove one or use smaller images.'); return }
     setSubmitting(true)
     try {
-      // Only the applicant's own answers are sent; pre-filled PCS values stay as they are.
+      // Only the applicant's own answers are sent; pre-filled values stay as they are.
       const applicant = Object.fromEntries(askFields.filter((f) => hasValue(answers[f.key])).map((f) => [f.key, String(answers[f.key]).trim()]))
+      for (const side of ['applicant', 'partner']) {
+        const k = marriagePersonKey(side, 'age')
+        const age = String(answers[k] ?? '').trim() || computedAge(side)
+        if (age) applicant[k] = age
+      }
       // Names as locked on the link; a suggested correction waits for Caring.
       const myField = nameFields.find((f) => f.side === 'applicant')?.key
       const partnerField = nameFields.find((f) => f.side === 'partner')?.key
@@ -100,6 +145,10 @@ export default function MarriageApply() {
       Object.assign(applicant, {
         partnerFirstName: p.firstName, partnerMiddleName: p.middleName, partnerLastName: p.lastName,
         partnerLegalFullName: p.legalFullName, partnerNameConfirmed: !changeFor(partnerField),
+        // Who filled in the form (Self → the applicant's Official Name).
+        formApplicantRelation: relation,
+        formApplicantName: relation === 'Self' ? fullName : String(answers.formApplicantName || '').trim(),
+        documents: docs,
         // Children only — the partner becomes the spouse once the wedding is recorded.
         family: familyPayload(family, { includeSpouse: false }),
       })
@@ -115,7 +164,7 @@ export default function MarriageApply() {
 
   const shell = (children) => (
     <div className="min-h-screen bg-slate-100 py-6 px-4">
-      <div className="max-w-[640px] mx-auto bg-white rounded-2xl shadow-lg border border-slate-200 overflow-hidden">{children}</div>
+      <div className="max-w-[720px] mx-auto bg-white rounded-2xl shadow-lg border border-slate-200 overflow-hidden">{children}</div>
     </div>
   )
 
@@ -141,7 +190,7 @@ export default function MarriageApply() {
     </div>
   )
 
-  const input = (f) => {
+  const input = (f, { placeholder } = {}) => {
     const needs = f.required && !hasValue(answers[f.key])
     const cls = `w-full px-3 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-blue-300 ${needs ? 'border-amber-400 bg-amber-50' : 'border-slate-300 bg-white'}`
     if (f.options) {
@@ -153,20 +202,17 @@ export default function MarriageApply() {
       )
     }
     if (f.multiline) return <textarea rows={3} value={answers[f.key] || ''} onChange={(e) => setAnswer(f.key, e.target.value)} className={`${cls} resize-none`} />
-    return <DateInput type={f.type || 'text'} placeholder={f.placeholder || ''} value={answers[f.key] || ''} onChange={(e) => setAnswer(f.key, e.target.value)} className={cls} />
+    return <DateInput type={f.type || 'text'} placeholder={placeholder ?? f.placeholder ?? ''} value={answers[f.key] || ''} onChange={(e) => setAnswer(f.key, e.target.value)} className={cls} />
   }
-  const fieldGrid = (fields) => (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
-      {fields.map((f) => (
-        <div key={f.key} className={f.wide ? 'sm:col-span-2' : ''}>
-          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">{f.label}{f.required && <span className="text-amber-600"> *</span>}</p>
-          {input(f)}
-        </div>
-      ))}
+  const fieldBox = (f, node, hint) => (
+    <div key={f.key} className={f.wide ? 'sm:col-span-2' : ''}>
+      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">{f.label}{f.required && <span className="text-amber-600"> *</span>}</p>
+      {node}
+      {hint && <p className="text-[11px] text-slate-500 mt-1">{hint}</p>}
     </div>
   )
   // A locked value (names from the Marriage event, details from PCS) with "Suggest Change".
-  const lockedCard = ({ field, label, value, shown, type, wide, tone = 'emerald' }) => {
+  const lockedCard = ({ field, label, value, type, wide, tone = 'emerald' }) => {
     const pending = changeFor(field)
     const tones = { emerald: 'bg-emerald-50/60 border-emerald-200 text-emerald-700', slate: 'bg-slate-50 border-slate-300 text-slate-600' }
     return (
@@ -178,7 +224,7 @@ export default function MarriageApply() {
             {pending ? 'Edit suggestion' : 'Suggest Change'}
           </button>
         </div>
-        <p className="text-sm font-semibold text-slate-800 break-words">{shown ?? value}</p>
+        <p className="text-sm font-semibold text-slate-800 break-words">{type === 'date' ? fmtDate(value) : value}</p>
         {pending && (
           <div className="mt-1.5 rounded-lg bg-amber-50 border border-amber-200 px-2 py-1.5">
             <p className="text-[11px] font-bold text-amber-800">Suggested: {type === 'date' ? fmtDate(pending.suggested) : pending.suggested} · Pending Caring review</p>
@@ -190,9 +236,49 @@ export default function MarriageApply() {
       </div>
     )
   }
+  // One field: locked card when pre-filled, else an input. Age shows the worked-out value.
+  const field = (f, side = '') => {
+    if (isLocked(f, side)) return lockedCard({ field: f.key, label: f.label, value: pre[f.key], type: f.type, wide: f.wide })
+    if (f.age) {
+      const auto = computedAge(side)
+      return fieldBox(f, input({ ...f, type: 'number' }, { placeholder: auto ? `${auto} years` : 'Years' }),
+        auto ? (hasValue(answers[f.key]) ? `From date of birth: ${auto}. Clear to use it.` : 'Worked out from the date of birth. Type to change.') : '')
+    }
+    return fieldBox(f, input(f))
+  }
   const sectionTitle = (text, color = 'text-blue-700 border-blue-700') => (
     <h2 className={`text-[11px] font-extrabold uppercase tracking-[0.15em] border-b-2 pb-1 ${color}`}>{text}</h2>
   )
+
+  // Bride / Groom block — the same fields for both, permanent address grouped.
+  const personSection = (nf) => {
+    const side = nf.side
+    const fields = SIDE_FIELDS[side]
+    const main = fields.filter((f) => f.group !== 'perm')
+    const perm = fields.filter((f) => f.group === 'perm')
+    const isPartner = side === 'partner'
+    const rose = nf.label.startsWith('Bride')
+    return (
+      <section key={nf.key}>
+        {sectionTitle(`${sideTitle(nf)}${side === 'applicant' ? ' (you)' : ''}`, rose ? 'text-rose-700 border-rose-700' : 'text-sky-700 border-sky-700')}
+        <p className="text-xs text-slate-500 mt-3">
+          {!isPartner
+            ? <>Details from the church's records are locked. If anything is wrong, tap <b>Suggest Change</b>: the Caring team will check it before it is changed.</>
+            : partnerInPcs
+              ? <>Your partner is in the church's records, so their details are locked. If anything is wrong, tap <b>Suggest Change</b>: the Caring team will check it before it is changed.</>
+              : <>Your partner's name comes from the church's Marriage event and is locked. Please fill in their other details.</>}
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+          {lockedCard({ field: nf.key, label: `Official Name of the ${sideTitle(nf)}`, value: nf.value, wide: true, tone: 'slate' })}
+          {main.map((f) => field(f, side))}
+        </div>
+        <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 mt-4">{MARRIAGE_PERM_ADDRESS_LABEL}</p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-2">
+          {perm.map((f) => field(f, side))}
+        </div>
+      </section>
+    )
+  }
 
   return shell(<>
     {suggestFor && (
@@ -213,48 +299,81 @@ export default function MarriageApply() {
       </div>
     ) : (
       <div className="p-5 space-y-6">
+        {/* Applicant & photo header */}
         <div className="flex gap-4 items-start">
           <label className="w-24 h-28 flex-shrink-0 rounded-xl border-2 border-dashed border-slate-300 flex items-center justify-center overflow-hidden cursor-pointer bg-slate-50 hover:border-slate-400">
-            {photo ? <img src={photo} alt="" className="w-full h-full object-cover" /> : <span className="text-[11px] text-slate-400 text-center px-2">Tap to add a photo of you both (optional)</span>}
+            {photo ? <img src={photo} alt="" className="w-full h-full object-cover" /> : <span className="text-[11px] text-slate-400 text-center px-2">Tap to add a passport-size photo</span>}
             <input type="file" accept="image/*" className="hidden" onChange={async (e) => {
               const file = e.target.files?.[0]; if (!file) return
               try { setPhoto(await imageFileToDataUrl(file)) } catch { setError('Could not read that photo.') }
             }} />
           </label>
-          <ul className="list-disc pl-4 space-y-1.5 text-[13px] text-slate-700 leading-snug">
-            {MARRIAGE_INTRO_POINTS.map((p) => <li key={p}>{p}</li>)}
-          </ul>
+          <div className="flex-1 min-w-0 space-y-3">
+            {fieldBox({ key: 'formApplicantRelation', label: 'Applicant Relationship', required: true },
+              <div className="flex flex-wrap gap-2">
+                {MARRIAGE_FORM_APPLICANT_RELATIONS.map((r) => (
+                  <button key={r} type="button" onClick={() => setAnswer('formApplicantRelation', r)}
+                    className={`min-h-[40px] px-4 rounded-xl border text-sm font-semibold ${relation === r ? 'bg-[#1e3a5f] border-[#1e3a5f] text-white' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'}`}>
+                    {r}
+                  </button>
+                ))}
+              </div>)}
+            {relation === 'Self'
+              ? <div className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-600">🔒 Name of the Applicant</p>
+                  <p className="text-sm font-semibold text-slate-800 break-words">{fullName}</p>
+                </div>
+              : fieldBox({ key: 'formApplicantName', label: 'Name of the Applicant', required: true }, input({ key: 'formApplicantName', label: 'Name of the Applicant', required: true }))}
+          </div>
         </div>
+        <ul className="list-disc pl-4 space-y-1.5 text-[13px] text-slate-700 leading-snug">
+          {MARRIAGE_INTRO_POINTS.map((p) => <li key={p}>{p}</li>)}
+        </ul>
+
+        {nameFields.map((nf) => personSection(nf))}
 
         <section>
-          {sectionTitle('Your details')}
-          <p className="text-xs text-slate-500 mt-3">
-            These details are from the church's records and are locked. If anything is wrong, tap <b>Suggest Change</b>: the Caring team will check it before it is changed.
-          </p>
+          {sectionTitle('Marriage, Engagement & Counselling', 'text-violet-700 border-violet-700')}
+          <p className="text-xs text-slate-500 mt-3">The wedding date, place, presiding church and pastor come from the church's Marriage event when it has them.</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
-            {nameFields.filter((f) => f.side === 'applicant').map((f) => lockedCard({ field: f.key, label: f.label, value: f.value, wide: true, tone: 'slate' }))}
-            {knownFields.map((f) => lockedCard({
-              field: f.key, label: f.label, value: app.prefill[f.key], type: f.type, wide: f.wide,
-              shown: f.type === 'date' ? fmtDate(app.prefill[f.key]) : app.prefill[f.key],
-            }))}
+            {MARRIAGE_WEDDING_FIELDS.map((f) => field(f))}
           </div>
-          {fieldGrid(applicantFields.filter((f) => !locked(f.key)))}
         </section>
 
         <section>
-          {sectionTitle('Your partner', 'text-rose-700 border-rose-700')}
-          <div className="grid grid-cols-1 gap-3 mt-3">
-            {nameFields.filter((f) => f.side === 'partner').map((f) => lockedCard({ field: f.key, label: f.label, value: f.value, tone: 'slate' }))}
+          {sectionTitle('Cell Meeting', 'text-teal-700 border-teal-700')}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+            {MARRIAGE_CELL_FIELDS.map((f) => field(f))}
           </div>
-          {fieldGrid(MARRIAGE_PARTNER_FIELDS)}
-        </section>
-
-        <section>
-          {sectionTitle('Wedding', 'text-violet-700 border-violet-700')}
-          {fieldGrid(MARRIAGE_WEDDING_FIELDS)}
+          <p className="text-xs text-slate-500 mt-2">Your cell leader's signature / approval is collected by the Caring team after you submit.</p>
         </section>
 
         <FamilyDetailsSection value={family} showSpouse={false} title="Your children (if any)" />
+
+        <section>
+          {sectionTitle('Documents', 'text-amber-700 border-amber-700')}
+          <p className="text-xs text-slate-500 mt-3">Attach a photo or scan of each (optional — you can also bring copies to the office). <b>{MARRIAGE_DOCUMENTS_NOTE}</b></p>
+          <ol className="mt-3 space-y-2">
+            {MARRIAGE_DOCUMENTS.map((d, i) => (
+              <li key={d.key} className="flex items-center gap-3 rounded-xl border border-slate-200 px-3 py-2">
+                <span className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${docs[d.key] ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>{docs[d.key] ? '✓' : i + 1}</span>
+                <span className="flex-1 min-w-0 text-sm text-slate-800">{docLabel(d)}</span>
+                {docs[d.key] && <img src={docs[d.key]} alt="" className="w-10 h-10 object-cover rounded border border-slate-200" />}
+                <label className="shrink-0 min-h-[36px] px-3 inline-flex items-center rounded-lg border border-slate-300 text-xs font-bold text-blue-700 cursor-pointer hover:bg-slate-50">
+                  {docs[d.key] ? 'Replace' : 'Attach'}
+                  <input type="file" accept="image/*" className="hidden" onChange={async (e) => {
+                    const file = e.target.files?.[0]; if (!file) return
+                    try { const url = await imageFileToDataUrl(file, 1000, 0.6); setDocs((x) => ({ ...x, [d.key]: url })) } catch { setError('Could not read that image.') }
+                  }} />
+                </label>
+                {docs[d.key] && (
+                  <button type="button" onClick={() => setDocs((x) => { const n = { ...x }; delete n[d.key]; return n })}
+                    className="shrink-0 text-xs font-semibold text-slate-500 hover:text-red-600">Remove</button>
+                )}
+              </li>
+            ))}
+          </ol>
+        </section>
 
         <section>
           {sectionTitle('Declaration', 'text-emerald-800 border-emerald-800')}
@@ -264,7 +383,7 @@ export default function MarriageApply() {
               {MARRIAGE_DECLARATION_TEXT.replace('{name}', fullName || '________').replace('{partner}', partnerName || '________')}
             </span>
           </label>
-          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mt-4 mb-1">Signature</p>
+          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mt-4 mb-1">Signature of the Applicant</p>
           <SignaturePad onChange={setSignature} />
           <label className="inline-block mt-2 text-xs font-semibold text-blue-700 cursor-pointer hover:underline">
             Or upload a signature image

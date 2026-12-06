@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { CalendarCheck2 } from 'lucide-react'
 import { subscribeCaringEvents } from '../../services/firestore'
+import { refMatchesPerson } from '../../utils/marriageCouple'
 import { caringEventType, serialLabel, isCoupleEvent, CHURCH_ROLES, churchRoleOf, CHURCH_SIDES, churchSideOf, couplePartnerOf } from '../../constants/caringEvents'
 
 const HEADING = { baptism: 'Baptism Details', engagement: 'Engagement Details', marriage: 'Wedding Details', dedication: 'Dedication Details' }
@@ -21,11 +22,13 @@ const fmtTime = (hhmm) => {
 // A couple row matches either partner's PCS entry.
 // Shown inside application forms: the Official Name.
 const official = (x) => String(x?.legalName || '').trim() || x?.name || ''
-const isPerson = (p, pcsEntryId) => !!pcsEntryId && (p.pcsEntryId === pcsEntryId || p.spouse?.pcsEntryId === pcsEntryId)
+// `who` = { id (PCS entry), visitorId, personId } — any id ties a ref to this person.
+const isMe = (ref, who) => !!ref && refMatchesPerson(ref, who) === 'id'
+const isPerson = (p, who) => !!who && (isMe(p, who) || isMe(p.spouse, who))
 
-function findLinkedEvent(events, type, app, pcsEntryId) {
+function findLinkedEvent(events, type, app, who) {
   const ofType = (events || []).filter((e) => e.type === type)
-  const rowOf = (ev) => (ev.participants || []).find((p) => (app?.id && p.applicationId === app.id) || isPerson(p, pcsEntryId))
+  const rowOf = (ev) => (ev.participants || []).find((p) => (app?.id && p.applicationId === app.id) || isPerson(p, who))
   // An engagement links the marriage application through its own field.
   const linkId = type === 'engagement' ? app?.linkedEngagementEventId : app?.linkedEventId
   const byId = linkId && ofType.find((e) => e.id === linkId)
@@ -34,10 +37,10 @@ function findLinkedEvent(events, type, app, pcsEntryId) {
     const row = (ev.participants || []).find((p) => app?.id && p.applicationId === app.id)
     if (row) return { event: ev, row }
   }
-  if (pcsEntryId) {
+  if (who) {
     // Newest event first (subscribeCaringEvents sorts newest date first).
     for (const ev of ofType) {
-      const row = (ev.participants || []).find((p) => isPerson(p, pcsEntryId))
+      const row = (ev.participants || []).find((p) => isPerson(p, who))
       if (row) return { event: ev, row }
     }
   }
@@ -53,21 +56,23 @@ function findLinkedEvent(events, type, app, pcsEntryId) {
 // preferredDate: the application's preferable date (engagement) — shown beside the
 // event date, and in its place while the event has no date yet.
 // fallback: rendered when the person isn't on an event of this type.
-export default function LinkedEventCard({ type, app, pcsEntryId, preferredDate = '', fallback = null, className = '' }) {
+// person: { id, visitorId, personId } — finds rows added before the PCS link existed.
+export default function LinkedEventCard({ type, app, pcsEntryId, person = null, preferredDate = '', fallback = null, className = '' }) {
   const [events, setEvents] = useState(null)
   useEffect(() => subscribeCaringEvents(setEvents, () => setEvents([])), [])
   if (!events) return null
-  const hit = findLinkedEvent(events, type, app, pcsEntryId || app?.pcsEntryId)
+  const meId = pcsEntryId || app?.pcsEntryId
+  const who = person ? { ...person, id: person.id || meId } : meId ? { id: meId } : null
+  const hit = findLinkedEvent(events, type, app, who)
   if (!hit) return fallback
   const { event: ev, row } = hit
   const t = caringEventType(ev.type)
   const done = ev.status === 'completed'
   const order = row ? (ev.participants || []).indexOf(row) + 1 : 0
   // Couple events: the other partner (from this person's side when known).
-  const me = pcsEntryId || app?.pcsEntryId
   const other = row && isCoupleEvent(ev.type) ? couplePartnerOf(ev, row) : null
   const partner = !row || !isCoupleEvent(ev.type) ? ''
-    : row.spouse?.pcsEntryId && row.spouse.pcsEntryId === me ? official(row) : official(other)
+    : isMe(row.spouse, who) ? official(row) : official(other)
   const couple = row && isCoupleEvent(ev.type) ? [official(row), official(other)].filter(Boolean).join(' & ') : ''
   const fields = [
     ['Event Type', t.label],

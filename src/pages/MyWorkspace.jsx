@@ -16,6 +16,7 @@ import DeclarationRequestRibbon from '../components/workspace/DeclarationRequest
 import CellLeaderApprovalRibbon from '../components/workspace/CellLeaderApprovalRibbon'
 import CellChangeApprovalRibbon from '../components/workspace/CellChangeApprovalRibbon'
 import BaptismSignoffRibbon from '../components/workspace/BaptismSignoffRibbon'
+import MarriageSignoffRibbon from '../components/workspace/MarriageSignoffRibbon'
 import ExpenseDisputeRibbon from '../components/workspace/ExpenseDisputeRibbon'
 import FinanceUnlockRequestRibbon from '../components/workspace/FinanceUnlockRequestRibbon'
 import QuickActionsWidget from '../components/workspace/QuickActionsWidget'
@@ -127,6 +128,8 @@ export default function MyWorkspace() {
         ...holdRights, by,
         canAct: canCaring || isCaringAssistantOnly(userProfile),
         canDecide: isFounder || (canCaring && canMakeCaringDecisions(userProfile)),
+        // Marriage pipeline: Pastoral Approval / Board (Senior Pastor), First Lady meet-up.
+        canPastor, canFirstLady: isFirstLady,
       }} />
       </div>
       {/* Settings for the Cell Leader / Deacon review questions (renders only for editors). */}
@@ -151,6 +154,8 @@ export default function MyWorkspace() {
     <div className="flex flex-col gap-2 empty:hidden [&>*]:my-0">
       <DepartmentAlertRibbons />
       <CellLeaderApprovalRibbon {...ids} />
+      {/* Cell Leader: sign a couple's marriage application (Marriage pipeline Stage 6). */}
+      <MarriageSignoffRibbon {...ids} />
       <DeaconInterviewRibbon {...ids} />
       <DeclarationRequestRibbon {...ids} />
     </div>

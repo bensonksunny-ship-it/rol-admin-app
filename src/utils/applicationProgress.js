@@ -13,6 +13,7 @@
 import { APPLICATION_TYPES, eventForApplication } from './pastoralApplications'
 import { resolveBaptismStages } from './baptismProgress'
 import { stagesForApplicant } from './membershipPipeline'
+import { marriageApplicationLevels } from './marriagePipeline'
 
 const fmt = (d) => {
   const dt = d instanceof Date ? d : d ? new Date(d) : null
@@ -76,6 +77,8 @@ export function applicationLevels(type, app, events = []) {
         : '',
     }))
   }
+  // Marriage: the 13-stage Marriage Lifecycle Pipeline (utils/marriagePipeline.js).
+  if (type === 'marriage') return marriageApplicationLevels(app, events)
   const form = formLevel(app)
   return [form, ...eventLevels(app, events, {
     readyForApproval: form.state === 'done',
@@ -96,6 +99,10 @@ export function applicationFinished(type, app, levels) {
 /** Name to show for an application (submitted name, else the name it was sent to). */
 export function applicationName(type, app) {
   const p = app.prefill || {}
+  // Everyday lists show Display Names (the form / certificate keep Official Names).
+  if (type === 'marriage' && (p.applicantDisplayName || p.partnerDisplayName)) {
+    return [p.applicantDisplayName || p.applicantName, p.partnerDisplayName || p.partnerName].filter(Boolean).join(' & ')
+  }
   return APPLICATION_TYPES[type]?.title(app) || p.legalName || p.fullName || p.name
     || [p.firstName, p.lastName].filter(Boolean).join(' ') || p.applicantName || 'Unnamed'
 }

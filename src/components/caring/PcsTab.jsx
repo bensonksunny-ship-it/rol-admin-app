@@ -70,9 +70,9 @@ import { createPortal } from 'react-dom'
 import MembershipApplicationModal from './MembershipApplicationModal'
 import BaptismApplicationModal from './BaptismApplicationModal'
 import MarriageApplicationModal from './MarriageApplicationModal'
-import MarriageChangesChip from './MarriageChangesChip'
+import { MarriageApplicationAction } from './MarriageChangesChip'
 import useCaringEvents from '../../hooks/useCaringEvents'
-import { findMarriageEventFor, coupleForApplication } from '../../utils/marriageCouple'
+import { findMarriageEventFor, coupleForApplication, personPrefillFromPcs } from '../../utils/marriageCouple'
 import { Pencil, Download, CheckCircle2, Trash2, ChevronLeft, ChevronDown } from 'lucide-react'
 import { downloadPastoralClosureLetter } from '../../utils/pastoralClosureLetter'
 import DeaconOfficeCard from './DeaconOfficeCard'
@@ -82,7 +82,6 @@ import { hasMembershipPipeline, resolveMembershipStages, isMembershipWithheld, m
 import MembershipPipelineTracker from './MembershipPipelineTracker'
 import WithheldMembershipCard from './WithheldMembershipCard'
 import WithheldApplicationCard from './WithheldApplicationCard'
-import LinkedEventCard from './LinkedEventCard'
 import { MEMBERSHIP_DECISIONS } from '../../constants/membershipForm'
 import { openMembershipCertificate } from '../../utils/openMembershipCertificate'
 import { membershipCertificateData } from '../../utils/membershipCertificate'
@@ -1115,12 +1114,15 @@ export default function PcsTab({
     const hasActiveCellGroup = !!_cg || isSeniorPastorName(entry.name)
     // Marriage: the couple must be on a Marriage event first; both names come from it.
     const marriageOfficialName = getOfficialName({ ...f, legalName: entry.legalName, displayName: f.displayName || entry.displayName })
-    const marriageHit = findMarriageEventFor(caringEvents, entry.id)
+    const marriageHit = findMarriageEventFor(caringEvents, {
+      id: entry.id, visitorId: entry.visitorId, personId: entry.personId, phone: entry.phone || f.phone, email: entry.email || f.email,
+      name: entry.name, legalName: entry.legalName, displayName: entry.displayName,
+    })
     const marriageCouple = coupleForApplication(marriageHit, {
       pcsById: new Map(pcsEntries.map((e) => [e.id, e])), myOfficialName: marriageOfficialName, myGender: f.gender,
     })
     const marriageGate = caringEvents === null ? 'Checking Marriage events…'
-      : !marriageHit ? 'Create a Marriage event in Caring → Events and add this couple to it first.'
+      : !marriageHit ? 'Create a Marriage event in Caring → Events and add the participant to it first.'
       : !marriageCouple ? 'Add the partner to the Marriage event in Caring → Events first.' : ''
     const openApplication = (setter) => { if (hasActiveCellGroup) setter(entry.id) }
     const appTriggerGuard = hasActiveCellGroup ? {} : {
@@ -1408,17 +1410,19 @@ export default function PcsTab({
                 entry={entry}
                 officialName={officialName}
                 couple={marriageCouple}
+                facts={{ baptised: baptismRecorded, member: !!(f.membershipNumber || entry.membershipNumber) }}
+                cellGroup={_cg ? { id: _cg.id, cellId: _cg.cellId || '', cellName: _cg.cellName || '', leader: _cg.leader || '', leaderPersonId: _cg.leaderPersonId || '' } : null}
                 userEmail={userProfile?.email || ''}
                 onClose={() => setPcsMarriageOpenFor(null)}
                 prefill={{
                   firstName: firstName || '', lastName: rest.join(' '),
-                  gender: f.gender || '', dob: f.dob || '',
+                  gender: f.gender || '',
                   maritalStatus: f.maritalStatus && f.maritalStatus !== 'Married' ? f.maritalStatus : '',
-                  phone: f.phone || '', email: f.email || '',
-                  currentAddress: f.currentPlace || '',
-                  baptismDate: f.baptismDate || '', baptismChurch: f.baptismChurch || '',
-                  fatherName: '', motherName: '',
-                  cellName: _cg?.cellName || '', cellGroupId: _cg?.id || '',
+                  email: f.email || '',
+                  // Official form, this person's side: DOB, phone, addresses, parents,
+                  // baptism date, home church + pastor (locked on the form when known).
+                  ...personPrefillFromPcs(f),
+                  cellName: _cg?.cellName || '', cellLeaderName: _cg?.leader || '', cellLeaderPersonId: _cg?.leaderPersonId || '', cellGroupId: _cg?.id || '',
                   family: buildFamilyPrefill(f),
                 }}
               />
@@ -1569,20 +1573,14 @@ export default function PcsTab({
                     </div>
                     {familyLinks('Linked Adult Child', adultKids.map(c => ({ key: c.id, name: c.name, pcsId: c.linkedChildMemberId })))}
                     {familyLinks(familyParents.length === 1 ? 'Parent' : 'Parents', familyParents.map(p => ({ key: p.pcsEntryId, name: p.name, pcsId: p.pcsEntryId })))}
-                    {/* Engagement + wedding events this person is on (read live from Caring → Events). */}
-                    {!pcsExpandedLoading && (
-                      <div className="col-span-2 empty:hidden pt-2 space-y-2">
-                        <LinkedEventCard type="engagement" pcsEntryId={entry.id} />
-                        <LinkedEventCard type="marriage" pcsEntryId={entry.id} />
-                      </div>
-                    )}
+                    {/* Engagement / wedding event details are shown inside the Marriage Application form, not here. */}
                     {!pcsExpandedLoading && (
                       <div className="col-span-2 empty:hidden pt-2">
                         <WithheldApplicationCard type="marriage" pcsEntryId={entry.id}
                           canResume={membershipHoldRights(userProfile, { isFounder, isSeniorPastor, canCaring: !!canEdit }).canHold} />
                       </div>
                     )}
-                    {canEdit && !isPendingDiscard && !pcsExpandedLoading && f.maritalStatus !== 'Married' && (
+                    {canEdit && !isPendingDiscard && !pcsExpandedLoading && (f.maritalStatus !== 'Married' || marriageHit) && (
                       <div className="col-span-2 pt-2">
                         <button type="button"
                           {...(hasActiveCellGroup && marriageGate
@@ -1590,8 +1588,7 @@ export default function PcsTab({
                             : appTriggerGuard)}
                           onClick={() => { if (marriageCouple) openApplication(setPcsMarriageOpenFor) }}
                           className="w-full flex items-center justify-center gap-2 min-h-[40px] rounded-xl text-sm font-bold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors">
-                          + Marriage Application
-                          <MarriageChangesChip pcsEntryId={entry.id} />
+                          <MarriageApplicationAction pcsEntryId={entry.id} />
                         </button>
                         {hasActiveCellGroup && marriageGate && (
                           <p className="mt-1.5 text-xs text-slate-500">🔒 {marriageGate}</p>

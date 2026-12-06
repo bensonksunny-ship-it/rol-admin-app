@@ -9930,6 +9930,139 @@ export async function submitMarriageApplication(token, { applicant, photoDataUrl
   })
 }
 
+// ── Marriage Lifecycle Pipeline (utils/marriagePipeline.js) ──────────────────
+// 13 stages stored on the application as pipeline.stages.<key>; PCS facts the
+// signed-out pages can't read are mirrored as pipeline.facts by staff screens.
+
+/** Record (rec) or clear (null) one stage. rec.status defaults to 'completed'. */
+export async function setMarriageStage(token, key, rec, by = '', extraUpdates = {}) {
+  if (!db || !token || !key) throw new Error('Missing stage')
+  const value = rec ? { ...rec, status: rec.status || 'completed', completedAt: nowIso(), by: by || '' } : deleteField()
+  await updateDoc(doc(db, MARRIAGE_APPLICATIONS, token), { [`pipeline.stages.${key}`]: value, ...extraUpdates })
+  return rec ? value : null
+}
+
+/** Mirror the couple's PCS baptism / membership onto the application. */
+export async function setMarriagePipelineFacts(token, facts) {
+  if (!db || !token) return
+  await updateDoc(doc(db, MARRIAGE_APPLICATIONS, token), { 'pipeline.facts': { ...facts, updatedAt: nowIso() } })
+}
+
+/**
+ * Stage 5: the Caring Director's meeting, with its required agenda item "Schedule
+ * Premarital Counselling" — the counsellor, centre and dates go onto the application
+ * (the form's counselling answers) as well as the stage record.
+ */
+export async function recordMarriageDirectorMeeting(app, rec, by = '') {
+  const side = app.status === 'pending' ? 'prefill' : 'applicant'
+  return setMarriageStage(app.id, 'directorMeeting', rec, by, {
+    [`${side}.counsellorName`]: String(rec.counsellorName || '').trim(),
+    [`${side}.counsellingCentre`]: String(rec.counsellingCentre || '').trim(),
+    [`${side}.counsellingSchedule`]: String(rec.counsellingSchedule || '').trim(),
+  })
+}
+
+/** Stage 9: Pastoral Approval is also the decision on the application. */
+export async function recordMarriagePastoralApproval(app, rec, by = '') {
+  return setMarriageStage(app.id, 'pastoralApproval', rec, by, rec
+    ? { status: 'approved', decidedBy: rec.approvedBy || by || '', decidedAt: Timestamp.now() }
+    : { status: 'submitted', decidedBy: deleteField(), decidedAt: deleteField() })
+}
+
+/**
+ * Stage 6: ask the applicant's Cell Leader to sign the application on My Workspace
+ * (workspace_notifications type 'marriage_cell_signoff'). Their signature lands on
+ * the application as cellLeaderEndorsement (method 'digital').
+ */
+export async function requestMarriageCellSignoff(app, { coupleName = '', cellName = '', cellGroup = null, cellLeaderName = '', leaderPersonId = '', by = '' } = {}) {
+  if (!db || !app?.id) throw new Error('Missing application')
+  let leaderEmail = ''
+  if (leaderPersonId) {
+    const p = await getDoc(doc(db, 'people', leaderPersonId)).catch(() => null)
+    leaderEmail = p?.exists() ? String(p.data().email || '') : ''
+  }
+  const account = await findCellLeaderAccount({ cellGroup, cellLeaderName, leaderEmail })
+  const prev = app.cellLeaderRequest
+  if (prev?.notificationId && prev.status === 'Requested') {
+    await updateDoc(doc(db, WORKSPACE_NOTIFICATIONS, prev.notificationId), { status: 'cancelled', respondedAt: nowIso() }).catch(() => {})
+  }
+  const notifRef = doc(collection(db, WORKSPACE_NOTIFICATIONS))
+  const request = {
+    status: 'Requested', cellName: cellName || '', cellLeaderName: cellLeaderName || '',
+    recipientName: account?.name || '', recipientUid: account?.id || '',
+    recipientEmail: String(account?.email || leaderEmail || '').trim().toLowerCase(),
+    notificationId: notifRef.id, requestedBy: by || 'unknown', requestedAt: nowIso(),
+  }
+  await setDoc(notifRef, {
+    type: 'marriage_cell_signoff', status: 'pending', applicationId: app.id,
+    coupleName: coupleName || '', candidateCell: cellName || '', cellLeaderName: cellLeaderName || '',
+    recipientName: request.recipientName, recipientUid: request.recipientUid, recipientEmail: request.recipientEmail,
+    createdBy: request.requestedBy, createdAt: Timestamp.now(),
+    respondedAt: '', respondedBy: '', responseNote: '',
+  })
+  await updateDoc(doc(db, MARRIAGE_APPLICATIONS, app.id), { cellLeaderRequest: request })
+  return { request, account }
+}
+
+/** The signed-in cell leader's pending marriage-application signatures, live. */
+export function subscribeMyMarriageSignoffs({ uid, email }, onChange) {
+  if (!db || (!uid && !email)) { onChange([]); return () => {} }
+  const lists = { uid: [], email: [] }
+  const emit = () => {
+    const seen = new Set()
+    onChange([...lists.uid, ...lists.email].filter((n) => !seen.has(n.id) && seen.add(n.id)))
+  }
+  const map = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data(), createdAt: toDate(d.data().createdAt) }))
+  const base = [where('type', '==', 'marriage_cell_signoff'), where('status', '==', 'pending')]
+  const unsubs = []
+  if (uid) unsubs.push(onSnapshot(query(collection(db, WORKSPACE_NOTIFICATIONS), where('recipientUid', '==', uid), ...base),
+    (s) => { lists.uid = map(s); emit() }, (e) => console.error('subscribeMyMarriageSignoffs(uid):', e)))
+  const em = String(email || '').trim().toLowerCase()
+  if (em) unsubs.push(onSnapshot(query(collection(db, WORKSPACE_NOTIFICATIONS), where('recipientEmail', '==', em), ...base),
+    (s) => { lists.email = map(s); emit() }, (e) => console.error('subscribeMyMarriageSignoffs(email):', e)))
+  return () => unsubs.forEach((u) => u())
+}
+
+/** The cell leader signs (digital signature + note). Rules: only the leader it was sent to. */
+export async function submitMarriageCellSignoff(notif, { signatureDataUrl = '', notes = '', by = '', uid = '' }) {
+  if (!db || !notif?.id || !notif.applicationId) throw new Error('Missing request')
+  const at = nowIso()
+  const batch = writeBatch(db)
+  batch.update(doc(db, MARRIAGE_APPLICATIONS, notif.applicationId), {
+    cellLeaderEndorsement: {
+      status: 'endorsed', method: 'digital', at, leaderName: by || notif.cellLeaderName || 'Cell Leader', uid: uid || '',
+      signatureDataUrl: signatureDataUrl || '', notes: String(notes || '').trim(), by: by || '',
+    },
+    'cellLeaderRequest.status': 'Completed',
+    'cellLeaderRequest.respondedAt': at,
+  })
+  batch.update(doc(db, WORKSPACE_NOTIFICATIONS, notif.id), {
+    status: 'completed', respondedAt: at, respondedBy: by || '', responseNote: String(notes || '').trim(),
+  })
+  await batch.commit()
+}
+
+/**
+ * Caring records the Cell Leader's physical signature on the printed form (optional
+ * photo of the signed page), or clears the endorsement (endorsed = false).
+ */
+export async function recordMarriageCellSignoffByStaff(app, { endorsed = true, leaderName = '', signedOn = '', imageDataUrl = '', by = '' } = {}) {
+  if (!db || !app?.id) throw new Error('Missing application')
+  const at = nowIso()
+  const req = app.cellLeaderRequest || {}
+  await updateDoc(doc(db, MARRIAGE_APPLICATIONS, app.id), {
+    cellLeaderEndorsement: endorsed
+      ? { status: 'endorsed', method: 'physical', at: signedOn || at, leaderName: leaderName || req.cellLeaderName || '', recordedBy: by || '', by: by || '', signedPageDataUrl: imageDataUrl || '' }
+      : { status: '' },
+    ...(endorsed && req.status === 'Requested' ? { 'cellLeaderRequest.status': 'Completed', 'cellLeaderRequest.respondedAt': at } : {}),
+  })
+  if (endorsed && req.notificationId && req.status === 'Requested') {
+    await updateDoc(doc(db, WORKSPACE_NOTIFICATIONS, req.notificationId), {
+      status: 'completed', respondedAt: at, respondedBy: by || '', responseNote: 'Physical signature recorded by Caring',
+    }).catch((e) => console.error('close marriage sign-off ribbon:', e))
+  }
+}
+
 const splitFullName = (full) => {
   const parts = String(full || '').trim().split(/\s+/).filter(Boolean)
   return {

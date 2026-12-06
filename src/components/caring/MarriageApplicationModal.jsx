@@ -5,19 +5,26 @@ import { canMakeCaringDecisions } from '../../utils/access'
 import QRCode from 'qrcode'
 import {
   createMarriageApplication, subscribeMarriageApplicationsForEntry, updateMarriageApplication, deleteMarriageApplication,
-  decideMarriageChangeRequest,
+  decideMarriageChangeRequest, getMemberProfile, getDelightVisitorById, subscribeCaringEvents,
 } from '../../services/firestore'
+import { openMarriageFormPrint, marriageDocumentLabel } from '../../utils/marriageFormPrint'
+import MarriagePipelineTracker from './MarriagePipelineTracker'
+import { isFounder as isFounderUser } from '../../utils/access'
+import { isSeniorPastorName } from '../../utils/seniorPastor'
 import useRefreshPendingApplication from '../../hooks/useRefreshPendingApplication'
 import {
-  MARRIAGE_APPLICANT_FIELDS, MARRIAGE_PARTNER_FIELDS, MARRIAGE_WEDDING_FIELDS,
-  marriageFieldValue, marriageCoupleName, marriagePartnerName, hasValue,
+  MARRIAGE_APPLICANT_FIELDS, MARRIAGE_PARTNER_FIELDS, MARRIAGE_WEDDING_FIELDS, MARRIAGE_CELL_FIELDS, MARRIAGE_DOCUMENTS,
+  MARRIAGE_PERSON_FIELDS, marriageFieldValue, marriageCoupleName, marriageSides, marriagePersonFields, marriagePersonKey,
+  marriageFormApplicant, hasValue,
 } from '../../constants/marriageForm'
 import { childDisplayName, childAgeText } from '../../utils/familyDetails'
 import LinkedEventCard from './LinkedEventCard'
 import { getOfficialName } from '../../utils/displayName'
-import { coupleNameFields, pendingChangeRequests } from '../../utils/marriageCouple'
+import { coupleNameFields, pendingChangeRequests, PARTNER_PCS_KEYS, partnerPrefillFromPcs, marriageEventPrefill } from '../../utils/marriageCouple'
 
 const fmt = (d) => d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' }) : ''
+// The applicant's PCS details that a still-pending link is kept in step with.
+const APPLICANT_STAMP_KEYS = [...MARRIAGE_PERSON_FIELDS.filter((f) => !f.age).map((f) => marriagePersonKey('applicant', f.base)), 'cellName', 'cellLeaderName']
 const isDateKey = (key) => [...MARRIAGE_APPLICANT_FIELDS, ...MARRIAGE_PARTNER_FIELDS, ...MARRIAGE_WEDDING_FIELDS].some((f) => f.key === key && f.type === 'date')
 const show = (app, key) => { const v = marriageFieldValue(app, key); return v && isDateKey(key) ? fmt(v) : v }
 
@@ -30,14 +37,56 @@ const show = (app, key) => { const v = marriageFieldValue(app, key); return v &&
 // couple: { eventId, applicantRole, applicantName, partnerName, brideName, groomName }
 // from utils/marriageCouple — the Marriage event the couple is on. Without it no
 // application is created (PcsTab disables the button too).
-export default function MarriageApplicationModal({ entry, officialName, couple, prefill: basePrefill, userEmail, onClose }) {
+// facts = { baptised, member } for this person from PCS (Marriage pipeline Stages 1–2);
+// cellGroup = their PCS cell group (Stage 6 Cell Leader request).
+export default function MarriageApplicationModal({ entry, officialName, couple, prefill: basePrefill, userEmail, onClose, facts = null, cellGroup = null }) {
   const name = String(officialName || '').trim() || getOfficialName(entry)
-  // Both partners' Official Names travel on the application, locked for the applicant.
-  const coupleKey = couple ? [couple.eventId, couple.applicantRole, couple.applicantName, couple.partnerName].join('|') : ''
+  // Finds this person on events by PCS, visitor or person id (rows added before the PCS link).
+  const personRef = { id: entry?.id, visitorId: entry?.visitorId || '', personId: entry?.personId || '' }
+  // Partner on PCS → their details (DOB, phone, church, baptism, parents) are read from
+  // their profile and stamped on the link, where they are locked (Suggest Change only).
+  // Partner not on PCS → partnerInPcs '' and the applicant fills those fields in.
+  const partnerPcs = couple?.partnerInPcs ? couple.partnerPcs : null
+  const partnerPcsId = partnerPcs?.id || ''
+  const [partnerLoaded, setPartnerLoaded] = useState({ id: '', details: null })
+  useEffect(() => {
+    if (!partnerPcsId) return
+    let live = true
+    const vid = partnerPcs.visitorId
+    Promise.all([
+      vid ? getMemberProfile(vid).catch(() => null) : null,
+      vid ? getDelightVisitorById(vid).catch(() => null) : null,
+    ]).then(([profile, visitor]) => {
+      if (live) setPartnerLoaded({
+        id: partnerPcsId, details: partnerPrefillFromPcs(partnerPcs, profile, visitor),
+        baptised: String(profile?.baptised || '').toLowerCase() === 'yes' || !!(profile?.baptismDate || profile?.baptismChurch),
+      })
+    })
+    return () => { live = false }
+  }, [partnerPcsId]) // eslint-disable-line react-hooks/exhaustive-deps
+  // null while the partner's PCS details are still loading.
+  const partnerDetails = !partnerPcsId ? Object.fromEntries(PARTNER_PCS_KEYS.map((k) => [k, '']))
+    : partnerLoaded.id === partnerPcsId ? partnerLoaded.details : null
+  // Wedding date / place / presiding church / officiant from the linked Marriage event
+  // (the public form cannot read events) — null until events have loaded.
+  const [caringEvents, setCaringEvents] = useState(null)
+  useEffect(() => subscribeCaringEvents(setCaringEvents, () => setCaringEvents([])), [])
+  const eventDetails = caringEvents === null ? null
+    : marriageEventPrefill(couple ? caringEvents.find((e) => e.id === couple.eventId) : null)
+  const applicantStamp = Object.fromEntries(APPLICANT_STAMP_KEYS.map((k) => [k, basePrefill?.[k] || '']))
+  // Both partners' Official Names travel on the application, locked for the applicant,
+  // with the partner's PCS details, the event's wedding details and the applicant's PCS details.
   const coupleNames = couple ? {
     applicantRole: couple.applicantRole, applicantName: couple.applicantName, partnerName: couple.partnerName,
     brideName: couple.brideName, groomName: couple.groomName,
+    applicantDisplayName: couple.applicantDisplayName || '', partnerDisplayName: couple.partnerDisplayName || '',
+    partnerInPcs: partnerPcsId ? 'yes' : '',
+    ...applicantStamp,
+    ...(partnerDetails || {}),
+    ...(eventDetails || {}),
   } : null
+  const stampReady = !!partnerDetails && !!eventDetails
+  const coupleKey = couple ? `${couple.eventId}|${JSON.stringify(coupleNames)}` : ''
   const prefill = coupleNames ? { ...basePrefill, ...coupleNames } : basePrefill
   // Caring Assistant: may withdraw only an unsent (pending) link — a submitted
   // application is withdrawn or decided by the Caring Director.
@@ -83,7 +132,7 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
   // (older links had none and stay closed on the public page until this runs).
   const restamped = useRef(new Set())
   useEffect(() => {
-    if (!app || app.status !== 'pending' || !coupleNames || restamped.current.has(app.id + coupleKey)) return
+    if (!app || app.status !== 'pending' || !coupleNames || !stampReady || restamped.current.has(app.id + coupleKey)) return
     const pre = app.prefill || {}
     const same = Object.entries(coupleNames).every(([k, v]) => (pre[k] || '') === (v || '')) && app.linkedEventId === couple.eventId
     if (same) return
@@ -141,10 +190,11 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
   // Opening the modal for someone with no application creates one right away (once).
   const autoCreated = useRef(false)
   useEffect(() => {
-    if (apps === null || apps.length > 0 || loadNote || !couple || autoCreated.current) return
+    // Waits for the partner's PCS details so the first link already carries them.
+    if (apps === null || apps.length > 0 || loadNote || !couple || !stampReady || autoCreated.current) return
     autoCreated.current = true
     create()
-  }, [apps, loadNote]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [apps, loadNote, stampReady]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const startNew = () => {
     if (!window.confirm(`Start a new marriage application for ${name}? The current one stays in the list until withdrawn.`)) return
@@ -172,6 +222,23 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
   }
 
   const kids = app?.applicant?.family?.children || []
+  // Cell Leader's signature / approval — Marriage pipeline Stage 6.
+  const endorse = app?.cellLeaderEndorsement || {}
+  const sides = app ? marriageSides(app) : []
+  // Marriage pipeline: who may act, and the couple's PCS facts (Stages 1–2).
+  const pipelineRights = {
+    canCaring: true, canDecide,
+    canPastor: isFounderUser(authProfile) || authProfile?.role === 'Senior Pastor' || isSeniorPastorName(authProfile?.name),
+    canFirstLady: (authProfile?.positions || []).some((p) => p?.department === 'First Lady') || (authProfile?.departments || []).includes('First Lady'),
+  }
+  const pipelineFacts = facts && partnerDetails ? {
+    baptised: !!facts.baptised, member: !!facts.member,
+    partnerInPcs: !!partnerPcsId,
+    partnerBaptised: partnerPcsId ? !!partnerLoaded.baptised : null,
+    partnerMember: partnerPcsId ? !!partnerPcs?.membershipNumber : null,
+  } : null
+  const who = app ? marriageFormApplicant(app) : { name: '', relation: '' }
+  const docs = app?.applicant?.documents || {}
   const row = (label, value) => (
     <div className="min-w-0 h-full rounded-xl bg-white border border-slate-200/80 px-3 py-2">
       <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">{label}</p>
@@ -209,7 +276,15 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
           )}
           {(apps === null || (!app && creating)) ? (
             <p className="text-sm text-slate-400 text-center py-6">{apps === null ? 'Loading…' : 'Preparing the QR code…'}</p>
-          ) : !app ? (
+          ) : null}
+          {app && (
+            <section className="rounded-2xl border border-indigo-200 bg-gradient-to-br from-indigo-50/70 to-white p-4 space-y-2">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-indigo-800">Marriage Process · 13 stages</h4>
+              <MarriagePipelineTracker app={app} events={caringEvents || []} rights={pipelineRights}
+                by={authProfile?.name || userEmail || ''} facts={pipelineFacts} cellGroup={cellGroup} />
+            </section>
+          )}
+          {(apps === null || (!app && creating)) ? null : !app ? (
             <div className="space-y-3 text-center py-2">
               <p className="text-sm text-slate-600">No marriage application yet for {name}.</p>
               {couple ? (
@@ -237,6 +312,34 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
                 </div>
                 <p className="text-xs text-slate-500">The applicant cannot edit these names; they can only suggest a change for Caring to confirm.</p>
               </section>
+
+              {/* Linked events (Marriage + Marriage Engagement) — read live from Caring → Events:
+                  type, church role / side, dates, code, partner, officiant, venue, notes. */}
+              <div className="space-y-3">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600">Linked Events</h4>
+              <section className="rounded-2xl border border-rose-200/80 bg-rose-50/50 p-4 space-y-3">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-rose-800">Marriage Engagement</h4>
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="space-y-1">
+                    <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">Preferable Date for Marriage Engagement</span>
+                    <input type="date" value={engDate} onChange={e => setEngDate(e.target.value)}
+                      className="min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white text-sm" />
+                  </label>
+                  {engDate !== savedEngDate && (
+                    <button type="button" disabled={savingEng} onClick={saveEngDate}
+                      className="min-h-[40px] px-4 rounded-xl bg-slate-800 text-white text-xs font-bold disabled:opacity-60">{savingEng ? 'Saving…' : 'Save date'}</button>
+                  )}
+                </div>
+                <p className="text-xs text-slate-500">
+                  {app.status === 'pending' ? 'The applicant is asked this too and may change it. ' : ''}
+                  Shown on the linked engagement event until the event itself has a date.
+                </p>
+                <LinkedEventCard type="engagement" app={app} pcsEntryId={entry?.id} person={personRef} preferredDate={savedEngDate}
+                  fallback={<p className="text-xs text-slate-400">No Marriage Engagement event linked yet (Caring → Events).</p>} />
+              </section>
+                <LinkedEventCard type="marriage" app={app} pcsEntryId={entry?.id} person={personRef}
+                  fallback={<p className="text-xs text-slate-400 rounded-xl border border-dashed border-slate-200 px-3 py-2">No Marriage event linked yet (Caring → Events).</p>} />
+              </div>
 
               {/* Suggest Change requests from the applicant — nothing changes until Caring confirms. */}
               {(app.changeRequests || []).length > 0 && (
@@ -308,12 +411,55 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
                       <p className="text-xs text-slate-400">Decision: Caring Hub → Applications &amp; Form Requests.</p>
                     </div>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 p-4">
-                    {row('Partner', marriagePartnerName(app))}
-                    {MARRIAGE_PARTNER_FIELDS.map(f => <div key={f.key}>{row(f.label, show(app, f.key))}</div>)}
-                    {MARRIAGE_WEDDING_FIELDS.filter(f => hasValue(marriageFieldValue(app, f.key)) || f.required).map(f => <div key={f.key} className={f.wide ? 'sm:col-span-2 md:col-span-3' : ''}>{row(f.label, show(app, f.key))}</div>)}
-                    {row("Father's Name", show(app, 'fatherName'))}
-                    {row("Mother's Name", show(app, 'motherName'))}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4">
+                    {row('Name of the Applicant', who.name)}
+                    {row('Applicant Relationship', who.relation)}
+                  </div>
+                  {/* Bride, then Groom — the official form's field set for both. */}
+                  {sides.map((s) => (
+                    <div key={s.side} className="p-4 space-y-2">
+                      <p className={`text-[10px] font-extrabold uppercase tracking-wider ${s.role === 'bride' ? 'text-rose-700' : 'text-sky-700'}`}>{s.label}</p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                        {row('Official Name', s.name)}
+                        {marriagePersonFields(s.side).map(f => <div key={f.key} className={f.wide ? 'sm:col-span-2' : ''}>{row(f.group === 'perm' ? `Permanent Address · ${f.label}` : f.label, show(app, f.key))}</div>)}
+                      </div>
+                    </div>
+                  ))}
+                  <div className="p-4 space-y-2">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-violet-700">Marriage, Engagement &amp; Counselling</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                      {MARRIAGE_WEDDING_FIELDS.filter(f => hasValue(marriageFieldValue(app, f.key)) || f.required).map(f => <div key={f.key} className={f.wide ? 'sm:col-span-2 md:col-span-3' : ''}>{row(f.label, show(app, f.key))}</div>)}
+                    </div>
+                  </div>
+                  <div className="p-4 space-y-2">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-teal-700">Cell Meeting &amp; Endorsement</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                      {MARRIAGE_CELL_FIELDS.map(f => <div key={f.key}>{row(f.label, show(app, f.key))}</div>)}
+                      <div className={`min-w-0 rounded-xl border px-3 py-2 ${endorse.status === 'endorsed' ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-200'}`}>
+                        <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Cell Leader Signature / Approval</p>
+                        <p className={`text-sm font-semibold ${endorse.status === 'endorsed' ? 'text-emerald-700' : 'text-amber-800'}`}>
+                          {endorse.status === 'endorsed' ? `Endorsed${endorse.at ? ` · ${fmt(endorse.at)}` : ''}` : 'Pending'}
+                        </p>
+                        {endorse.status === 'endorsed'
+                          ? <p className="text-[11px] text-slate-500">{endorse.method === 'digital' ? 'Signed digitally' : 'Physical signature'}{endorse.leaderName ? ` · ${endorse.leaderName}` : ''}</p>
+                          : <p className="text-[11px] text-slate-500">Pipeline Stage 6 (above)</p>}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="p-4 space-y-2">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-amber-700">Documents</p>
+                    <ul className="space-y-1.5">
+                      {MARRIAGE_DOCUMENTS.map((d) => (
+                        <li key={d.key} className="flex items-center gap-2 text-sm">
+                          <span className={docs[d.key] ? 'text-emerald-600' : 'text-slate-400'}>{docs[d.key] ? '☑' : '☐'}</span>
+                          <span className="flex-1 min-w-0 text-slate-800">{marriageDocumentLabel(d, sides)}</span>
+                          {docs[d.key] && <>
+                            <img src={docs[d.key]} alt="" className="w-10 h-10 object-cover rounded border border-slate-200" />
+                            <a href={docs[d.key]} download={`${d.key}.jpg`} className="text-xs font-bold text-blue-700 hover:underline">Download</a>
+                          </>}
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                   {kids.length > 0 && (
                     <div className="p-3">
@@ -327,28 +473,6 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
                 </div>
               )}
 
-              {/* Event this application is on (date, time, venue, officiant, serial) — read live from Caring → Events. */}
-              <section className="rounded-2xl border border-rose-200/80 bg-rose-50/50 p-4 space-y-3">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-rose-800">Marriage Engagement</h4>
-                <div className="flex flex-wrap items-end gap-2">
-                  <label className="space-y-1">
-                    <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">Preferable Date for Marriage Engagement</span>
-                    <input type="date" value={engDate} onChange={e => setEngDate(e.target.value)}
-                      className="min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white text-sm" />
-                  </label>
-                  {engDate !== savedEngDate && (
-                    <button type="button" disabled={savingEng} onClick={saveEngDate}
-                      className="min-h-[40px] px-4 rounded-xl bg-slate-800 text-white text-xs font-bold disabled:opacity-60">{savingEng ? 'Saving…' : 'Save date'}</button>
-                  )}
-                </div>
-                <p className="text-xs text-slate-500">
-                  {app.status === 'pending' ? 'The applicant is asked this too and may change it. ' : ''}
-                  Shown on the linked engagement event until the event itself has a date.
-                </p>
-                <LinkedEventCard type="engagement" app={app} pcsEntryId={entry?.id} preferredDate={savedEngDate}
-                  fallback={<p className="text-xs text-slate-400">No Marriage Engagement event linked yet (Caring → Events).</p>} />
-              </section>
-              <LinkedEventCard type="marriage" app={app} pcsEntryId={entry?.id} />
 
               <label className="block space-y-1">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Office notes</span>
@@ -363,6 +487,10 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
               )}
 
               <div className="flex flex-wrap gap-3 pt-4 border-t border-slate-200/80">
+                <button type="button" onClick={() => { if (!openMarriageFormPrint(app)) setError('Allow pop-ups to print the form.') }}
+                  className="px-4 min-h-[44px] rounded-xl bg-[#1e3a5f] text-white text-sm font-bold hover:bg-[#16304f]">
+                  Print / PDF form
+                </button>
                 {(canDecide || app.status === 'pending') && <button type="button" onClick={withdraw} className="px-4 min-h-[44px] rounded-xl border border-red-200 text-red-600 text-sm font-semibold hover:bg-red-50">Withdraw</button>}
               </div>
               <button type="button" disabled={creating} onClick={startNew} className="text-xs font-semibold text-slate-500 hover:text-slate-700">{creating ? 'Creating…' : '+ New application'}</button>
