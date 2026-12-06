@@ -5,7 +5,7 @@ import {
   subscribeApplicationsByStatus, getMemberProfile, subscribeMembershipPipelineEntries,
   getCellGroups, getCellGroupMembers,
 } from '../../services/firestore'
-import { hasMembershipPipeline, resolveMembershipStages, currentStage } from '../../utils/membershipPipeline'
+import { hasMembershipPipeline, resolveMembershipStages, currentStage, isBaptismInProcess, BAPTISM_IN_PROCESS_STATUSES } from '../../utils/membershipPipeline'
 import { findPcsCellMember } from '../../utils/pcsEngagement'
 import { getMemberDisplayName } from '../../utils/displayName'
 import MembershipPipelineTracker from './MembershipPipelineTracker'
@@ -113,6 +113,9 @@ export default function MembershipPipelineWidget({ canCaring, canPastor, canFirs
 
   useEffect(() => subscribeApplicationsByStatus('membership', ['pending', 'submitted', 'info_requested', 'declaration_requested', 'revision_requested', 'approved', 'rejected'], setApps, () => setApps([])), [])
   useEffect(() => subscribeMembershipPipelineEntries(setPcsEntries, () => setPcsEntries([])), [])
+  // Submitted Baptism Applications → "Baptism in process" counts for Stage 2.
+  const [baptismApps, setBaptismApps] = useState([])
+  useEffect(() => subscribeApplicationsByStatus('baptism', BAPTISM_IN_PROCESS_STATUSES, setBaptismApps, () => setBaptismApps([])), [])
   // Cell rosters for stage 1 (and the cell leader's name for stage 5).
   useEffect(() => {
     let cancelled = false
@@ -151,7 +154,8 @@ export default function MembershipPipelineWidget({ canCaring, canPastor, canFirs
     const cm = findPcsCellMember(e, allCellMembers)
     const cg = cm ? cellGroups.find((g) => g.id === cm.cellId) : null
     const application = latestApp(e.id)
-    const stages = resolveMembershipStages(e, { hasCell: !!cg, baptised: isBaptised(profiles[e.visitorId]), application })
+    const baptismInProcess = baptismApps.some((a) => a.pcsEntryId === e.id && isBaptismInProcess(a))
+    const stages = resolveMembershipStages(e, { hasCell: !!cg, baptised: isBaptised(profiles[e.visitorId]), baptismInProcess, application })
     return { e, cg, application, stages, cur: currentStage(stages) }
   }).sort((a, b) => (a.cur?.n ?? 9) - (b.cur?.n ?? 9) || a.e.name.localeCompare(b.e.name))
 

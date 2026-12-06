@@ -56,7 +56,7 @@ function formLevel(app) {
 }
 
 /** Ordered levels for one application. `events` = Caring events (for the event levels). */
-export function applicationLevels(type, app, events = []) {
+export function applicationLevels(type, app, events = [], live = {}) {
   if (!app) return []
   if (type === 'baptism') {
     const stages = resolveBaptismStages(app).map((s) => ({ key: s.key, label: s.label.replace(' Sign-off', ''), state: s.state, note: s.note }))
@@ -78,7 +78,7 @@ export function applicationLevels(type, app, events = []) {
     }))
   }
   // Marriage: the 13-stage Marriage Lifecycle Pipeline (utils/marriagePipeline.js).
-  if (type === 'marriage') return marriageApplicationLevels(app, events)
+  if (type === 'marriage') return marriageApplicationLevels(app, events, live)
   const form = formLevel(app)
   return [form, ...eventLevels(app, events, {
     readyForApproval: form.state === 'done',

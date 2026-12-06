@@ -6,7 +6,9 @@ import QRCode from 'qrcode'
 import {
   createMarriageApplication, subscribeMarriageApplicationsForEntry, updateMarriageApplication, deleteMarriageApplication,
   decideMarriageChangeRequest, getMemberProfile, getDelightVisitorById, subscribeCaringEvents,
+  subscribeBaptismApplicationsForEntry,
 } from '../../services/firestore'
+import { isBaptismInProcess } from '../../utils/membershipPipeline'
 import { openMarriageFormPrint, marriageDocumentLabel } from '../../utils/marriageFormPrint'
 import MarriagePipelineTracker from './MarriagePipelineTracker'
 import { isFounder as isFounderUser } from '../../utils/access'
@@ -71,6 +73,10 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
   // (the public form cannot read events) — null until events have loaded.
   const [caringEvents, setCaringEvents] = useState(null)
   useEffect(() => subscribeCaringEvents(setCaringEvents, () => setCaringEvents([])), [])
+  // "Baptism in process" (a submitted Baptism Application in the app) for each partner on PCS.
+  const [baptismApps, setBaptismApps] = useState({})
+  useEffect(() => subscribeBaptismApplicationsForEntry(entry?.id, (list) => setBaptismApps((p) => ({ ...p, me: list })), () => {}), [entry?.id])
+  useEffect(() => subscribeBaptismApplicationsForEntry(partnerPcsId, (list) => setBaptismApps((p) => ({ ...p, partner: list })), () => {}), [partnerPcsId])
   const eventDetails = caringEvents === null ? null
     : marriageEventPrefill(couple ? caringEvents.find((e) => e.id === couple.eventId) : null)
   const applicantStamp = Object.fromEntries(APPLICANT_STAMP_KEYS.map((k) => [k, basePrefill?.[k] || '']))
@@ -234,8 +240,12 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
   const pipelineFacts = facts && partnerDetails ? {
     baptised: !!facts.baptised, member: !!facts.member,
     partnerInPcs: !!partnerPcsId,
+    // Stored (never shown) so My Workspace can match the partner's Baptism Application.
+    partnerPcsEntryId: partnerPcsId || '',
     partnerBaptised: partnerPcsId ? !!partnerLoaded.baptised : null,
     partnerMember: partnerPcsId ? !!partnerPcs?.membershipNumber : null,
+    baptismInProcess: (baptismApps.me || []).some(isBaptismInProcess),
+    partnerBaptismInProcess: partnerPcsId ? (baptismApps.partner || []).some(isBaptismInProcess) : null,
   } : null
   const who = app ? marriageFormApplicant(app) : { name: '', relation: '' }
   const docs = app?.applicant?.documents || {}

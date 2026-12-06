@@ -78,7 +78,7 @@ import { downloadPastoralClosureLetter } from '../../utils/pastoralClosureLetter
 import DeaconOfficeCard from './DeaconOfficeCard'
 import { baptismCertificateEligibility, parentsLine, baptismRegNo, downloadBaptismCertificates, printBaptismCertificates } from '../../utils/baptismCertificate'
 import BaptismEntryProgress from './BaptismEntryProgress'
-import { hasMembershipPipeline, resolveMembershipStages, isMembershipWithheld, membershipHoldRights } from '../../utils/membershipPipeline'
+import { hasMembershipPipeline, resolveMembershipStages, isMembershipWithheld, membershipHoldRights, isBaptismInProcess, BAPTISM_IN_PROCESS_LABEL } from '../../utils/membershipPipeline'
 import MembershipPipelineTracker from './MembershipPipelineTracker'
 import WithheldMembershipCard from './WithheldMembershipCard'
 import WithheldApplicationCard from './WithheldApplicationCard'
@@ -903,7 +903,10 @@ export default function PcsTab({
     // Water baptism is a prerequisite for membership: a *new* membership
     // application can only be started once baptism is recorded. Anyone who
     // already has an application or a membership status keeps access to it.
-    const membershipBlocked = !baptismRecorded && !pcsMembershipApp && !f.membershipStatus
+    // A Baptism Application already submitted in the app = "Baptism in process",
+    // which also makes them eligible to apply for membership.
+    const baptismInProcess = !baptismRecorded && (pcsEntryApps?.baptism || []).some(isBaptismInProcess)
+    const membershipBlocked = !baptismRecorded && !baptismInProcess && !pcsMembershipApp && !f.membershipStatus
     // Baby Dedication is for married members only — the trigger and the modal both use this.
     const canApplyDedication = f.maritalStatus === 'Married'
     const membershipBlockedMsg = `Cannot generate Membership Application. ${getMemberDisplayName(f) || entry.name} must have a recorded baptism in PCS before applying for membership.`
@@ -1362,7 +1365,7 @@ export default function PcsTab({
                 userName={userProfile?.displayName || ''}
                 userEmail={userProfile?.email || ''}
                 onClose={() => setPcsMembershipOpenFor(null)}
-                baptismBlockedMessage={baptismRecorded ? '' : membershipBlockedMsg}
+                baptismBlockedMessage={baptismRecorded || baptismInProcess ? '' : membershipBlockedMsg}
                 prefill={{
                   firstName: firstName || '', lastName: rest.join(' '),
                   gender: f.gender || '', dob: f.dob || '',
@@ -1460,6 +1463,7 @@ export default function PcsTab({
                         ? <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">Membership – In Progress</span>
                         : <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">Visitor</span>}
                     {isPastor &&<span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500 text-white">{SENIOR_PASTOR_TITLE}</span>}
+                    {baptismInProcess && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 border border-sky-200">{BAPTISM_IN_PROCESS_LABEL}</span>}
                     {f.membershipNumber && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">Member #{f.membershipNumber}</span>}
                     {f.leadershipPosition && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">{f.leadershipPosition}</span>}
                     {deaconStatusOf(entry.deaconOffice) === 'Active' && <span title={deaconSummary(entry.deaconOffice)} className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-700 text-white">Deacon</span>}
@@ -1779,20 +1783,33 @@ export default function PcsTab({
                           )}
                         </div>
                       )
-                    })() : row('Baptised', f.baptised === 'no' ? 'No' : null, { optional: true })}
+                    })() : baptismInProcess ? null : row('Baptised', f.baptised === 'no' ? 'No' : null, { optional: true })}
                     {row('First Church', f.isFirstChurch === 'yes' ? 'Yes' : f.isFirstChurch === 'no' ? 'No' : null, { optional: true })}
                     {f.isFirstChurch !== 'yes' && row('Previous Church', f.previousChurchName, { optional: true })}
                     {f.isFirstChurch !== 'yes' && row('Previous Church Location', f.previousChurchPlace, { optional: true })}
                     {!baptismRecorded && !pcsExpandedLoading && (
                       <div className="col-span-2 pt-2 space-y-2">
+                        {baptismInProcess && (
+                          // Application submitted, baptism not yet recorded: shown instead of
+                          // "Baptised: No" until the Baptism event completes (→ Baptised).
+                          <div className="rounded-xl border border-sky-200 bg-gradient-to-br from-sky-50 to-amber-50 px-3 py-2.5 flex items-center gap-2 flex-wrap">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-full bg-sky-600 text-white shadow-sm">
+                              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />{BAPTISM_IN_PROCESS_LABEL}
+                            </span>
+                            <span className="text-[11px] text-slate-600">Application submitted · eligible for membership application</span>
+                          </div>
+                        )}
                         {/* Application → Cell Leader sign-off → MCQ exam, once an application exists */}
                         <BaptismEntryProgress pcsEntryId={entry.id}
                           canResume={membershipHoldRights(userProfile, { isFounder, isSeniorPastor, canCaring: !!canEdit }).canHold} />
                         <button type="button" {...appTriggerGuard} onClick={() => openApplication(setPcsBaptismOpenFor)}
-                          className={`w-full flex items-center justify-center gap-2 min-h-[40px] rounded-xl text-sm font-bold transition-colors ${f.baptised === 'no'
+                          className={`w-full flex items-center justify-center gap-2 min-h-[40px] rounded-xl text-sm font-bold transition-colors ${baptismInProcess
+                                      ? 'bg-white text-sky-700 border border-sky-300 hover:bg-sky-50'
+                                      : f.baptised === 'no'
                                       ? 'bg-violet-600 text-white hover:bg-violet-700 shadow-sm'
                                       : 'bg-violet-50 text-violet-700 border border-violet-200 hover:bg-violet-100'}`}>
-                          {f.baptised === 'no' ? 'Baptism Application & QR' : '+ Baptism Application'}
+                          {/* In process: no second initiation, only the existing application. */}
+                          {baptismInProcess ? 'View Baptism Application' : f.baptised === 'no' ? 'Baptism Application & QR' : '+ Baptism Application'}
                         </button>
                       </div>
                     )}
@@ -1830,7 +1847,7 @@ export default function PcsTab({
                       <div className="col-span-2 pt-2 pb-1">
                         <WithheldMembershipCard
                           entry={entry}
-                          stages={resolveMembershipStages(entry, { hasCell: !!_cg, baptised: baptismRecorded, application: pcsMembershipApp })}
+                          stages={resolveMembershipStages(entry, { hasCell: !!_cg, baptised: baptismRecorded, baptismInProcess, application: pcsMembershipApp })}
                           application={pcsMembershipApp}
                           cellName={_cg?.cellName || ''}
                           canResume={membershipHoldRights(userProfile, { isFounder, isSeniorPastor, canCaring: !!canEdit }).canHold}
@@ -1845,7 +1862,7 @@ export default function PcsTab({
                       <div className="col-span-2 pt-2 pb-1">
                         <MembershipPipelineTracker
                           entry={entry}
-                          stages={resolveMembershipStages(entry, { hasCell: !!_cg, baptised: baptismRecorded, application: pcsMembershipApp })}
+                          stages={resolveMembershipStages(entry, { hasCell: !!_cg, baptised: baptismRecorded, baptismInProcess, application: pcsMembershipApp })}
                           application={pcsMembershipApp}
                           cellLeaderName={_cg?.leader || ''}
                           canCaring={!!canEdit}

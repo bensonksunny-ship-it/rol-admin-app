@@ -180,7 +180,8 @@ export default function MembershipPipelineTracker({
               <span className={`mt-0.5 ${s.done ? 'text-emerald-600' : 'text-slate-300'}`}>{s.done ? '✓' : '○'}</span>
               <span className={`flex-1 ${s.done ? 'text-slate-700' : 'text-slate-400'}`}>
                 {s.n}. {s.label}
-                {s.done && (s.extra?.approvedBy || s.extra?.interviewDate || s.completedAt) && (
+                {s.inProcess && <span className="ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-violet-100 text-violet-800">{s.note}</span>}
+                {s.done && !s.inProcess && (s.extra?.approvedBy || s.extra?.interviewDate || s.completedAt) && (
                   <span className="text-slate-400"> · {[
                     s.extra?.approvedBy && `by ${s.extra.approvedBy}`,
                     s.extra?.signedOn && `signed ${fmt(s.extra.signedOn)}`,

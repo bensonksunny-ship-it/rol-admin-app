@@ -30,6 +30,16 @@ export const MEMBERSHIP_STAGES = [
 
 export const MANUAL_STAGE_KEYS = MEMBERSHIP_STAGES.filter((s) => !s.auto).map((s) => s.key)
 
+/**
+ * "Baptism in process": the person has a Baptism Application in the app that was
+ * submitted (or is under review / approved) but the baptism itself isn't recorded
+ * yet. That makes them eligible to apply for membership; only the Certificate &
+ * Card (Stage 8) waits for the baptism to be recorded.
+ */
+export const BAPTISM_IN_PROCESS_STATUSES = ['submitted', 'info_requested', 'approved']
+export const BAPTISM_IN_PROCESS_LABEL = 'Baptism is in process'
+export const isBaptismInProcess = (app) => !!app && !app.withheld && BAPTISM_IN_PROCESS_STATUSES.includes(app.status)
+
 export const hasMembershipPipeline = (entry) => !!entry?.membershipPipeline?.startedAt
 
 /** Withheld = paused by staff (Withhold Application); every stage is kept and
@@ -52,16 +62,18 @@ export function membershipHoldRights(userProfile, ctx = {}) {
 }
 
 /**
- * Every stage's state for one person. `facts` = { hasCell, baptised, application }
- * where application is their latest membership application (any status).
+ * Every stage's state for one person. `facts` = { hasCell, baptised, baptismInProcess, application }
+ * where application is their latest membership application (any status) and
+ * baptismInProcess = a submitted Baptism Application (isBaptismInProcess), which
+ * clears Stage 2 provisionally (`inProcess: true`).
  * Returns [{ ...stage, done, completedAt, by, extra }], in order.
  */
-export function resolveMembershipStages(entry, { hasCell, baptised, application } = {}) {
+export function resolveMembershipStages(entry, { hasCell, baptised, baptismInProcess = false, application } = {}) {
   const stored = entry?.membershipPipeline?.stages || {}
   const appDone = !!application && ['submitted', 'info_requested', 'approved'].includes(application.status)
   const auto = {
     cellMembership: { done: !!hasCell },
-    baptism: { done: !!baptised },
+    baptism: { done: !!baptised || !!baptismInProcess, inProcess: !baptised && !!baptismInProcess, note: !baptised && baptismInProcess ? BAPTISM_IN_PROCESS_LABEL : '' },
     applicationSubmitted: { done: appDone, completedAt: appDone ? application.submittedAt : null },
   }
   return MEMBERSHIP_STAGES.map((s) => {
@@ -94,6 +106,9 @@ export function advanceBlockReason(stage, stages, { canCaring, canPastor, canFir
   const cur = currentStage(stages)
   if (!cur || cur.key !== stage.key) return 'Complete the earlier stages first.'
   if (stage.auto) return 'Completes automatically from church records.'
+  if (stage.key === 'certificateAndCardIssued' && stages.find((s) => s.key === 'baptism')?.inProcess) {
+    return 'Baptism is still in process. Record the baptism before issuing the certificate & card.'
+  }
   if (canFirstLady && FIRST_LADY_STAGE_KEYS.includes(stage.key)) return ''
   if (stage.who === 'pastor' && !canPastor) return 'Only the Senior Pastor can give Pastoral Approval.'
   if (stage.who === 'caring' && !canCaring) return 'Only the Caring team can update this stage.'

@@ -4,6 +4,8 @@
 //
 //   pipeline: {
 //     facts:  { baptised, partnerBaptised, member, partnerMember, partnerInPcs, sig } — PCS mirror
+//             + baptismInProcess / partnerBaptismInProcess (a submitted Baptism
+//               Application in the app — counts for Stage 1, like the membership rule)
 //     stages: { <key>: { status: 'completed' | 'waived' | 'deferred', completedAt, by, …extra } }
 //   }
 //
@@ -11,11 +13,12 @@
 // Caring events, the Cell Leader's endorsement), so they can't drift; the others are
 // recorded by staff, strictly in order, gated by role (stageBlockReason). Names shown
 // on forms / banns / certificate are Official Names; no internal ids are displayed.
+import { isBaptismInProcess } from './membershipPipeline'
 import { eventForApplication } from './pastoralApplications'
 
 export const MARRIAGE_STAGES = [
   { key: 'baptism',          n: 1,  label: 'Baptism',                 who: 'decide', auto: true,
-    detail: 'Baptism on PCS (both partners when both are on PCS), or a recorded waiver' },
+    detail: 'Baptism on PCS (both partners when both are on PCS)' },
   { key: 'membership',       n: 2,  label: 'Membership',              who: 'caring', auto: true,
     detail: 'Active church membership on PCS (or verified by Caring)' },
   { key: 'application',      n: 3,  label: 'Application',             auto: true,
@@ -69,9 +72,17 @@ export function marriageEventFor(app, events) {
  * [{ ...stage, state: 'done' | 'waived' | 'skipped' | 'current' | 'blocked' | 'waiting', finished, note, rec }].
  * `events` = Caring events (for the Marriage / Engagement stages).
  */
-export function resolveMarriageStages(app, events = []) {
+export function resolveMarriageStages(app, events = [], live = {}) {
   const stored = app?.pipeline?.stages || {}
-  const facts = app?.pipeline?.facts || {}
+  // Live facts (the office modal's PCS read) override the stored mirror, and live
+  // Baptism Applications mark "Baptism in process" — so Stage 1 never waits for a
+  // mirror write.
+  const facts = { ...(app?.pipeline?.facts || {}), ...(live.facts || {}) }
+  if (Array.isArray(live.baptismApps)) {
+    const inProcess = (id) => !!id && live.baptismApps.some((a) => a.pcsEntryId === id && isBaptismInProcess(a))
+    if (inProcess(app?.pcsEntryId)) facts.baptismInProcess = true
+    if (facts.partnerInPcs && inProcess(facts.partnerPcsEntryId)) facts.partnerBaptismInProcess = true
+  }
   const pendingChanges = (app?.changeRequests || []).filter((r) => r.status === 'pending').length
   const marriageEv = marriageEventFor(app, events)
   const engagementEv = engagementEventFor(app, events)
@@ -81,9 +92,14 @@ export function resolveMarriageStages(app, events = []) {
   const auto = {
     baptism: () => {
       if (stored.baptism?.status === 'waived') return { state: 'waived', note: `Waived${stored.baptism.reason ? `: ${stored.baptism.reason}` : ''}` }
-      const partnerOk = !facts.partnerInPcs || facts.partnerBaptised
-      if (facts.baptised && partnerOk) return { state: 'done', note: facts.partnerInPcs ? 'Both baptised (PCS)' : 'Baptised (PCS) · partner checked at Verification' }
-      return { state: 'open', note: !facts.baptised ? 'No baptism on PCS' : 'Partner has no baptism on PCS' }
+      const meOk = facts.baptised || facts.baptismInProcess
+      const partnerOk = !facts.partnerInPcs || facts.partnerBaptised || facts.partnerBaptismInProcess
+      if (meOk && partnerOk) {
+        const inProcess = (!facts.baptised && facts.baptismInProcess) || (facts.partnerInPcs && !facts.partnerBaptised && facts.partnerBaptismInProcess)
+        if (inProcess) return { state: 'done', inProcess: true, note: 'Baptism in process (application submitted)' }
+        return { state: 'done', note: facts.partnerInPcs ? 'Both baptised (PCS)' : 'Baptised (PCS) · partner checked at Verification' }
+      }
+      return { state: 'open', note: !meOk ? 'No baptism on PCS' : 'Partner has no baptism on PCS' }
     },
     membership: () => {
       if (facts.member) return { state: 'done', note: 'Active member (PCS)' }
@@ -169,7 +185,7 @@ export function marriageRoleBlock(stage, rights = {}) {
 /** Can the current stage be acted on now? '' when yes, else why not. */
 export function marriageStageBlock(stage, stages, rights) {
   const cur = currentMarriageStage(stages)
-  // The baptism waiver and the membership check sit on auto stages but are actions.
+  // The baptism window and the membership check sit on auto stages but open as actions.
   if (!cur || cur.key !== stage.key) return 'Complete the earlier stages first.'
   if (stage.key === 'application' || stage.key === 'engagement' || stage.key === 'marriage') return 'Completes automatically from the form and Caring → Events.'
   return marriageRoleBlock(stage, rights)
@@ -185,8 +201,8 @@ export function undoableMarriageStage(stages) {
 }
 
 /** Levels for My Workspace → Marriage Applications ribbon (applicationLevels). */
-export function marriageApplicationLevels(app, events) {
-  return resolveMarriageStages(app, events).map((s) => ({
+export function marriageApplicationLevels(app, events, live = {}) {
+  return resolveMarriageStages(app, events, live).map((s) => ({
     key: s.key, label: s.label,
     state: s.finished ? 'done' : s.state === 'blocked' ? 'blocked' : s.state === 'current' ? 'current' : 'waiting',
     note: s.state === 'waived' ? 'Waived' : s.state === 'skipped' ? 'Not applicable' : s.note,

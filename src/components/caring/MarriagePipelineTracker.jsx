@@ -55,9 +55,10 @@ function coupleRow(app, ev) {
  * rights = { canCaring, canDecide, canPastor, canFirstLady }; `by` = who is acting.
  * cellGroup = { id, cellName, leader, leaderPersonId } for the Cell Leader request.
  */
-export default function MarriagePipelineTracker({ app, events = [], rights = {}, by = '', facts = null, cellGroup = null, compact = false }) {
+// baptismApps = live Baptism Applications ("Baptism in process" for Stage 1).
+export default function MarriagePipelineTracker({ app, events = [], rights = {}, by = '', facts = null, cellGroup = null, compact = false, baptismApps = null }) {
   const [openKey, setOpenKey] = useState(null)
-  const stages = resolveMarriageStages(app, events)
+  const stages = resolveMarriageStages(app, events, { facts: facts || undefined, baptismApps: baptismApps || undefined })
   const cur = currentMarriageStage(stages)
   const doneCount = stages.filter((s) => s.finished).length
 
@@ -101,7 +102,7 @@ export default function MarriagePipelineTracker({ app, events = [], rights = {},
       {cur && (block
         ? <p className="text-[11px] text-slate-400">{block}</p>
         : <button type="button" onClick={() => setOpenKey(cur.key)} className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700">
-            {cur.key === 'baptism' ? 'Baptism / Waiver' : cur.key === 'membership' ? 'Check Membership' : cur.action || 'Open'}
+            {cur.key === 'baptism' ? 'Baptism' :cur.key === 'membership' ? 'Check Membership' : cur.action || 'Open'}
           </button>)}
       {!compact && (
         <ol className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 pt-1">
@@ -173,18 +174,11 @@ function StageWindow({ stage, stages, app, events, rights, by, facts, cellGroup,
       case 'baptism': return (
         <div className="space-y-3">
           <Facts rows={[
-            [sides.find((s) => s.side === 'applicant')?.label || 'Applicant', facts.baptised ? 'Baptised (PCS)' : 'No baptism on PCS'],
-            [sides.find((s) => s.side === 'partner')?.label || 'Partner', !facts.partnerInPcs ? 'Not on PCS — baptism proof checked at Verification' : facts.partnerBaptised ? 'Baptised (PCS)' : 'No baptism on PCS'],
+            [sides.find((s) => s.side === 'applicant')?.label || 'Applicant', facts.baptised ? 'Baptised (PCS)' : facts.baptismInProcess ? 'Baptism in process (application submitted)' : 'No baptism on PCS'],
+            [sides.find((s) => s.side === 'partner')?.label || 'Partner', !facts.partnerInPcs ? 'Not on PCS — baptism proof checked at Verification' : facts.partnerBaptised ? 'Baptised (PCS)' : facts.partnerBaptismInProcess ? 'Baptism in process (application submitted)' : 'No baptism on PCS'],
           ]} />
           {stage.state === 'waived' && <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">Baptism requirement waived{rec.reason ? `: ${rec.reason}` : ''}{rec.by ? ` — by ${rec.by}` : ''}{rec.completedAt ? `, ${fmt(rec.completedAt)}` : ''}.</p>}
-          {canEdit && stage.state !== 'done' && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3 space-y-2">
-              <p className="text-xs font-bold text-amber-900">Waive Off Baptism Requirement</p>
-              <textarea rows={2} value={form.reason} onChange={(e) => set('reason', e.target.value)} placeholder="Brief reason for the waiver (required)" className={`${inp} resize-none`} />
-              <button type="button" disabled={busy || !form.reason.trim()} onClick={() => save({ status: 'waived', reason: form.reason.trim() })} className={PRIMARY}>Waive Baptism Requirement</button>
-            </div>
-          )}
-          {!canEdit && stage.state !== 'done' && stage.state !== 'waived' && <p className="text-xs text-slate-500">Record the baptism on the PCS profile and this completes automatically.</p>}
+          {stage.state !== 'done' && stage.state !== 'waived' && <p className="text-xs text-slate-500">Record the baptism on the PCS profile and this completes automatically.</p>}
         </div>
       )
       case 'membership': return (
