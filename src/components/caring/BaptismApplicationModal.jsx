@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { CustomAnswersView } from '../applications/AdditionalQuestions'
 import { createPortal } from 'react-dom'
 import { useAuth } from '../../context/AuthContext'
 import { canMakeCaringDecisions } from '../../utils/access'
@@ -212,11 +213,12 @@ export default function BaptismApplicationModal({ entry, prefill, userEmail, onC
                       </div>
                     ))}
                   </div>
+                  <CustomAnswersView app={app} className="mx-4 mb-3" />
                   {app.signatureDataUrl && <div className="p-3"><img src={app.signatureDataUrl} alt="Signature" className="max-h-16" /></div>}
                 </div>
               )}
 
-              {/* Stage 2 (Cell Leader sign-off) + Stage 3 (MCQ exam) with the progress tracker */}
+              {/* Stage 2 (Cell Leader sign-off) + Stage 5 (MCQ exam) with the 6-stage progress tracker */}
               {app.status !== 'pending' && <BaptismStagesPanel app={app} entry={entry} by={userEmail} />}
 
               {/* Formal Batch No. + Serial No. → Form ID "B-<batch> / <serial>" — office

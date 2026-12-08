@@ -24,6 +24,8 @@ import {
   FieldPath,
 } from 'firebase/firestore'
 import { isYesAnswer } from '../constants/applicationReviewTemplates'
+import { activeFormQuestions, normalizeCustomQuestion, FORM_KEYS } from '../constants/applicationFormQuestions'
+import { normalizeLayout } from '../constants/applicationFormLayout'
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage'
 import { auth, db, storage, functions, httpsCallable } from '../lib/firebase'
 import { ROLES, deriveRoleFromPositions, departmentNameVariants } from '../constants/roles'
@@ -33,6 +35,7 @@ import { unlockDocId } from '../utils/financeEntryLock'
 import { normalizeEngagementType } from '../utils/pcsEngagement'
 import { subDeptMatchKey } from '../utils/subDeptMatch'
 import { mergeFamilyIntoProfile } from '../utils/familyDetails'
+import { applicationPcsTargets, mergeVerifiedValues, describeSyncedFields } from '../utils/applicationPcsSync'
 import { userLinksToCellGroup } from '../utils/cellReportPermissions'
 import { SCHEDULER_FIELDS, schedulerFields, schedulerStamp } from '../utils/songScheduler'
 import { splitNames } from '../utils/programPeople'
@@ -2050,6 +2053,12 @@ export async function updateFinanceExpense(id, data) {
   })
 }
 
+/** Bill number only (department View Entries) — leaves every other field as it is. */
+export async function updateFinanceExpenseBillNo(id, billNo) {
+  if (!db || !id) return
+  await updateDoc(doc(db, 'finance_expense', id), { billNo: String(billNo || '').trim(), updatedAt: Timestamp.now() })
+}
+
 export async function deleteFinanceExpense(id) {
   await deleteDoc(doc(db, 'finance_expense', id))
 }
@@ -3957,6 +3966,8 @@ function mapPCSDoc(d) {
     awayUntil: data.awayUntil || '',
     awayNote: data.awayNote || '',
     awayPeriods: Array.isArray(data.awayPeriods) ? data.awayPeriods : [],
+    // Accepted Suggest Change requests (marriage application) → PCS Activity History.
+    changeHistory: Array.isArray(data.changeHistory) ? data.changeHistory : [],
     // Membership onboarding pipeline — see utils/membershipPipeline.js
     membershipPipeline: data.membershipPipeline && typeof data.membershipPipeline === 'object' ? data.membershipPipeline : null,
     // Relocated / Moved Out — see utils/relocation.js
@@ -4099,6 +4110,13 @@ export async function setMembershipStage(entryId, stageKey, rec, by = '') {
     // Undoing the last stage reopens a completed pipeline.
     ...(rec ? {} : { 'membershipPipeline.status': 'in_progress', 'membershipPipeline.completedAt': deleteField() }),
   })
+  // Verification (Stage 4) → the membership form's details into PCS.
+  if (rec && stageKey === 'verification') {
+    const apps = await getDocs(query(collection(db, MEMBERSHIP_APPLICATIONS), where('pcsEntryId', '==', entryId))).catch(() => null)
+    const latest = (apps?.docs || []).map((d) => ({ id: d.id, ...d.data() })).filter((a) => a.status && a.status !== 'pending')
+      .sort((a, b) => (toDate(b.createdAt)?.getTime?.() || 0) - (toDate(a.createdAt)?.getTime?.() || 0))[0]
+    if (latest) await syncVerifiedApplicationToPcs('membership', latest.id, { stage: 'verified', by })
+  }
   return value
 }
 
@@ -6691,6 +6709,81 @@ export async function saveApplicationReviewTemplates(templates, updatedBy) {
   await setDoc(doc(db, ...APPLICATION_REVIEW_TEMPLATES_DOC), { ...data, ...stamp }, { merge: true })
 }
 
+// Application Questions → Application Forms: the extra questions Caring adds to the
+// Baptism / Membership / Marriage forms ({ baptism: [q], membership: [q], marriage: [q] },
+// constants/applicationFormQuestions.js). A new application link copies the form's
+// active questions onto itself (customQuestions), so the signed-out apply page never
+// reads this doc. Same writers as application_review_templates.
+const APPLICATION_FORM_QUESTIONS_DOC = ['settings', 'application_form_questions']
+
+export function subscribeApplicationFormQuestions(onChange, onError) {
+  if (!db) { onChange({}); return () => {} }
+  return onSnapshot(
+    doc(db, ...APPLICATION_FORM_QUESTIONS_DOC),
+    (snap) => onChange(snap.exists() ? snap.data() : {}),
+    (err) => { console.error('subscribeApplicationFormQuestions:', err); onError?.(err) }
+  )
+}
+
+// Public mirror for the signed-out apply pages: per form { questions: active added
+// questions, layout: built-in field edits + order } — no staff names. Readable by
+// anyone (firestore.rules); written with every save below.
+const APPLICATION_FORM_PUBLIC_DOC = ['settings', 'application_form_public']
+
+/**
+ * Saves one or more forms' added questions ({ baptism?: [q], … }) and layouts
+ * ({ baptism?: { order, fields }, … } → `<form>Layout`). Each given key replaces the
+ * stored value whole (so a reset override or a deleted question really goes), then
+ * the public mirror of those forms is rewritten.
+ */
+export async function saveApplicationFormQuestions(forms, updatedBy, layouts = {}) {
+  if (!db) throw new Error('Database unavailable')
+  const at = Timestamp.now()
+  const data = { updatedBy: updatedBy || 'unknown', updatedAt: at }
+  const keys = [...new Set([...Object.keys(forms || {}), ...Object.keys(layouts || {})])].filter((k) => FORM_KEYS.includes(k))
+  for (const k of keys) {
+    if (forms?.[k]) data[k] = forms[k]
+    if (layouts?.[k]) data[`${k}Layout`] = normalizeLayout(layouts[k])
+  }
+  const ref = doc(db, ...APPLICATION_FORM_QUESTIONS_DOC)
+  await setDoc(ref, data, { mergeFields: Object.keys(data) })
+  const all = (await getDoc(ref)).data() || {}
+  const pub = Object.fromEntries(keys.map((k) => [k, { questions: activeFormQuestions(k, all), layout: normalizeLayout(all[`${k}Layout`]) }]))
+  await setDoc(doc(db, ...APPLICATION_FORM_PUBLIC_DOC), { ...pub, updatedAt: at }, { mergeFields: [...keys, 'updatedAt'] })
+}
+
+/**
+ * Apply pages (signed-out): one form's live { questions, layout }, or null when it
+ * can't be read (rules not deployed yet, offline, never saved) — the page then uses
+ * the questions copied onto its link and the built-in fields as they are.
+ */
+export async function getApplicationFormPublic(form) {
+  if (!db || !FORM_KEYS.includes(form)) return null
+  try {
+    const snap = await getDoc(doc(db, ...APPLICATION_FORM_PUBLIC_DOC))
+    const v = snap.exists() ? snap.data()?.[form] : null
+    if (!v) return null
+    return {
+      questions: (Array.isArray(v.questions) ? v.questions : []).map(normalizeCustomQuestion).filter((q) => q.text.trim()),
+      layout: normalizeLayout(v.layout),
+    }
+  } catch (err) {
+    console.warn('getApplicationFormPublic:', err?.code || err)
+    return null
+  }
+}
+
+/** The active extra questions of one form for a new link ([] if none or unreadable). */
+async function formQuestionsForNewLink(form) {
+  try {
+    const snap = await getDoc(doc(db, ...APPLICATION_FORM_QUESTIONS_DOC))
+    return activeFormQuestions(form, snap.exists() ? snap.data() : {})
+  } catch (err) {
+    console.warn('formQuestionsForNewLink:', err?.code || err)
+    return []
+  }
+}
+
 // Global "Senior Pastor" designation — replaces the hardcoded SENIOR_PASTOR_NAME
 // fallback in utils/seniorPastor.js (see useSeniorPastor) once a Founder assigns one
 // from a PCS entry (DepartmentHub.jsx's PCS "⋮ More options" menu). Single settings
@@ -8835,6 +8928,7 @@ export async function createBaptismApplication({ pcsEntryId, visitorId, personId
     place: '',
     prefill: prefill || {},
     applicant: {},
+    customQuestions: await formQuestionsForNewLink('baptism'),
     photoDataUrl: '', signatureDataUrl: '', declarationAccepted: false,
     status: 'pending', officeNotes: '',
     createdAt: Timestamp.now(), createdBy,
@@ -8963,7 +9057,7 @@ export const deleteBaptismApplicationFully = (app) => cancelApplication('baptism
 // gets a ribbon on My Workspace (workspace_notifications type 'baptism_cell_signoff'),
 // confirms readiness after a shared cell meeting, and their answer is written onto
 // the application (cellLeaderSignoff) — see utils/baptismProgress.js. Signing off
-// also opens the Stage 3 exam link for BAPTISM_EXAM_DAYS (examOpenUntil).
+// also opens the exam link (Stage 5 since Dec 2026, after the batch link) for BAPTISM_EXAM_DAYS (examOpenUntil).
 const BAPTISM_EXAM_DAYS = 60
 
 export async function requestBaptismCellSignoff(app, { candidateName = '', cellName = '', cellGroup = null, cellLeaderName = '', leaderPersonId = '', phone = '', by = '' } = {}) {
@@ -8974,6 +9068,13 @@ export async function requestBaptismCellSignoff(app, { candidateName = '', cellN
     leaderEmail = p?.exists() ? String(p.data().email || '') : ''
   }
   const account = await findCellLeaderAccount({ cellGroup, cellLeaderName, leaderEmail })
+  // A Cell Leader Interview still valid for this person (same cell, < 3 months)
+  // completes Stage 2 straight away — no second meeting.
+  const { interview, types } = await cellLeaderInterviewContext(app.pcsEntryId, 'baptism', { cellGroup, cellName })
+  if (interview) {
+    await completeBaptismSignoffFromInterview(app, interview, by)
+    return { request: null, account, autoCompleted: interview }
+  }
   const prev = app.cellLeaderRequest
   if (prev?.notificationId && prev.status === 'Requested') {
     await updateDoc(doc(db, WORKSPACE_NOTIFICATIONS, prev.notificationId), { status: 'cancelled', respondedAt: nowIso() }).catch(() => {})
@@ -8995,6 +9096,8 @@ export async function requestBaptismCellSignoff(app, { candidateName = '', cellN
     status: 'pending',
     applicationId: app.id,
     candidatePcsId: app.pcsEntryId || '',
+    cellGroupId: cellGroup?.id || '',
+    interviewTypes: types,
     candidateName: candidateName || '',
     candidateCell: cellName || '',
     candidatePhone: phone || '',
@@ -9039,7 +9142,7 @@ export function subscribeMyBaptismSignoffs({ uid, email }, onChange) {
  * Stage 2 flagged with their note (Caring can re-send later). The application and
  * the ribbon change in one batch. Rules: only the leader the request was sent to.
  */
-export async function submitBaptismCellSignoff(notif, { ready, checks = {}, questions = null, notes = '', by = '', uid = '' }) {
+export async function submitBaptismCellSignoff(notif, { ready, checks = {}, questions = null, notes = '', by = '', uid = '', interviewId = '' }) {
   if (!db || !notif?.id || !notif.applicationId) throw new Error('Missing request')
   const at = nowIso()
   const cleanNotes = String(notes || '').trim()
@@ -9051,6 +9154,7 @@ export async function submitBaptismCellSignoff(notif, { ready, checks = {}, ques
       checks, notes: cleanNotes,
       // The questions as worded when answered (Application Questions settings).
       ...(questions ? { questions } : {}),
+      ...(interviewId ? { interviewId } : {}),
     },
     'cellLeaderRequest.status': ready ? 'Completed' : 'Declined',
     'cellLeaderRequest.respondedAt': at,
@@ -9114,7 +9218,7 @@ export async function recordBaptismCellSignoffByStaff(app, { by = '' } = {}) {
   }
 }
 
-/** Stage 3: Caring marks the MCQ exam passed by hand (attempts are kept). */
+/** Stage 5: Caring marks the MCQ exam passed by hand (attempts are kept). */
 export async function markBaptismExamPassed(app, { by = '' } = {}) {
   if (!db || !app?.id) throw new Error('Missing application')
   await updateDoc(doc(db, BAPTISM_APPLICATIONS, app.id), {
@@ -9123,7 +9227,7 @@ export async function markBaptismExamPassed(app, { by = '' } = {}) {
   })
 }
 
-// ── Baptism Stage 3: MCQ exam ────────────────────────────────────────────────
+// ── Baptism Stage 5: MCQ exam ────────────────────────────────────────────────
 /** Candidate's attempt from /baptism-exam (works signed-out; rules allow only `exam`). */
 export async function submitBaptismExamAttempt(app, { answers, passed }) {
   if (!db || !app?.id) throw new Error('Missing link')
@@ -9166,6 +9270,7 @@ export async function createMembershipApplication({ pcsEntryId, visitorId, perso
     pcsEntryId, visitorId: visitorId || '', personId: personId || '',
     prefill: prefill || {},
     applicant: {},
+    customQuestions: await formQuestionsForNewLink('membership'),
     photoDataUrl: '', signatureDataUrl: '', documents: {},
     status: 'pending', officeNotes: '',
     createdAt: Timestamp.now(), createdBy,
@@ -9321,6 +9426,7 @@ export async function purgeMembershipIdProof(token, url = '', by = '') {
 export async function updateMembershipApplication(token, data) {
   if (!db || !token) return
   await updateDoc(doc(db, MEMBERSHIP_APPLICATIONS, token), data)
+  if (data?.status === 'approved') await syncVerifiedApplicationToPcs('membership', token, { stage: 'approved', by: data.decidedBy || '' })
 }
 
 /** Close the application link (it does not expire on time): when the membership
@@ -9370,17 +9476,40 @@ function caringEventFieldWrites(event) {
   const add = (participantKey, coll, id, mode, fields) => { if (id) writes.push({ participantKey, coll, id, mode, fields }) }
   for (const p of event.participants || []) {
     if (event.type === 'baptism') {
-      add(p.key, MEMBER_PROFILES_COLLECTION, p.visitorId, 'merge', {
-        baptised: 'yes', baptismDate: event.date, baptismChurch: event.venue || '',
-        baptismBatch: event.batchCode || '', baptismSerialNo: p.serialNo, baptismOfficiant: event.officiant || '',
-        baptismTime: event.time || '', baptismEventId: event.id,
-      })
-      add(p.key, PEOPLE_COLLECTION, p.personId, 'update', { baptised: 'yes', baptismDate: event.date, baptismChurch: event.venue || '' })
+      // Dec 2026, user's rule: a participant is Baptised only once the event is
+      // marked Completed. Until then the event only records that a baptism is
+      // scheduled for them ("Baptism is in process" in PCS).
+      if (event.status === 'completed') {
+        add(p.key, MEMBER_PROFILES_COLLECTION, p.visitorId, 'merge', {
+          baptised: 'yes', baptismDate: event.date, baptismChurch: event.venue || '',
+          baptismBatch: event.batchCode || '', baptismSerialNo: p.serialNo, baptismOfficiant: event.officiant || '',
+          baptismTime: event.time || '', baptismEventId: event.id,
+        })
+        add(p.key, PEOPLE_COLLECTION, p.personId, 'update', { baptised: 'yes', baptismDate: event.date, baptismChurch: event.venue || '' })
+      } else {
+        const scheduled = { baptismScheduledEventId: event.id, baptismScheduledDate: event.date || '', baptismScheduledBatch: event.batchCode || '' }
+        add(p.key, MEMBER_PROFILES_COLLECTION, p.visitorId, 'merge', scheduled)
+        add(p.key, PEOPLE_COLLECTION, p.personId, 'update', scheduled)
+      }
     } else if (event.type === 'marriage') {
       // Couple row: writes both partners. Individual row: writes this person only
       // (their partner is a row of its own).
       const partner = couplePartnerOf(event, p) || {}
       const pair = p.spouse ? [[p, partner], [partner, p]] : [[p, partner]]
+      // Until Caring marks the event Completed the couple is only "Marriage in
+      // Process": maritalStatus / spouse are left alone and the proposed date and
+      // bride/groom are recorded instead. Mark Completed re-saves the event, which
+      // undoes these and writes Married + Marriage Date + Spouse.
+      if (event.status !== 'completed') {
+        for (const [me, other] of pair) {
+          add(p.key, MEMBER_PROFILES_COLLECTION, me.visitorId, 'merge', {
+            marriageInProcess: true, proposedMarriageDate: event.date || '',
+            marriagePartnerName: other.name || '', marriagePartnerVisitorId: other.visitorId || '',
+            marriageEventId: event.id, marriageChurchSide: event.churchSide || '',
+          })
+        }
+        continue
+      }
       for (const [me, other] of pair) {
         add(p.key, MEMBER_PROFILES_COLLECTION, me.visitorId, 'merge', {
           maritalStatus: 'Married', marriageDate: event.date, spouseName: other.name || '',
@@ -9647,9 +9776,24 @@ export async function updateCaringEventParticipants(eventId, participants) {
   await updateDoc(doc(db, CARING_EVENTS, eventId), { participants })
 }
 
-/** Set a Caring event's status ('scheduled' | 'completed') without re-syncing PCS. */
+/**
+ * Set a Caring event's status ('scheduled' | 'completed'). Not re-synced into PCS,
+ * except a Marriage or Baptism event moving into / out of Completed: that re-saves
+ * it, so the couple switch between "Marriage in Process" (bride/groom, proposed
+ * date) and Married (spouse, marriage date), and baptism participants between
+ * "Baptism is in process" and Baptised (date, church) — see caringEventFieldWrites.
+ */
 export async function setCaringEventStatus(eventId, status, by = '') {
   if (!db || !eventId) return
+  const snap = await getDoc(doc(db, CARING_EVENTS, eventId))
+  const ev = snap.exists() ? mapCaringEvent(snap) : null
+  // Baptism too (Dec 2026): Baptised only once Completed, "Baptism is in process" before.
+  if ((ev?.type === 'marriage' || ev?.type === 'baptism') && (ev.status === 'completed') !== (status === 'completed')) {
+    const done = status === 'completed'
+    await saveCaringEvent({ ...ev, status, completedAt: done ? new Date().toISOString() : null, completedBy: done ? by : '' },
+      { previous: ev, savedBy: by || ev.updatedBy || '' })
+    return
+  }
   await updateDoc(doc(db, CARING_EVENTS, eventId), {
     status, ...(status === 'completed' ? { completedAt: Timestamp.now(), completedBy: by } : { completedAt: null, completedBy: '' }),
   })
@@ -9887,6 +10031,7 @@ export async function createMarriageApplication({ pcsEntryId, visitorId, personI
   const payload = {
     pcsEntryId, visitorId: visitorId || '', personId: personId || '',
     prefill: prefill || {}, applicant: {},
+    customQuestions: await formQuestionsForNewLink('marriage'),
     // The Marriage event the couple is on (Dec 2026: an application is opened only
     // after that event exists with both partners on it).
     ...(linkedEventId ? { linkedEventId } : {}),
@@ -9939,6 +10084,10 @@ export async function setMarriageStage(token, key, rec, by = '', extraUpdates = 
   if (!db || !token || !key) throw new Error('Missing stage')
   const value = rec ? { ...rec, status: rec.status || 'completed', completedAt: nowIso(), by: by || '' } : deleteField()
   await updateDoc(doc(db, MARRIAGE_APPLICATIONS, token), { [`pipeline.stages.${key}`]: value, ...extraUpdates })
+  // Verification (Stage 4) and Pastoral Approval (Stage 9) → submitted details into PCS.
+  if (rec && (rec.status || 'completed') === 'completed' && (key === 'verification' || key === 'pastoralApproval')) {
+    await syncVerifiedApplicationToPcs('marriage', token, { stage: key === 'verification' ? 'verified' : 'approved', by })
+  }
   return rec ? value : null
 }
 
@@ -9982,6 +10131,9 @@ export async function requestMarriageCellSignoff(app, { coupleName = '', cellNam
     leaderEmail = p?.exists() ? String(p.data().email || '') : ''
   }
   const account = await findCellLeaderAccount({ cellGroup, cellLeaderName, leaderEmail })
+  // The signature is always asked for; a still-valid Cell Leader Interview only
+  // spares the leader the questions (the notification carries it).
+  const { interview, types } = await cellLeaderInterviewContext(app.pcsEntryId, 'marriage', { cellGroup, cellName })
   const prev = app.cellLeaderRequest
   if (prev?.notificationId && prev.status === 'Requested') {
     await updateDoc(doc(db, WORKSPACE_NOTIFICATIONS, prev.notificationId), { status: 'cancelled', respondedAt: nowIso() }).catch(() => {})
@@ -9995,6 +10147,9 @@ export async function requestMarriageCellSignoff(app, { coupleName = '', cellNam
   }
   await setDoc(notifRef, {
     type: 'marriage_cell_signoff', status: 'pending', applicationId: app.id,
+    candidatePcsId: app.pcsEntryId || '', cellGroupId: cellGroup?.id || '',
+    interviewTypes: interview ? ['marriage'] : types,
+    interview: interview ? { id: interview.id, at: interview.at || '', leaderName: interview.leaderName || '' } : null,
     coupleName: coupleName || '', candidateCell: cellName || '', cellLeaderName: cellLeaderName || '',
     recipientName: request.recipientName, recipientUid: request.recipientUid, recipientEmail: request.recipientEmail,
     createdBy: request.requestedBy, createdAt: Timestamp.now(),
@@ -10024,7 +10179,7 @@ export function subscribeMyMarriageSignoffs({ uid, email }, onChange) {
 }
 
 /** The cell leader signs (digital signature + note). Rules: only the leader it was sent to. */
-export async function submitMarriageCellSignoff(notif, { signatureDataUrl = '', notes = '', by = '', uid = '' }) {
+export async function submitMarriageCellSignoff(notif, { signatureDataUrl = '', notes = '', by = '', uid = '', interviewId = '', answers = null, questions = null }) {
   if (!db || !notif?.id || !notif.applicationId) throw new Error('Missing request')
   const at = nowIso()
   const batch = writeBatch(db)
@@ -10032,6 +10187,7 @@ export async function submitMarriageCellSignoff(notif, { signatureDataUrl = '', 
     cellLeaderEndorsement: {
       status: 'endorsed', method: 'digital', at, leaderName: by || notif.cellLeaderName || 'Cell Leader', uid: uid || '',
       signatureDataUrl: signatureDataUrl || '', notes: String(notes || '').trim(), by: by || '',
+      ...(interviewId ? { interviewId } : {}), ...(answers ? { answers } : {}), ...(questions ? { questions } : {}),
     },
     'cellLeaderRequest.status': 'Completed',
     'cellLeaderRequest.respondedAt': at,
@@ -10098,12 +10254,53 @@ export async function decideMarriageChangeRequest(token, requestId, decision, de
       : r)),
   }
   const warnings = []
+  let historyPcsId = '' // whose PCS Activity History records an accepted change
   const value = String(req.suggested || '').trim()
   if (confirmed && value) {
     const pre = app.prefill || {}
     const isName = ['brideName', 'groomName', 'applicantName', 'partnerName'].includes(req.field)
     if (!isName) {
       updates[`${app.status === 'pending' ? 'prefill' : 'applicant'}.${req.field}`] = value
+      // Dec 2026: an accepted detail also goes to its source record: the Marriage
+      // event (wedding date / place / pastor, re-saved so PCS stays in sync) or
+      // that person's PCS member profile.
+      const evField = MARRIAGE_CHANGE_EVENT_FIELDS[req.field]
+      if (evField) {
+        const evId = app.linkedEventId
+        if (!evId) warnings.push('the Marriage event (none linked)')
+        else {
+          try {
+            const evSnap = await getDoc(doc(db, CARING_EVENTS, evId))
+            if (evSnap.exists()) {
+              const ev = mapCaringEvent(evSnap)
+              await saveCaringEvent({ ...ev, [evField]: value }, { previous: ev, savedBy: decidedBy || ev.updatedBy || '' })
+              historyPcsId = app.pcsEntryId || ''
+            } else warnings.push('the Marriage event')
+          } catch (err) {
+            console.warn('decideMarriageChangeRequest event field:', err?.code || err)
+            warnings.push('the Marriage event')
+          }
+        }
+      } else {
+        const target = marriageChangeProfileTarget(req.field)
+        if (target) {
+          try {
+            const pcsId = target.side === 'applicant' ? app.pcsEntryId : await marriagePartnerPcsId(app)
+            const pcsSnap = pcsId ? await getDoc(doc(db, CARING_PCS_COLLECTION, pcsId)) : null
+            const visitorId = (target.side === 'applicant' && app.visitorId) || (pcsSnap?.exists() ? pcsSnap.data().visitorId : '')
+            if (!pcsId) warnings.push('the partner\'s PCS profile (not on PCS)')
+            else if (!visitorId) warnings.push('the PCS profile (no member profile)')
+            else {
+              await setDoc(doc(db, MEMBER_PROFILES_COLLECTION, visitorId),
+                { [target.profileField]: value, updatedAt: Timestamp.now(), updatedBy: decidedBy || 'Marriage application' }, { merge: true })
+              historyPcsId = pcsId
+            }
+          } catch (err) {
+            console.warn('decideMarriageChangeRequest profile:', err?.code || err)
+            warnings.push('the PCS profile')
+          }
+        }
+      }
     } else {
       const side = req.field === 'applicantName' ? 'applicant'
         : req.field === 'partnerName' ? 'partner'
@@ -10160,6 +10357,7 @@ export async function decideMarriageChangeRequest(token, requestId, decision, de
             legalNameSource: 'Marriage application (Caring confirmed change)',
             legalNameVerifiedAt: Timestamp.now(), updatedAt: Timestamp.now(),
           })
+          historyPcsId = pcsId
         } catch (err) {
           console.warn('decideMarriageChangeRequest PCS:', err?.code || err)
           warnings.push('the PCS profile')
@@ -10168,7 +10366,45 @@ export async function decideMarriageChangeRequest(token, requestId, decision, de
     }
   }
   await updateDoc(ref, updates)
+  // Activity History on that person's PCS profile (caring_pcs.changeHistory).
+  if (historyPcsId) {
+    await updateDoc(doc(db, CARING_PCS_COLLECTION, historyPcsId), {
+      changeHistory: arrayUnion({
+        at: new Date().toISOString(), label: req.label || req.field, from: String(req.current || ''), to: value,
+        by: decidedBy || '', source: 'Marriage application',
+      }),
+    }).catch((err) => console.warn('decideMarriageChangeRequest history:', err?.code || err))
+  }
   return { warnings }
+}
+
+// Suggested-change field → what it updates when Caring accepts it.
+const MARRIAGE_CHANGE_EVENT_FIELDS = { marriageDate: 'date', marriagePlace: 'venue', solemnizationPastor: 'officiant' }
+const MARRIAGE_CHANGE_PROFILE_FIELDS = {
+  dob: 'dob', phone: 'phone', occupation: 'occupation', education: 'education', currentAddress: 'currentPlace',
+  fatherName: 'fatherName', motherName: 'motherName', permHouse: 'permanentAddress', baptismDate: 'baptismDate',
+  gender: 'gender', email: 'email',
+}
+/** { side, profileField } for a person field ('dob' / 'partnerDob' …), else null. */
+function marriageChangeProfileTarget(field) {
+  if (MARRIAGE_CHANGE_PROFILE_FIELDS[field]) return { side: 'applicant', profileField: MARRIAGE_CHANGE_PROFILE_FIELDS[field] }
+  const m = /^partner([A-Z].*)$/.exec(field || '')
+  const base = m ? m[1][0].toLowerCase() + m[1].slice(1) : ''
+  return base && MARRIAGE_CHANGE_PROFILE_FIELDS[base] && !['gender', 'email'].includes(base)
+    ? { side: 'partner', profileField: MARRIAGE_CHANGE_PROFILE_FIELDS[base] } : null
+}
+/** The partner's PCS entry: from the pipeline facts, else their row on the Marriage event. */
+async function marriagePartnerPcsId(app) {
+  const fromFacts = app.pipeline?.facts?.partnerPcsEntryId
+  if (fromFacts) return fromFacts
+  if (!app.linkedEventId) return ''
+  const evSnap = await getDoc(doc(db, CARING_EVENTS, app.linkedEventId)).catch(() => null)
+  if (!evSnap?.exists()) return ''
+  const ev = { id: evSnap.id, ...evSnap.data() }
+  const isMe = (r) => !!r?.pcsEntryId && r.pcsEntryId === app.pcsEntryId
+  const row = (ev.participants || []).find((r) => isMe(r) || isMe(r.spouse))
+  if (!row) return ''
+  return (isMe(row) ? (row.spouse?.pcsEntryId || couplePartnerOf(ev, row)?.pcsEntryId) : row.pcsEntryId) || ''
 }
 
 export async function updateMarriageApplication(token, data) {
@@ -10210,7 +10446,10 @@ export async function updateApplication(type, token, data) {
   const cfg = APPLICATION_COLLECTIONS[type]
   if (!db || !cfg || !token) return
   await updateDoc(doc(db, cfg[0], token), data)
-  if (data?.status === 'approved') await syncApplicationFamilyToProfile(type, token)
+  if (data?.status === 'approved') {
+    await syncApplicationFamilyToProfile(type, token)
+    await syncVerifiedApplicationToPcs(type, token, { stage: 'approved', by: data.decidedBy || '' })
+  }
 }
 
 /**
@@ -10236,6 +10475,85 @@ async function syncApplicationFamilyToProfile(type, token) {
   } catch (err) {
     console.error('syncApplicationFamilyToProfile:', err)
     updateDoc(ref, { familySyncError: String(err?.message || err) }).catch(() => {})
+  }
+}
+
+const APPLICATION_TITLE = { baptism: 'Baptism', membership: 'Membership', marriage: 'Marriage', dedication: 'Baby Dedication' }
+const PCS_ENTRY_CONTACT_FIELDS = ['phone', 'email', 'dob', 'nativity', 'currentPlace']
+
+/**
+ * Verified / Approved application → PCS Member Profile, by category (see
+ * utils/applicationPcsSync.js): Contact & Personal, Personal, Spiritual, the verified
+ * Official Name, and one Activity History line. Safe merge: only blank PCS fields
+ * are filled. Runs on approval (updateApplication / updateMembershipApplication /
+ * Marriage Pastoral Approval) and at the Membership / Marriage Verification stage;
+ * running it again changes nothing. Best-effort: never throws.
+ * stage: 'approved' | 'verified'.
+ */
+export async function syncVerifiedApplicationToPcs(type, token, { stage = 'approved', by = '' } = {}) {
+  const cfg = APPLICATION_COLLECTIONS[type]
+  if (!db || !cfg || !token) return
+  try {
+    const snap = await getDoc(doc(db, cfg[0], token))
+    if (!snap.exists()) return
+    const app = { id: snap.id, ...snap.data() }
+    if (app.status === 'pending') return // nothing submitted yet
+    for (const target of applicationPcsTargets(type, app)) {
+      const pcsId = target.side === 'applicant' ? app.pcsEntryId : await marriagePartnerPcsId(app)
+      if (!pcsId) continue
+      const pcsRef = doc(db, CARING_PCS_COLLECTION, pcsId)
+      const pcsSnap = await getDoc(pcsRef)
+      if (!pcsSnap.exists()) continue
+      const pcs = pcsSnap.data()
+      const visitorId = pcs.visitorId || (target.side === 'applicant' ? app.visitorId : '') || ''
+      const [profile, visitor, person] = await Promise.all([
+        visitorId ? getDoc(doc(db, MEMBER_PROFILES_COLLECTION, visitorId)).then((d) => (d.exists() ? d.data() : {})).catch(() => ({})) : {},
+        visitorId ? getDoc(doc(db, DELIGHT_VISITORS_COLLECTION, visitorId)).then((d) => (d.exists() ? d.data() : {})).catch(() => ({})) : {},
+        pcs.personId ? getDoc(doc(db, PEOPLE_COLLECTION, pcs.personId)).then((d) => (d.exists() ? d.data() : {})).catch(() => ({})) : {},
+      ])
+      // What the PCS profile shows now: member profile, else PCS entry / visitor / People.
+      const current = (f) => profile[f] || (PCS_ENTRY_CONTACT_FIELDS.includes(f) ? pcs[f] || visitor[f] : '') || person[f] || ''
+      let baptismInProcess = !!profile.baptismScheduledEventId
+      if (!baptismInProcess) {
+        const bq = await getDocs(query(collection(db, BAPTISM_APPLICATIONS), where('pcsEntryId', '==', pcsId))).catch(() => null)
+        baptismInProcess = (bq?.docs || []).some((d) => { const a = d.data(); return !a.withheld && ['submitted', 'info_requested', 'approved'].includes(a.status) })
+      }
+      const patch = mergeVerifiedValues(target.values, current, { baptismInProcess })
+      const synced = Object.keys(patch)
+      if (synced.length) {
+        const stamp = { updatedAt: Timestamp.now(), updatedBy: by || `${APPLICATION_TITLE[type]} application` }
+        if (visitorId) await setDoc(doc(db, MEMBER_PROFILES_COLLECTION, visitorId), { ...patch, ...stamp }, { merge: true })
+        else if (pcs.personId) await updateDoc(doc(db, PEOPLE_COLLECTION, pcs.personId), { ...patch, updatedAt: Timestamp.now() })
+      }
+
+      // Verified Official Name (forms / certificates); the Display Name is left alone.
+      const pcsPatch = {}
+      const official = String(target.officialName || '').trim()
+      if (official) {
+        const parts = official.split(/\s+/)
+        const split = { firstName: parts[0] || '', middleName: parts.length > 2 ? parts.slice(1, -1).join(' ') : '', lastName: parts.length > 1 ? parts[parts.length - 1] : '' }
+        const source = `${APPLICATION_TITLE[type]} application (${stage === 'verified' ? 'verified' : 'approved'})`
+        if (!String(pcs.legalName || '').trim()) {
+          Object.assign(pcsPatch, { legalName: official, legalNameParts: split, legalNameSource: source, legalNameVerifiedAt: Timestamp.now() })
+          synced.push('legalName')
+        } else if (pcs.legalName.trim().toLowerCase() === official.toLowerCase() && !pcs.legalNameVerifiedAt) {
+          Object.assign(pcsPatch, { legalNameSource: source, legalNameVerifiedAt: Timestamp.now() })
+        }
+      }
+
+      // Activity History: one line per application and stage.
+      const refKey = `${type}:${app.id}:${stage}`
+      if (!(pcs.changeHistory || []).some((c) => c?.ref === refKey)) {
+        pcsPatch.changeHistory = arrayUnion({
+          at: new Date().toISOString(), kind: 'verified', ref: refKey, by: by || '',
+          label: `${APPLICATION_TITLE[type]} Application ${stage === 'verified' ? 'verified' : 'approved'}`,
+          summary: synced.length ? describeSyncedFields(synced) : '',
+        })
+      }
+      if (Object.keys(pcsPatch).length) await updateDoc(pcsRef, { ...pcsPatch, updatedAt: Timestamp.now() })
+    }
+  } catch (err) {
+    console.error('syncVerifiedApplicationToPcs:', type, err)
   }
 }
 
@@ -10884,16 +11202,14 @@ export async function deleteDirectoryProfile(entry) {
 }
 
 /**
- * On approval, copy what a Baptism applicant gave about family onto their profile
- * (member_profiles): gender and parents' names, which the Certificate of Baptism
- * prints ("Son of" / "Daughter of …"). Other types: nothing to sync.
+ * On approval, copy what the applicant gave onto their PCS profile. Now the safe,
+ * category-based sync (syncVerifiedApplicationToPcs): only blank PCS fields are
+ * filled, e.g. gender and parents' names, which the Certificate of Baptism prints.
+ * Kept for the existing callers; running it again changes nothing.
  */
 export async function syncApplicationToProfile(type, app, by = '') {
-  if (type !== 'baptism' || !app?.visitorId) return
-  const v = (k) => String(app.applicant?.[k] || app.prefill?.[k] || '').trim()
-  const patch = {}
-  ;['gender', 'fatherName', 'motherName'].forEach((k) => { if (v(k)) patch[k] = v(k) })
-  if (Object.keys(patch).length) await upsertMemberProfile(app.visitorId, patch, by || 'baptism application')
+  if (!app?.id) return
+  await syncVerifiedApplicationToPcs(type, app.id, { stage: 'approved', by })
 }
 
 // ─── Membership interview requests → Deacon workspace ribbon ─────────────────
@@ -11065,6 +11381,12 @@ export async function requestCellLeaderApproval({ candidate, cellName, cellGroup
     leaderEmail = p?.exists() ? String(p.data().email || '') : ''
   }
   const account = await findCellLeaderAccount({ cellGroup, cellLeaderName, leaderEmail })
+  // A still-valid Cell Leader Interview completes Stage 5 straight away.
+  const { interview, types } = await cellLeaderInterviewContext(candidate.id, 'membership', { cellGroup, cellName })
+  if (interview) {
+    const request = await completeMembershipApprovalFromInterview(candidate, interview, by)
+    return { request, account, autoCompleted: interview }
+  }
   const prev = candidate.membershipPipeline?.cellLeaderRequest
   if (prev?.notificationId && prev.status === 'Requested') {
     await updateDoc(doc(db, WORKSPACE_NOTIFICATIONS, prev.notificationId), { status: 'cancelled', respondedAt: nowIso() }).catch(() => {})
@@ -11086,6 +11408,8 @@ export async function requestCellLeaderApproval({ candidate, cellName, cellGroup
     type: 'cell_leader_approval',
     status: 'pending',
     candidatePcsId: candidate.id,
+    cellGroupId: cellGroup?.id || '',
+    interviewTypes: types,
     candidateName: candidate.name || '',
     candidateCell: cellName || '',
     candidatePhone: phone || candidate.phone || '',
@@ -11123,7 +11447,7 @@ export function subscribeMyCellLeaderApprovals({ uid, email }, onChange) {
 }
 
 /** Cell leader's submission: 3 answers (+ notes) → stage 5 complete on the candidate. */
-export async function submitCellLeaderApproval(notif, { answers, questions = null, notes = '', by = '', uid = '' }) {
+export async function submitCellLeaderApproval(notif, { answers, questions = null, notes = '', by = '', uid = '', interviewId = '' }) {
   if (!db || !notif?.id || !notif.candidatePcsId) throw new Error('Missing request')
   const at = nowIso()
   const cleanNotes = String(notes || '').trim()
@@ -11157,6 +11481,7 @@ export async function submitCellLeaderApproval(notif, { answers, questions = nul
       ...(questions ? { questions } : {}),
       cellLeaderId: uid || '',
       ...(cleanNotes ? { notes: cleanNotes } : {}),
+      ...(interviewId ? { interviewId } : {}),
     },
     'membershipPipeline.cellLeaderRequest.status': 'Completed',
     'membershipPipeline.cellLeaderRequest.respondedAt': at,
@@ -11166,6 +11491,181 @@ export async function submitCellLeaderApproval(notif, { answers, questions = nul
   }
   await batch.commit()
 }
+
+// ─── Unified Cell Leader Interview (Dec 2026, user's call) ────────────────────
+// Baptism (Stage 2), Membership (Stage 5) and Marriage (Stage 6) each needed the
+// Cell Leader to meet / call the applicant. Now the leader does it ONCE: their
+// My Workspace shows one Cell Leader Interview per person, with the questions of
+// every application that person has open (constants/applicationReviewTemplates.js
+// → unifyInterviewQuestions). Submitting saves a cell_leader_interviews record and
+// completes each requested stage. The record stays valid for 3 months while the
+// person stays in the same cell: a Baptism / Membership request in that time is
+// completed from it automatically; Marriage still asks for the leader's signature,
+// but without the questions.
+const CELL_LEADER_INTERVIEWS = 'cell_leader_interviews'
+const INTERVIEW_VALID_MONTHS = 3
+const INTERVIEW_NOTIF_TYPES = ['baptism_cell_signoff', 'cell_leader_approval', 'marriage_cell_signoff']
+export const interviewTypeOfNotification = (n) => ({ baptism_cell_signoff: 'baptism', cell_leader_approval: 'membership', marriage_cell_signoff: 'marriage' })[n?.type] || ''
+
+const interviewDay = (iso) => {
+  const d = iso ? new Date(iso) : null
+  return d && !isNaN(d.getTime()) ? d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : ''
+}
+const interviewSameCell = (iv, cellGroup, cellName) => (iv.cellGroupId && cellGroup?.id
+  ? iv.cellGroupId === cellGroup.id
+  : !!cellName && nameNorm(iv.cellName) === nameNorm(cellName))
+
+/** The person's newest interview still valid for this cell (< 3 months, same cell), or null. */
+export async function findValidCellLeaderInterview(pcsEntryId, { cellGroup = null, cellName = '' } = {}) {
+  if (!db || !pcsEntryId) return null
+  const snap = await getDocs(query(collection(db, CELL_LEADER_INTERVIEWS), where('pcsEntryId', '==', pcsEntryId)))
+    .catch((e) => { console.warn('findValidCellLeaderInterview:', e?.code || e); return null })
+  const now = nowIso()
+  return (snap?.docs || []).map((d) => ({ id: d.id, ...d.data() }))
+    .filter((iv) => iv.status !== 'void' && String(iv.validUntil || '') > now && interviewSameCell(iv, cellGroup, cellName))
+    .sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))[0] || null
+}
+
+/** The person's applications still waiting on a Cell Leader step: ['baptism', 'membership', 'marriage']. */
+export async function openInterviewTypesFor(pcsEntryId) {
+  if (!db || !pcsEntryId) return []
+  const list = (coll) => getDocs(query(collection(db, coll), where('pcsEntryId', '==', pcsEntryId)))
+    .then((s) => s.docs.map((d) => d.data())).catch(() => [])
+  const [bap, mem, mar, pcs] = await Promise.all([
+    list(BAPTISM_APPLICATIONS), list(MEMBERSHIP_APPLICATIONS), list(MARRIAGE_APPLICATIONS),
+    getDoc(doc(db, CARING_PCS_COLLECTION, pcsEntryId)).catch(() => null),
+  ])
+  const open = (a) => !a.withheld && !a.closedAt && a.status !== 'rejected'
+  const types = []
+  if (bap.some((a) => open(a) && a.cellLeaderSignoff?.status !== 'completed'
+    && (['pending', 'submitted', 'info_requested'].includes(a.status) || (a.status === 'approved' && !a.linkedEventId)))) types.push('baptism')
+  const stage5Done = pcs?.exists?.() && pcs.data().membershipPipeline?.stages?.cellLeaderApproval?.status === 'completed'
+  if (!stage5Done && mem.some((a) => open(a) && a.status !== 'approved')) types.push('membership')
+  if (mar.some((a) => open(a) && a.cellLeaderEndorsement?.status !== 'endorsed')) types.push('marriage')
+  return types
+}
+
+async function cellLeaderInterviewContext(pcsEntryId, type, cell) {
+  const [interview, open] = await Promise.all([
+    findValidCellLeaderInterview(pcsEntryId, cell),
+    openInterviewTypesFor(pcsEntryId),
+  ])
+  return { interview, types: [...new Set([type, ...open])] }
+}
+
+const coveredNote = (iv) => `Covered by the Cell Leader Interview${iv.leaderName ? ` with ${iv.leaderName}` : ''}${interviewDay(iv.at) ? ` on ${interviewDay(iv.at)}` : ''}`
+
+/** Baptism Stage 2 completed from a valid interview (Caring's "Notify Cell Leader"). */
+async function completeBaptismSignoffFromInterview(app, iv, by = '') {
+  const at = nowIso()
+  const req = app.cellLeaderRequest || {}
+  await updateDoc(doc(db, BAPTISM_APPLICATIONS, app.id), {
+    cellLeaderSignoff: {
+      status: 'completed', at, by: iv.leaderName || 'Cell Leader', uid: iv.leaderUid || '',
+      checks: iv.answers?.baptism || {}, ...(iv.questions?.baptism ? { questions: iv.questions.baptism } : {}),
+      notes: coveredNote(iv), interviewId: iv.id, recordedBy: by || '',
+    },
+    cellLeaderRequest: {
+      status: 'Completed', cellName: iv.cellName || '', cellLeaderName: iv.leaderName || '', recipientName: iv.leaderName || '',
+      requestedBy: by || 'unknown', requestedAt: at, respondedAt: at, viaInterviewId: iv.id,
+    },
+    examOpenUntil: Timestamp.fromDate(new Date(Date.now() + BAPTISM_EXAM_DAYS * 24 * 60 * 60 * 1000)),
+  })
+  if (req.notificationId && req.status === 'Requested') {
+    await updateDoc(doc(db, WORKSPACE_NOTIFICATIONS, req.notificationId), { status: 'completed', respondedAt: at, respondedBy: by || '', responseNote: coveredNote(iv) }).catch(() => {})
+  }
+}
+
+/** Membership Stage 5 completed from a valid interview. Returns the request record. */
+async function completeMembershipApprovalFromInterview(candidate, iv, by = '') {
+  const at = nowIso()
+  const answers = iv.answers?.membership || {}
+  const prev = candidate.membershipPipeline?.cellLeaderRequest
+  const request = {
+    status: 'Completed', cellName: iv.cellName || '', cellLeaderName: iv.leaderName || '', recipientName: iv.leaderName || '',
+    requestedBy: by || 'unknown', requestedAt: at, respondedAt: at, viaInterviewId: iv.id,
+  }
+  await updateDoc(doc(db, CARING_PCS_COLLECTION, candidate.id), {
+    'membershipPipeline.stages.cellLeaderApproval': {
+      status: 'completed', completedAt: at, by: by || 'Caring', approvedBy: iv.leaderName || 'Cell Leader',
+      ...(Object.keys(answers).length ? {
+        enjoyingCellGroup: isYesAnswer(answers.enjoyingCellGroup), acceptedJesus: isYesAnswer(answers.acceptedJesus),
+        desireToGrowAtROL: isYesAnswer(answers.desireToGrowAtROL),
+      } : {}),
+      answers, ...(iv.questions?.membership ? { questions: iv.questions.membership } : {}),
+      cellLeaderId: iv.leaderUid || '', notes: coveredNote(iv), interviewId: iv.id,
+    },
+    'membershipPipeline.cellLeaderRequest': request,
+  })
+  if (prev?.notificationId && prev.status === 'Requested') {
+    await updateDoc(doc(db, WORKSPACE_NOTIFICATIONS, prev.notificationId), { status: 'completed', respondedAt: at, respondedBy: by || '', responseNote: coveredNote(iv) }).catch(() => {})
+  }
+  return request
+}
+
+/** The signed-in cell leader's other pending interview requests for one person. */
+export async function getMyPendingInterviewRequests({ uid, email }, pcsEntryId) {
+  if (!db || !pcsEntryId || (!uid && !email)) return []
+  const base = [where('candidatePcsId', '==', pcsEntryId), where('status', '==', 'pending')]
+  const em = String(email || '').trim().toLowerCase()
+  const snaps = await Promise.all([
+    uid ? getDocs(query(collection(db, WORKSPACE_NOTIFICATIONS), where('recipientUid', '==', uid), ...base)).catch(() => null) : null,
+    em ? getDocs(query(collection(db, WORKSPACE_NOTIFICATIONS), where('recipientEmail', '==', em), ...base)).catch(() => null) : null,
+  ])
+  const seen = new Set()
+  return snaps.flatMap((s) => s?.docs || [])
+    .map((d) => ({ id: d.id, ...d.data(), createdAt: toDate(d.data().createdAt) }))
+    .filter((n) => INTERVIEW_NOTIF_TYPES.includes(n.type) && !seen.has(n.id) && seen.add(n.id))
+}
+
+/**
+ * The cell leader submits ONE interview for a person: saves the interview record
+ * (unless only a Marriage signature was asked and a valid interview covers it),
+ * then completes every request in `notifs` with its own answers.
+ * `perType` = { type: { answers, questions } } (splitInterviewAnswers).
+ * Returns { interviewId, failed: [{ type, error }] }.
+ */
+export async function submitCellLeaderInterview({ notifs = [], pcsEntryId = '', candidateName = '', types = [], perType = {}, notes = '', signatureDataUrl = '', by = '', uid = '', email = '' }) {
+  if (!db || !notifs.length) throw new Error('Missing request')
+  const first = notifs[0]
+  const reused = notifs.every((n) => n.type === 'marriage_cell_signoff' && n.interview?.id) ? notifs[0].interview.id : ''
+  let interviewId = reused
+  if (!reused) {
+    const at = new Date()
+    const until = new Date(at); until.setMonth(until.getMonth() + INTERVIEW_VALID_MONTHS)
+    const ref = await addDoc(collection(db, CELL_LEADER_INTERVIEWS), {
+      pcsEntryId: pcsEntryId || first.candidatePcsId || '',
+      candidateName: candidateName || first.candidateName || first.coupleName || '',
+      cellGroupId: notifs.find((n) => n.cellGroupId)?.cellGroupId || '',
+      cellName: first.candidateCell || '',
+      leaderName: by || first.cellLeaderName || 'Cell Leader', leaderUid: uid || '', leaderEmail: String(email || '').trim().toLowerCase(),
+      at: at.toISOString(), validUntil: until.toISOString(),
+      covers: types,
+      answers: Object.fromEntries(types.map((t) => [t, perType[t]?.answers || {}])),
+      questions: Object.fromEntries(types.map((t) => [t, perType[t]?.questions || []])),
+      notes: String(notes || '').trim(),
+      requestIds: notifs.map((n) => n.id),
+      createdAt: Timestamp.now(),
+    })
+    interviewId = ref.id
+  }
+  const failed = []
+  for (const n of notifs) {
+    const type = interviewTypeOfNotification(n)
+    const mine = perType[type] || {}
+    try {
+      if (type === 'baptism') await submitBaptismCellSignoff(n, { ready: true, checks: mine.answers || {}, questions: mine.questions || null, notes, by, uid, interviewId })
+      else if (type === 'membership') await submitCellLeaderApproval(n, { answers: mine.answers || {}, questions: mine.questions || null, notes, by, uid, interviewId })
+      else if (type === 'marriage') await submitMarriageCellSignoff(n, { signatureDataUrl, notes, by, uid, interviewId, answers: mine.answers || null, questions: mine.questions || null })
+    } catch (error) {
+      if (error?.code !== 'already-approved') { console.error('submitCellLeaderInterview', type, error); failed.push({ type, error }) }
+    }
+  }
+  return { interviewId, failed }
+}
+
+/** Caring-side message for a request a valid interview completed automatically. */
+export const interviewCoveredMessage = (iv) => `✔ ${coveredNote(iv)} (valid until ${interviewDay(iv.validUntil)}). Completed automatically, no new meeting needed.`
 
 /**
  * Stage 5: the cell leader accepts the request and schedules the call (phone or

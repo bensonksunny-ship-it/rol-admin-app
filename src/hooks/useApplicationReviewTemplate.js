@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { subscribeApplicationReviewTemplates } from '../services/firestore'
-import { normalizeTemplate } from '../constants/applicationReviewTemplates'
+import { normalizeTemplate, TEMPLATE_KEYS } from '../constants/applicationReviewTemplates'
 
 /**
  * Live instructions + questions for one reviewer form ('baptismCellLeader' |
@@ -11,4 +11,11 @@ export default function useApplicationReviewTemplate(key) {
   const [saved, setSaved] = useState(null)
   useEffect(() => subscribeApplicationReviewTemplates((data) => setSaved(data?.[key] || null), () => setSaved(null)), [key])
   return normalizeTemplate(key, saved)
+}
+
+/** Every reviewer template at once (normalized), keyed by template key — live. */
+export function useAllApplicationReviewTemplates() {
+  const [saved, setSaved] = useState(null)
+  useEffect(() => subscribeApplicationReviewTemplates((data) => setSaved(data || null), () => setSaved(null)), [])
+  return Object.fromEntries(TEMPLATE_KEYS.map((k) => [k, normalizeTemplate(k, saved?.[k] || null)]))
 }

@@ -58,7 +58,7 @@ function App() {
             {/* Public — opened from the PCS baptism QR code; no login. Access is the
                 unguessable token in the link (see firestore.rules → baptism_applications). */}
             <Route path="/baptism-apply" element={<BaptismApply />} />
-            {/* Public — Baptism Stage 3 MCQ exam on the same application token; opens after the Cell Leader signs off. */}
+            {/* Public — Baptism Stage 5 MCQ exam on the same application token; opens once approved and linked to a baptism batch. */}
             <Route path="/baptism-exam" element={<BaptismExam />} />
             {/* Public — PCS membership QR code; same token model (firestore.rules → membership_applications). */}
             <Route path="/membership-apply" element={<MembershipApply />} />

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { CustomAnswersView } from '../applications/AdditionalQuestions'
 import { createPortal } from 'react-dom'
 import { useAuth } from '../../context/AuthContext'
 import { canMakeCaringDecisions } from '../../utils/access'
@@ -203,6 +204,7 @@ export default function MembershipApplicationModal({ entry, prefill, userName, u
                       <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Talents / Gifts</p>
                       <p className="text-sm text-slate-800">{talents.join(', ') || '—'}</p>
                     </div>
+                    <CustomAnswersView app={app} className="sm:col-span-2 md:col-span-3" />
                   </div>
                   <div className="p-3">
                     <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">Documents</p>

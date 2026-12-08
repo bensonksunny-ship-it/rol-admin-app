@@ -116,13 +116,14 @@ export default function MembershipPipelineTracker({
               <button
                 type="button"
                 onClick={() => setOpenStageKey(s.key)}
-                title={`${s.n}. ${s.label}${s.done ? ' ✓' : isCur ? ' (current)' : ''} — open`}
-                aria-label={`Stage ${s.n}: ${s.label}${s.done ? ', done' : isCur ? ', current' : ''}`}
+                title={`${s.n}. ${s.label}${s.inProcess ? ` (${s.note})` : s.done ? ' ✓' : isCur ? ' (current)' : ''} — open`}
+                aria-label={`Stage ${s.n}: ${s.label}${s.inProcess ? `, ${s.note}` : s.done ? ', done' : isCur ? ', current' : ''}`}
                 className={`flex-shrink-0 ${compact ? 'w-5 h-5 text-[9px]' : 'w-6 h-6 text-[10px]'} rounded-full flex items-center justify-center font-bold border-2 cursor-pointer hover:scale-105 transition-transform ${
-                  s.done ? 'bg-emerald-500 border-emerald-500 text-white' : isCur ? 'bg-amber-50 border-amber-400 text-amber-700' : 'bg-white border-slate-200 text-slate-400'}`}>
-                {s.done ? '✓' : s.n}
+                  // Baptism in process clears the stage provisionally — not shown as done.
+                  s.inProcess ? 'bg-sky-50 border-sky-500 text-sky-700' : s.done ? 'bg-emerald-500 border-emerald-500 text-white' : isCur ? 'bg-amber-50 border-amber-400 text-amber-700' : 'bg-white border-slate-200 text-slate-400'}`}>
+                {s.inProcess ? '…' : s.done ? '✓' : s.n}
               </button>
-              {i < stages.length - 1 && <span className={`h-0.5 flex-1 mx-0.5 rounded ${s.done ? 'bg-emerald-400' : 'bg-slate-200'}`} />}
+              {i < stages.length - 1 && <span className={`h-0.5 flex-1 mx-0.5 rounded ${s.inProcess ? 'bg-sky-300' : s.done ? 'bg-emerald-400' : 'bg-slate-200'}`} />}
             </div>
           )
         })}
@@ -177,7 +178,7 @@ export default function MembershipPipelineTracker({
         <ol className="space-y-1 pt-1">
           {stages.map((s) => (
             <li key={s.key} className="flex items-start gap-2 text-xs">
-              <span className={`mt-0.5 ${s.done ? 'text-emerald-600' : 'text-slate-300'}`}>{s.done ? '✓' : '○'}</span>
+              <span className={`mt-0.5 ${s.inProcess ? 'text-sky-600' : s.done ? 'text-emerald-600' : 'text-slate-300'}`}>{s.inProcess ? '◐' : s.done ? '✓' : '○'}</span>
               <span className={`flex-1 ${s.done ? 'text-slate-700' : 'text-slate-400'}`}>
                 {s.n}. {s.label}
                 {s.inProcess && <span className="ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-violet-100 text-violet-800">{s.note}</span>}

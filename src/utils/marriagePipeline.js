@@ -4,6 +4,8 @@
 //
 //   pipeline: {
 //     facts:  { baptised, partnerBaptised, member, partnerMember, partnerInPcs, sig } — PCS mirror
+//             + membershipInProcess / partnerMembershipInProcess (Church Membership
+//               in process — passes Stage 2; member = Church Member, not "on PCS")
 //             + baptismInProcess / partnerBaptismInProcess (a submitted Baptism
 //               Application in the app — counts for Stage 1, like the membership rule)
 //     stages: { <key>: { status: 'completed' | 'waived' | 'deferred', completedAt, by, …extra } }
@@ -13,14 +15,15 @@
 // Caring events, the Cell Leader's endorsement), so they can't drift; the others are
 // recorded by staff, strictly in order, gated by role (stageBlockReason). Names shown
 // on forms / banns / certificate are Official Names; no internal ids are displayed.
-import { isBaptismInProcess } from './membershipPipeline'
+import { isBaptismInProcess, isMembershipApplicationInitiated, isChurchMembershipInProcess, CHURCH_MEMBER_LABEL, CHURCH_MEMBERSHIP_IN_PROCESS_LABEL, NOT_CHURCH_MEMBER_LABEL } from './membershipPipeline'
 import { eventForApplication } from './pastoralApplications'
+import { churchSideOf } from '../constants/caringEvents'
 
 export const MARRIAGE_STAGES = [
   { key: 'baptism',          n: 1,  label: 'Baptism',                 who: 'decide', auto: true,
-    detail: 'Baptism on PCS (both partners when both are on PCS)' },
+    detail: "Required for our church's applicant(s); partner baptism on PCS is only required when both are applicants from our church" },
   { key: 'membership',       n: 2,  label: 'Membership',              who: 'caring', auto: true,
-    detail: 'Active church membership on PCS (or verified by Caring)' },
+    detail: "Church Member, or Membership is in process, for our church's applicant(s) — both when both are from our church (or verified by Caring)" },
   { key: 'application',      n: 3,  label: 'Application',             auto: true,
     detail: 'On a Marriage event, form submitted, suggested changes reviewed' },
   { key: 'verification',     n: 4,  label: 'Verification',            who: 'caring', action: 'Verify Documents',
@@ -68,43 +71,108 @@ export function marriageEventFor(app, events) {
 }
 
 /**
- * Every stage of one application, in order:
- * [{ ...stage, state: 'done' | 'waived' | 'skipped' | 'current' | 'blocked' | 'waiting', finished, note, rec }].
- * `events` = Caring events (for the Marriage / Engagement stages).
+ * Whose baptism Stage 1 requires, from the Marriage event's Church Representation:
+ *   'both'            → applicant and partner (both are from our church)
+ *   'bride' / 'groom' → only the partner on that side (the other is from outside)
+ *   no side yet       → the applicant, plus the partner only when on PCS (earlier rule)
+ * → { side, applicant: bool, partner: bool | 'ifOnPcs' }
  */
-export function resolveMarriageStages(app, events = [], live = {}) {
-  const stored = app?.pipeline?.stages || {}
-  // Live facts (the office modal's PCS read) override the stored mirror, and live
-  // Baptism Applications mark "Baptism in process" — so Stage 1 never waits for a
-  // mirror write.
+export function marriageBaptismScope(app, events = []) {
+  const side = churchSideOf(marriageEventFor(app, events))
+  const role = app?.prefill?.applicantRole || ''
+  if (!side) return { side: null, applicant: true, partner: 'ifOnPcs' }
+  if (side === 'both') return { side, applicant: true, partner: true }
+  // One side only: the applicant is ours unless their known role is the other side.
+  const applicantOurs = !role || role === side
+  return { side, applicant: applicantOurs, partner: !applicantOurs }
+}
+
+/**
+ * Whose Church Membership Stage 2 requires — the same church-representation rule as
+ * Baptism: both when both partners are from our church, else only our church's
+ * applicant. → { applicant: bool, partner: bool }
+ */
+export function marriageMembershipScope(app, events = [], facts = {}) {
+  const s = marriageBaptismScope(app, events)
+  return { applicant: !!s.applicant, partner: s.partner === true || (s.partner === 'ifOnPcs' && !!facts.partnerInPcs) }
+}
+
+/**
+ * The couple's Stage 1–2 facts: the stored PCS mirror, overridden by live facts (the
+ * office modal's PCS read); live Baptism Applications mark "Baptism in process" and
+ * live Membership Applications / Onboarding Pipelines mark "Membership is in process"
+ * — so neither stage waits for a mirror write.
+ * live = { facts, baptismApps, membershipApps, membershipPipelineEntries }
+ */
+export function marriageLiveFacts(app, live = {}) {
   const facts = { ...(app?.pipeline?.facts || {}), ...(live.facts || {}) }
   if (Array.isArray(live.baptismApps)) {
     const inProcess = (id) => !!id && live.baptismApps.some((a) => a.pcsEntryId === id && isBaptismInProcess(a))
     if (inProcess(app?.pcsEntryId)) facts.baptismInProcess = true
     if (facts.partnerInPcs && inProcess(facts.partnerPcsEntryId)) facts.partnerBaptismInProcess = true
   }
+  // Live Membership Applications (initiated / submitted) and active Membership
+  // Onboarding Pipelines mark "Membership is in process" for Stage 2.
+  const membershipLive = (id) => !!id && (
+    (live.membershipApps || []).some((a) => a.pcsEntryId === id && isMembershipApplicationInitiated(a))
+    || (live.membershipPipelineEntries || []).some((e) => e.id === id && isChurchMembershipInProcess(e)))
+  if (!facts.member && membershipLive(app?.pcsEntryId)) facts.membershipInProcess = true
+  if (facts.partnerInPcs && !facts.partnerMember && membershipLive(facts.partnerPcsEntryId)) facts.partnerMembershipInProcess = true
+  return facts
+}
+
+/**
+ * Every stage of one application, in order:
+ * [{ ...stage, state: 'done' | 'waived' | 'skipped' | 'current' | 'blocked' | 'waiting', finished, note, rec }].
+ * `events` = Caring events (for the Marriage / Engagement stages).
+ */
+export function resolveMarriageStages(app, events = [], live = {}) {
+  const stored = app?.pipeline?.stages || {}
+  const facts = marriageLiveFacts(app, live)
   const pendingChanges = (app?.changeRequests || []).filter((r) => r.status === 'pending').length
   const marriageEv = marriageEventFor(app, events)
   const engagementEv = engagementEventFor(app, events)
   const endorse = app?.cellLeaderEndorsement || {}
   const prefEng = app?.applicant?.preferredEngagementDate || app?.prefill?.preferredEngagementDate || ''
+  const baptismScope = marriageBaptismScope(app, events)
 
   const auto = {
     baptism: () => {
       if (stored.baptism?.status === 'waived') return { state: 'waived', note: `Waived${stored.baptism.reason ? `: ${stored.baptism.reason}` : ''}` }
-      const meOk = facts.baptised || facts.baptismInProcess
-      const partnerOk = !facts.partnerInPcs || facts.partnerBaptised || facts.partnerBaptismInProcess
+      // Partner baptism counts only when the partner is also from our church
+      // (Church Representation "Both Bride & Groom" on the Marriage event).
+      const needMe = baptismScope.applicant
+      const needPartner = baptismScope.partner === true || (baptismScope.partner === 'ifOnPcs' && !!facts.partnerInPcs)
+      const meOk = !needMe || facts.baptised || facts.baptismInProcess
+      const partnerOk = !needPartner || (facts.partnerInPcs && (facts.partnerBaptised || facts.partnerBaptismInProcess))
       if (meOk && partnerOk) {
-        const inProcess = (!facts.baptised && facts.baptismInProcess) || (facts.partnerInPcs && !facts.partnerBaptised && facts.partnerBaptismInProcess)
+        const inProcess = (needMe && !facts.baptised && facts.baptismInProcess) || (needPartner && !facts.partnerBaptised && facts.partnerBaptismInProcess)
         if (inProcess) return { state: 'done', inProcess: true, note: 'Baptism in process (application submitted)' }
-        return { state: 'done', note: facts.partnerInPcs ? 'Both baptised (PCS)' : 'Baptised (PCS) · partner checked at Verification' }
+        if (needMe && needPartner) return { state: 'done', note: 'Both baptised (PCS)' }
+        if (baptismScope.side) return { state: 'done', note: 'Baptised (PCS) · partner not from our church' }
+        return { state: 'done', note: 'Baptised (PCS) · partner checked at Verification' }
       }
-      return { state: 'open', note: !meOk ? 'No baptism on PCS' : 'Partner has no baptism on PCS' }
+      if (!meOk) return { state: 'open', note: 'No baptism on PCS' }
+      return { state: 'open', note: facts.partnerInPcs ? 'Partner has no baptism on PCS' : 'Partner not on PCS — add them to PCS to verify baptism' }
     },
     membership: () => {
-      if (facts.member) return { state: 'done', note: 'Active member (PCS)' }
+      // Church Membership — never inferred from being on PCS. A membership still in
+      // process passes this stage (like "Baptism in process" at Stage 1). Same
+      // church-representation rule as Baptism: the partner must qualify only when
+      // they are from our church (on PCS); otherwise only our applicant does.
+      const scope = marriageMembershipScope(app, events, facts)
+      const meOk = !scope.applicant || facts.member || facts.membershipInProcess
+      const partnerOk = !scope.partner || (facts.partnerInPcs && (facts.partnerMember || facts.partnerMembershipInProcess))
+      if (meOk && partnerOk) {
+        const inProcess = (scope.applicant && !facts.member && facts.membershipInProcess)
+          || (scope.partner && !facts.partnerMember && facts.partnerMembershipInProcess)
+        if (inProcess) return { state: 'done', inProcess: true, note: CHURCH_MEMBERSHIP_IN_PROCESS_LABEL }
+        if (scope.applicant && scope.partner) return { state: 'done', note: `Both ${CHURCH_MEMBER_LABEL}s` }
+        return { state: 'done', note: scope.partner ? `Partner: ${CHURCH_MEMBER_LABEL}` : CHURCH_MEMBER_LABEL }
+      }
       if (stored.membership?.status === 'completed') return { state: 'done', note: `Verified by Caring${stored.membership.note ? `: ${stored.membership.note}` : ''}` }
-      return { state: 'open', note: 'Not a member on PCS — start the Membership Process, or verify' }
+      if (!meOk) return { state: 'open', note: `${NOT_CHURCH_MEMBER_LABEL} — start the Church Membership process, or verify` }
+      return { state: 'open', note: facts.partnerInPcs ? `Partner: ${NOT_CHURCH_MEMBER_LABEL} — start the Church Membership process, or verify` : 'Partner not on PCS — add them to PCS to verify membership' }
     },
     application: () => {
       if (!app?.linkedEventId && !marriageEv) return { state: 'open', note: 'Add the couple to a Marriage event first' }
@@ -154,7 +222,7 @@ export function resolveMarriageStages(app, events = [], live = {}) {
       state = currentFound ? 'waiting' : (r.blocked || app?.status === 'rejected' ? 'blocked' : 'current')
       currentFound = true
     }
-    return { ...s, state, finished, note: r.note || '', rec }
+    return { ...s, state, finished, note: r.note || '', rec, ...(s.key === 'baptism' ? { baptismScope } : {}) }
   })
 }
 

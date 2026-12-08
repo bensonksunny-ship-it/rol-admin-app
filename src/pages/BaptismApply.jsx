@@ -13,6 +13,10 @@ import FamilyDetailsSection from '../components/FamilyDetailsSection'
 import { initialFamilyState, familyPayload } from '../utils/familyDetails'
 import { LEGAL_NAME_KEYS, legalFullName, legalNamePayload, isLegalNameComplete, splitName } from '../utils/legalName'
 import DateInput from '../components/DateInput'
+import { AdditionalQuestionsSection, InlineQuestion } from '../components/applications/AdditionalQuestions'
+import { missingCustomAnswers, customAnswersPayload, customAnswersFileChars } from '../constants/applicationFormQuestions'
+import { applyFieldLayout, sectionItems, questionsInSection, EXTRA_SECTION } from '../constants/applicationFormLayout'
+import useApplicationFormConfig from '../hooks/useApplicationFormConfig'
 
 // Shrink an uploaded image to a small JPEG data URL so it fits inside the
 // Firestore doc (no Storage upload — this page runs signed-out).
@@ -54,6 +58,7 @@ export default function BaptismApply() {
   const [photo, setPhoto] = useState('')
   const [signature, setSignature] = useState('')
   const [agreed, setAgreed] = useState(false)
+  const [extra, setExtra] = useState({}) // answers to the form's additional questions
   const [legal, setLegal] = useState({ firstName: '', middleName: '', lastName: '' })
   const [nameConfirmed, setNameConfirmed] = useState(false)
   // Read-only snapshot of the PCS family (spouse / children) — shown and submitted as-is.
@@ -78,14 +83,16 @@ export default function BaptismApply() {
       .catch(() => setState('notFound'))
   }, [token])
 
+  // Live Application Questions settings: added questions + built-in field edits / order.
+  const { questions: formQuestions, layout } = useApplicationFormConfig('baptism', app)
   const locked = (key) => hasValue(app?.prefill?.[key])
   const value = (key) => (locked(key) ? app.prefill[key] : (answers[key] || ''))
   const fields = useMemo(() => {
     if (!app) return []
     const values = Object.fromEntries(BAPTISM_FIELDS.map((f) => [f.key, locked(f.key) ? app.prefill[f.key] : (answers[f.key] || '')]))
-    return BAPTISM_FIELDS.filter((f) => !LEGAL_NAME_KEYS.includes(f.key) && f.key !== 'spouseName' && (!f.onlyIf || f.onlyIf(values)))
+    return applyFieldLayout('baptism', BAPTISM_FIELDS.filter((f) => !LEGAL_NAME_KEYS.includes(f.key) && f.key !== 'spouseName' && (!f.onlyIf || f.onlyIf(values))), layout)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [app, answers])
+  }, [app, answers, layout])
   const missingRequired = fields.filter((f) => f.required && !hasValue(value(f.key)))
   const fullName = legalFullName(legal)
   const showSpouse = value('maritalStatus') === 'Married'
@@ -96,6 +103,9 @@ export default function BaptismApply() {
     if (!nameConfirmed) { setError('Please confirm that your name matches your government ID.'); return }
     if (!hasValue(value('gender'))) { setGenderError(true); setError(GENDER_REQUIRED_MESSAGE); return }
     if (missingRequired.length) { setError(`Please fill: ${missingRequired.map((f) => f.label).join(', ')}`); return }
+    const extraMissing = missingCustomAnswers(formQuestions, extra)
+    if (extraMissing.length) { setError(`Please answer: ${extraMissing.join(', ')}`); return }
+    if (customAnswersFileChars(formQuestions, extra) + (photo?.length || 0) + (signature?.length || 0) > 850_000) { setError('The attached files are too large. Please attach smaller photos.'); return }
     if (!agreed) { setError('Please tick the declaration.'); return }
     if (!signature) { setError('Please sign, or upload a signature image.'); return }
     setSubmitting(true)
@@ -107,6 +117,7 @@ export default function BaptismApply() {
       }
       const fam = familyPayload(family, { includeSpouse: showSpouse })
       applicant.family = fam
+      if (formQuestions.length) applicant.customAnswers = customAnswersPayload(formQuestions, extra)
       await submitBaptismApplication(token, { applicant, photoDataUrl: photo, signatureDataUrl: signature })
       setApp((a) => ({ ...a, applicant, photoDataUrl: photo, signatureDataUrl: signature, status: 'submitted', submittedAt: new Date() }))
       setState('submitted')
@@ -123,6 +134,7 @@ export default function BaptismApply() {
       return (
         <div key={f.key} className={`rounded-xl bg-emerald-50/60 border border-emerald-200 px-3 py-2 ${f.wide ? 'sm:col-span-2' : ''}`}>
           <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">{f.label} ✓</p>
+          {f.hint && <p className="text-[11px] text-slate-500">{f.hint}</p>}
           <p className="text-sm font-medium text-slate-800 break-words">{f.type === 'date' ? fmtDate(app.prefill[f.key]) : app.prefill[f.key]}</p>
         </div>
       )
@@ -132,6 +144,7 @@ export default function BaptismApply() {
     return (
       <div key={f.key} className={f.wide ? 'sm:col-span-2' : ''}>
         <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">{f.label}{f.required && <span className="text-amber-600"> *</span>}</p>
+        {f.hint && <p className="text-[11px] text-slate-500 -mt-0.5 mb-1">{f.hint}</p>}
         {f.radio ? (
           <div className={`flex gap-2 ${needs && genderError ? 'ring-2 ring-red-300 rounded-xl' : ''}`} role="radiogroup" aria-label={f.label}>
             {f.options.map((o) => (
@@ -153,6 +166,12 @@ export default function BaptismApply() {
       </div>
     )
   }
+
+  // A section's fields + the added questions placed in it, in the saved order.
+  const setExtraAnswer = (k, v) => setExtra((m) => ({ ...m, [k]: v }))
+  const renderItems = (sectionKey, list) => sectionItems('baptism', sectionKey, list, formQuestions, layout).map((it) => (it.kind === 'field'
+    ? renderField(it.f)
+    : <InlineQuestion key={it.id} q={it.q} answers={extra} onChange={setExtraAnswer} />))
 
   const shell = (children) => (
     <div className="min-h-screen bg-slate-100 py-6 px-4">
@@ -223,7 +242,7 @@ export default function BaptismApply() {
           </div>
           <p className="text-xs text-slate-500 mt-4">Details we already have are shown with ✓. Please fill in the highlighted ones.</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
-            {fields.filter((f) => !f.section).map(renderField)}
+            {renderItems('candidate', fields.filter((f) => !f.section))}
           </div>
         </section>
 
@@ -231,12 +250,14 @@ export default function BaptismApply() {
         <section>
           <h2 className="text-[11px] font-extrabold uppercase tracking-[0.15em] text-blue-700 border-b-2 border-blue-700 pb-1">Family &amp; Personal Details</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
-            {fields.filter((f) => f.section === 'family').map(renderField)}
+            {renderItems('family', fields.filter((f) => f.section === 'family'))}
           </div>
           {genderError && <p className="text-sm font-medium text-red-600 mt-2">{GENDER_REQUIRED_MESSAGE}</p>}
         </section>
 
         <FamilyDetailsSection value={family} showSpouse={showSpouse} showChildren={showSpouse} />
+
+        <AdditionalQuestionsSection questions={questionsInSection('baptism', formQuestions, EXTRA_SECTION, layout)} answers={extra} onChange={(k, v) => setExtra((m) => ({ ...m, [k]: v }))} />
 
         {/* Declaration + signature */}
         <section>

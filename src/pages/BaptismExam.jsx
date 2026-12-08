@@ -7,7 +7,7 @@ import { baptismExamResult } from '../utils/baptismProgress'
 import { applicantFullName } from '../utils/baptismFormPrint'
 
 /**
- * Public — Baptism Application Stage 3: the candidate's MCQ exam, opened from the
+ * Public — Baptism Application Stage 5: the candidate's MCQ exam, opened from the
  * link Caring / the cell leader shares (/baptism-exam?token=<application token>).
  * Unlocks once the cell leader has signed off (Stage 2); retakes are allowed until
  * a pass. Rules (firestore.rules → baptism_applications) only let this page write
@@ -31,7 +31,7 @@ export default function BaptismExam() {
       if (!a) { setState('notFound'); return }
       setApp(a)
       if (baptismExamResult(a)?.passed) setState('passed')
-      else if (a.cellLeaderSignoff?.status !== 'completed' || !['submitted', 'info_requested'].includes(a.status)) setState('locked')
+      else if (!a.linkedEventId || !['submitted', 'info_requested', 'approved'].includes(a.status)) setState('locked')
       else if (a.examOpenUntil && a.examOpenUntil < new Date()) setState('notFound')
       else setState('exam')
     }).catch(() => { if (!cancelled) setState('notFound') })
@@ -85,7 +85,7 @@ export default function BaptismExam() {
     <div className="p-10 text-center">
       <div className="w-12 h-12 mx-auto rounded-full bg-amber-100 text-amber-700 flex items-center justify-center text-xl">🔒</div>
       <p className="text-lg font-bold text-slate-800 mt-3">Not open yet</p>
-      <p className="text-sm text-slate-500 mt-2">The exam opens once your Cell Leader has confirmed your baptism readiness. Please check back after your next cell meeting.</p>
+      <p className="text-sm text-slate-500 mt-2">The exam opens once your application is approved and you are placed in a baptism batch. The church office will send you the link.</p>
     </div>
   )
   if (state === 'passed' || (state === 'result' && last?.passed)) {

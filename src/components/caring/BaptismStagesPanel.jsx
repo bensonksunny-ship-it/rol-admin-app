@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { getAllCellGroupMembers, getCellGroups, requestBaptismCellSignoff, extendBaptismExam } from '../../services/firestore'
+import { getAllCellGroupMembers, getCellGroups, requestBaptismCellSignoff, extendBaptismExam, interviewCoveredMessage } from '../../services/firestore'
 import { findPcsCellMember } from '../../utils/pcsEngagement'
-import { baptismExamResult, baptismExamLink } from '../../utils/baptismProgress'
+import { baptismExamResult, baptismExamLink, baptismBatchLinked } from '../../utils/baptismProgress'
 import { BAPTISM_EXAM_QUESTIONS } from '../../constants/baptismExam'
 import BaptismStageTracker from './BaptismStageTracker'
 
@@ -15,7 +15,7 @@ const head = 'text-[10px] font-bold uppercase tracking-wider text-slate-500'
 /**
  * Baptism Application modal (Caring), once the form is submitted: the 3-stage
  * tracker, Stage 2 "Notify Cell Leader" (ribbon on the leader's My Workspace) with
- * their answer, and Stage 3 exam link + results.
+ * their answer, and the Stage 5 exam link + results (opens once linked to a batch).
  */
 export default function BaptismStagesPanel({ app, entry, by }) {
   const [cell, setCell] = useState(null) // { group, cellName, leader, leaderPersonId } | false
@@ -45,11 +45,11 @@ export default function BaptismStagesPanel({ app, entry, by }) {
   const notify = async () => {
     setBusy(true); setMsg('')
     try {
-      const { account } = await requestBaptismCellSignoff(app, {
+      const { account, autoCompleted } = await requestBaptismCellSignoff(app, {
         candidateName: entry.name || '', cellName: cell.cellName, cellGroup: cell.group, cellLeaderName: cell.leader,
         leaderPersonId: cell.leaderPersonId, phone: entry.phone || app.applicant?.phone || app.prefill?.phone || '', by,
       })
-      setMsg(account
+      setMsg(autoCompleted ? interviewCoveredMessage(autoCompleted) : account
         ? `✔ Sent to ${cell.leader}'s My Workspace.`
         : `Saved, but ${cell.leader} has no app account matching their email or name, so the request can't reach them. Please tell them directly.`)
     } catch (e) {
@@ -100,11 +100,11 @@ export default function BaptismStagesPanel({ app, entry, by }) {
         )}
       </div>
 
-      {/* Stage 3 — MCQ exam */}
+      {/* Stage 5 — MCQ exam (after Approval + Baptism Batch) */}
       <div className={box}>
-        <p className={head}>Stage 3 · MCQ exam</p>
-        {!cellDone ? (
-          <p className="text-xs text-slate-400">Opens after the Cell Leader signs off.</p>
+        <p className={head}>Stage 5 · MCQ exam</p>
+        {!baptismBatchLinked(app) && !exam ? (
+          <p className="text-xs text-slate-400">Opens once the application is approved and linked to a baptism batch.</p>
         ) : (
           <>
             {exam ? (

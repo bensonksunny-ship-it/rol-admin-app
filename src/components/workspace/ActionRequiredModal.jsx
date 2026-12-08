@@ -7,14 +7,15 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import {
-  subscribeTasksForDepartments, subscribeMyCellLeaderApprovals, subscribeApplicationsByStatus,
+  subscribeTasksForDepartments, subscribeMyCellLeaderApprovals, subscribeApplicationsByStatus, getPCSEntryById,
 } from '../../services/firestore'
+import { getMemberDisplayName } from '../../utils/displayName'
 import {
   TODO_KINDS, todoPersonOf, taskDeepLink, myTaskDepartmentNames, isTaskForViewer, isActiveTask, dedupeTasks,
 } from '../../utils/todoTasks'
 import { APPLICATION_TYPES, APPLICATION_TYPE_KEYS } from '../../utils/pastoralApplications'
 import { canMakeCaringDecisions } from '../../utils/access'
-import { CellLeaderReviewModal } from './CellLeaderApprovalRibbon'
+import { CellLeaderInterviewModal } from './CellLeaderInterviewRibbon'
 import { requestAutoPopup, cancelAutoPopup, releaseAutoPopup } from '../../utils/autoPopupQueue'
 
 // Once per browser session per user (and per page load if sessionStorage is
@@ -117,6 +118,31 @@ export default function ActionRequiredModal({ notifications = [], onNotifAction 
     return () => unsubs.forEach((u) => u())
   }, [decidesApplications])
 
+  // Application rows show each person's PCS Display Name (the forms carry the Official
+  // Name). Looked up once per PCS profile; the form's name until it loads.
+  const [pcsNames, setPcsNames] = useState({})
+  const asked = useRef(new Set())
+  useEffect(() => {
+    const ids = APPLICATION_TYPE_KEYS.flatMap((type) => (apps[type] || [])
+      .flatMap((a) => [a.pcsEntryId, a.pipeline?.facts?.partnerPcsEntryId]))
+      .filter((id) => id && !asked.current.has(id))
+    ids.forEach((id) => {
+      asked.current.add(id)
+      getPCSEntryById(id).then((e) => {
+        const name = e ? getMemberDisplayName(e) : ''
+        if (name) setPcsNames((m) => ({ ...m, [id]: name }))
+      }).catch(() => {})
+    })
+  }, [apps])
+  const appDisplayName = (type, app) => {
+    const me = pcsNames[app.pcsEntryId]
+    if (type === 'marriage') {
+      const partner = pcsNames[app.pipeline?.facts?.partnerPcsEntryId]
+      if (me && partner) return `${me} & ${partner}`
+    } else if (me && type !== 'dedication') return me
+    return APPLICATION_TYPES[type].title(app) || 'Applicant'
+  }
+
   const groups = useMemo(() => {
     const byCat = {}
     const seen = new Set()
@@ -139,7 +165,7 @@ export default function ActionRequiredModal({ notifications = [], onNotifAction 
 
     APPLICATION_TYPE_KEYS.forEach((type) => (apps[type] || []).forEach((app) => add('applicationApproval', {
       key: `app:${type}:${app.id}`,
-      name: APPLICATION_TYPES[type].title(app) || 'Applicant',
+      name: appDisplayName(type, app),
       context: APPLICATION_TYPES[type].short,
       action: 'Approve or reject',
       act: () => document.getElementById('workspace-applications-review')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
@@ -170,7 +196,8 @@ export default function ActionRequiredModal({ notifications = [], onNotifAction 
     })
 
     return Object.keys(CATEGORIES).filter((c) => byCat[c]?.length).map((c) => ({ cat: c, ...CATEGORIES[c], rows: byCat[c] }))
-  }, [approvals, apps, notifications, tasks, uid, isFounder, userProfile, navigate, onNotifAction])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [approvals, apps, pcsNames, notifications, tasks, uid, isFounder, userProfile, navigate, onNotifAction])
 
   const total = groups.reduce((n, g) => n + g.rows.length, 0)
 
@@ -210,10 +237,10 @@ export default function ActionRequiredModal({ notifications = [], onNotifAction 
       {open && !reviewing && createPortal(
         <div className="fixed inset-0 z-[90] bg-slate-900/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={close}>
           <div role="dialog" aria-modal="true" aria-labelledby="action-required-title"
-            className="w-full sm:max-w-3xl max-h-[92vh] flex flex-col bg-slate-50 dark:bg-slate-900 rounded-t-2xl sm:rounded-2xl shadow-2xl overflow-hidden"
+            className="w-full sm:max-w-3xl max-h-[85vh] max-h-[85dvh] flex flex-col bg-slate-50 dark:bg-slate-900 rounded-t-2xl sm:rounded-2xl shadow-2xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}>
             {/* Header */}
-            <div className="flex items-start gap-3 px-5 py-4 bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700">
+            <div className="flex-shrink-0 sticky top-0 z-10 flex items-start gap-3 px-5 py-4 bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700">
               <span className="w-11 h-11 rounded-2xl bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300 flex items-center justify-center flex-shrink-0">
                 <BellRing size={22} />
               </span>
@@ -232,27 +259,32 @@ export default function ActionRequiredModal({ notifications = [], onNotifAction 
               </button>
             </div>
 
-            {/* Bento grid of categories */}
-            <div className="flex-1 overflow-y-auto p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+            {/* Bento grid of categories. The scroll box and the grid are separate
+                elements: a grid that is itself the flex-1 scroll box gets squeezed to the
+                box's height, and a tall card (e.g. 10 Application Approvals) then spills
+                under the cards below it. */}
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
               {groups.map((g) => {
                 const Icon = g.icon
                 return (
                   <section key={g.cat}
-                    className={`rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden ${g.rows.length > 3 ? 'sm:col-span-2' : ''}`}>
-                    <header className="flex items-center gap-2 px-4 py-3 border-b border-slate-100 dark:border-slate-700">
+                    className={`rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm min-w-0 h-auto ${g.rows.length > 3 ? 'md:col-span-2' : ''}`}>
+                    <header className="flex items-center gap-2 px-4 py-3 rounded-t-2xl border-b border-slate-100 dark:border-slate-700">
                       <span className={`w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 ${TONES[g.tone]}`}><Icon size={16} /></span>
                       <h3 className="flex-1 min-w-0 text-sm font-bold text-slate-800 dark:text-slate-100 truncate">{g.label}</h3>
                       <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${TONES[g.tone]}`}>{g.rows.length}</span>
                     </header>
                     <ul className="divide-y divide-slate-100 dark:divide-slate-700">
                       {g.rows.map((row) => (
-                        <li key={row.key} className="flex items-center gap-3 px-4 py-2.5">
+                        <li key={row.key} className="flex items-center gap-3 px-4 py-2.5 min-w-0">
                           <span className={`w-9 h-9 rounded-full flex items-center justify-center text-sm font-black flex-shrink-0 ${TONES[g.tone]}`}>
                             {(row.name || '?').trim()[0]?.toUpperCase() || '?'}
                           </span>
                           <div className="flex-1 min-w-0">
                             <p className="text-sm font-semibold text-slate-900 dark:text-slate-50 truncate">{row.name}</p>
-                            <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2">
+                            <p className="text-xs text-slate-500 dark:text-slate-400 truncate"
+                              title={[row.context, row.action].filter(Boolean).join(' · ')}>
                               {row.context && <span className="font-medium text-slate-600 dark:text-slate-300">{row.context} · </span>}
                               {row.action}
                             </p>
@@ -269,9 +301,10 @@ export default function ActionRequiredModal({ notifications = [], onNotifAction 
                 )
               })}
             </div>
+            </div>
 
             {/* Footer */}
-            <div className="px-5 py-3 bg-white dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
+            <div className="flex-shrink-0 sticky bottom-0 z-10 px-5 py-3 bg-white dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
               <p className="text-[11px] text-slate-400 hidden sm:block">This shows once per session. Everything here is also in your ribbons and bell.</p>
               <button type="button" onClick={close}
                 className="w-full sm:w-auto min-h-[44px] px-5 rounded-xl border border-slate-300 dark:border-slate-600 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">
@@ -283,7 +316,8 @@ export default function ActionRequiredModal({ notifications = [], onNotifAction 
         document.body
       )}
       {reviewing && (
-        <CellLeaderReviewModal r={reviewing} myName={myName} uid={uid} onClose={() => setReviewing(null)} />
+        // The unified Cell Leader Interview (pulls in the person's other pending requests too).
+        <CellLeaderInterviewModal group={[reviewing]} myName={myName} uid={uid} email={email} onClose={() => setReviewing(null)} />
       )}
     </>
   )

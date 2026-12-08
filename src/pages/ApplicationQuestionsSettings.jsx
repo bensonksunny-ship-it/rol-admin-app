@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Eye, ListChecks, Pencil, Plus, Save, Trash2, X } from 'lucide-react'
+import { Check, ClipboardList, Eye, ListChecks, Pencil, Plus, Save, Trash2, X } from 'lucide-react'
+import ApplicationFormsPanel from '../components/applications/ApplicationFormsPanel'
 import { useAuth } from '../context/AuthContext'
 import { subscribeApplicationReviewTemplates, saveApplicationReviewTemplates } from '../services/firestore'
 import {
@@ -155,7 +156,47 @@ function QuestionView({ q, index }) {
  * Saved to settings/application_review_templates; the reviewer forms read it live
  * (hooks/useApplicationReviewTemplate) and fall back to the built-in defaults.
  */
+const AREAS = [
+  { key: 'forms', label: 'Application Forms', hint: 'Baptism · Membership · Marriage form fields + additional questions' },
+  { key: 'review', label: 'Reviewer Questions', hint: 'What Cell Leaders and Deacons answer' },
+]
+
+/**
+ * Application Questions: two areas — the application forms themselves (every field
+ * of the Baptism / Membership / Marriage forms + the questions Caring adds), and the
+ * reviewer questions (Cell Leader / Deacon).
+ */
 export default function ApplicationQuestionsSettings({ embedded = false }) {
+  const { userProfile, isFounder, isSeniorPastor } = useAuth()
+  const allowed = isFounder || isSeniorPastor || canEditApplicationQuestions(userProfile)
+  const [area, setArea] = useState('forms')
+  if (!allowed) return <ReviewerQuestions embedded={embedded} />
+  return (
+    <div className={`w-full space-y-5 ${embedded ? '' : 'mx-auto'}`}>
+      <div className="flex items-start gap-3">
+        <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white flex items-center justify-center shadow-md shadow-indigo-500/30 flex-shrink-0">
+          {area === 'forms' ? <ClipboardList size={22} /> : <ListChecks size={22} />}
+        </span>
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">Application Questions</h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400">The Baptism, Membership and Marriage application forms, and the questions reviewers answer.</p>
+        </div>
+      </div>
+      <div role="tablist" aria-label="Application Questions area" className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100/70 dark:bg-slate-800 p-1 gap-1">
+        {AREAS.map((a) => (
+          <button key={a.key} type="button" role="tab" aria-selected={area === a.key} title={a.hint} onClick={() => setArea(a.key)}
+            className={`min-h-[36px] px-4 rounded-lg text-sm font-bold transition-colors ${area === a.key ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'}`}>
+            {a.label}
+          </button>
+        ))}
+      </div>
+      {area === 'forms' ? <ApplicationFormsPanel canEdit /> : <ReviewerQuestions embedded={embedded} nested />}
+    </div>
+  )
+}
+
+/** Reviewer Questions: instructions + questions for Cell Leaders and Deacons. */
+function ReviewerQuestions({ embedded = false, nested = false }) {
   const { userProfile, isFounder, isSeniorPastor } = useAuth()
   const allowed = isFounder || isSeniorPastor || canEditApplicationQuestions(userProfile)
   const [tab, setTab] = useState(TEMPLATE_KEYS[0])
@@ -248,7 +289,7 @@ export default function ApplicationQuestionsSettings({ embedded = false }) {
           <ListChecks size={22} />
         </span>
         <div className="min-w-0">
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">Application Questions & Instructions</h1>
+          <h1 className={`${nested ? 'text-base sm:text-lg' : 'text-xl sm:text-2xl'} font-bold tracking-tight text-slate-900 dark:text-slate-50`}>{nested ? 'Reviewer Questions & Instructions' : 'Application Questions & Instructions'}</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400">What Cell Leaders and Deacons see when they review Baptism and Membership applications.</p>
         </div>
         {t && (editing ? (

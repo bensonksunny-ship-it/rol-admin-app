@@ -21,6 +21,10 @@ import FamilyDetailsSection from '../components/FamilyDetailsSection'
 import { initialFamilyState, familyPayload } from '../utils/familyDetails'
 import { LEGAL_NAME_KEYS, legalFullName, legalNamePayload, isLegalNameComplete, splitName } from '../utils/legalName'
 import DateInput from '../components/DateInput'
+import { AdditionalQuestionsSection, InlineQuestion } from '../components/applications/AdditionalQuestions'
+import { missingCustomAnswers, customAnswersPayload, customAnswersMap, customAnswersFileChars } from '../constants/applicationFormQuestions'
+import { applyFieldLayout, sectionItems, questionsInSection, EXTRA_SECTION } from '../constants/applicationFormLayout'
+import useApplicationFormConfig from '../hooks/useApplicationFormConfig'
 
 const fmtDate = (d) => {
   if (!d) return ''
@@ -64,6 +68,7 @@ export default function MembershipApply() {
   const [state, setState] = useState('loading') // loading | ready | notFound | submitted
   const [answers, setAnswers] = useState({})
   const [talents, setTalents] = useState([])
+  const [extra, setExtra] = useState({}) // answers to the form's additional questions
   const [photo, setPhoto] = useState('')
   const [handover, setHandover] = useState({}) // document key → true once ticked
   // Water baptism: received? ('yes' | 'no'), certificate? ('yes' | 'no'), and the
@@ -133,6 +138,7 @@ export default function MembershipApply() {
         setTalents(s.talents)
         setBaptized('yes'); setHasCert(s.hasCert); setDeclared(s.declared)
         setHandover(s.handover)
+        setExtra(customAnswersMap(a))
         setPhoto(a.photoDataUrl || '')
         setSignature(a.signatureDataUrl || '')
         setIdCard(''); setCertImage(''); setRevDeclared(false); setDeposit('')
@@ -146,10 +152,12 @@ export default function MembershipApply() {
     () => setState((s) => (s === 'submitted' ? s : 'notFound')))
   }, [token])
 
+  // Live Application Questions settings: added questions + built-in field edits / order.
+  const { questions: formQuestions, layout } = useApplicationFormConfig('membership', app)
   const locked = (key) => hasValue(app?.prefill?.[key])
   // Name parts are asked by LegalNameInputGroup, not the generic field lists.
   // Current address is asked by AddressLineGroup.
-  const allFields = [...MEMBERSHIP_PREFILL_FIELDS, ...MEMBERSHIP_APPLICANT_FIELDS].filter((f) => !LEGAL_NAME_KEYS.includes(f.key) && f.key !== 'currentAddress')
+  const allFields = applyFieldLayout('membership', [...MEMBERSHIP_PREFILL_FIELDS, ...MEMBERSHIP_APPLICANT_FIELDS].filter((f) => !LEGAL_NAME_KEYS.includes(f.key) && f.key !== 'currentAddress'), layout)
   const askFields = allFields.filter((f) => !locked(f.key))
   const knownFields = allFields.filter((f) => locked(f.key))
   const missingRequired = askFields.filter((f) => f.required && !hasValue(answers[f.key]))
@@ -169,6 +177,9 @@ export default function MembershipApply() {
     if (!nameConfirmed) return 'Please confirm that your name matches your government ID.'
     if (addressMissing.length) return `Please complete your address: ${addressMissing.join(', ')}`
     if (missingRequired.length) return `Please fill: ${missingRequired.map((f) => f.label).join(', ')}`
+    const extraMissing = missingCustomAnswers(formQuestions, extra)
+    if (extraMissing.length) return `Please answer: ${extraMissing.join(', ')}`
+    if (customAnswersFileChars(formQuestions, extra) > 400_000) return 'The attached files are too large. Please attach smaller photos.'
     if (!photo) return 'Please add a recent photograph.'
     if (!skipBaptism) {
       if (baptized !== 'yes') return 'Water baptism is required for church membership. Please speak to the church office about being baptised.'
@@ -199,6 +210,7 @@ export default function MembershipApply() {
     applicant.family = familyPayload(family, { includeSpouse: showSpouse })
     applicant.talents = talents
     if (hasValue(answers.talentsOther)) applicant.talentsOther = String(answers.talentsOther).trim()
+    if (formQuestions.length) applicant.customAnswers = customAnswersPayload(formQuestions, extra)
     return applicant
   }
 
@@ -374,12 +386,15 @@ export default function MembershipApply() {
           {sectionTitle('Your details')}
           <div className="mt-3"><AddressLineGroup value={address} onChange={setAddress} idPrefix="membership-address" /></div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
-            {askFields.map((f) => (
-              <div key={f.key} className={f.wide ? 'sm:col-span-2' : ''}>
-                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">{f.label}{f.required && <span className="text-amber-600"> *</span>}</p>
-                {input(f)}
+            {sectionItems('membership', 'details', askFields, formQuestions, layout).map((it) => (it.kind === 'question'
+              ? <InlineQuestion key={it.id} q={it.q} answers={extra} onChange={(k, v) => setExtra((m) => ({ ...m, [k]: v }))} />
+              : (
+              <div key={it.f.key} className={it.f.wide ? 'sm:col-span-2' : ''}>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">{it.f.label}{it.f.required && <span className="text-amber-600"> *</span>}</p>
+                {it.f.hint && <p className="text-[11px] text-slate-500 -mt-0.5 mb-1">{it.f.hint}</p>}
+                {input(it.f)}
               </div>
-            ))}
+            )))}
           </div>
         </section>
 
@@ -497,6 +512,9 @@ export default function MembershipApply() {
           )}
         </section>
       )}
+
+      <AdditionalQuestionsSection questions={questionsInSection('membership', formQuestions, EXTRA_SECTION, layout)} answers={extra} disabled={lockInfo}
+        onChange={(k, v) => setExtra((m) => ({ ...m, [k]: v }))} />
 
       {/* Signature */}
       <fieldset disabled={lockInfo} className={lockedCls(lockInfo)}>

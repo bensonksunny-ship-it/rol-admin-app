@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
+import { CustomAnswersView } from '../applications/AdditionalQuestions'
 import { createPortal } from 'react-dom'
 import { useAuth } from '../../context/AuthContext'
 import { canMakeCaringDecisions } from '../../utils/access'
 import QRCode from 'qrcode'
 import {
   createMarriageApplication, subscribeMarriageApplicationsForEntry, updateMarriageApplication, deleteMarriageApplication,
-  decideMarriageChangeRequest, getMemberProfile, getDelightVisitorById, subscribeCaringEvents,
-  subscribeBaptismApplicationsForEntry,
+  getMemberProfile, getDelightVisitorById, subscribeCaringEvents,
+  subscribeBaptismApplicationsForEntry, subscribeMembershipApplicationsForEntry,
 } from '../../services/firestore'
-import { isBaptismInProcess } from '../../utils/membershipPipeline'
+import { isBaptismInProcess, isChurchMember, isChurchMembershipInProcess, isMembershipApplicationInitiated } from '../../utils/membershipPipeline'
 import { openMarriageFormPrint, marriageDocumentLabel } from '../../utils/marriageFormPrint'
 import MarriagePipelineTracker from './MarriagePipelineTracker'
 import { isFounder as isFounderUser } from '../../utils/access'
@@ -21,8 +22,9 @@ import {
 } from '../../constants/marriageForm'
 import { childDisplayName, childAgeText } from '../../utils/familyDetails'
 import LinkedEventCard from './LinkedEventCard'
+import MarriageChangeReview from './MarriageChangeReview'
 import { getOfficialName } from '../../utils/displayName'
-import { coupleNameFields, pendingChangeRequests, PARTNER_PCS_KEYS, partnerPrefillFromPcs, marriageEventPrefill } from '../../utils/marriageCouple'
+import { coupleNameFields, PARTNER_PCS_KEYS, partnerPrefillFromPcs, marriageEventPrefill } from '../../utils/marriageCouple'
 
 const fmt = (d) => d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' }) : ''
 // The applicant's PCS details that a still-pending link is kept in step with.
@@ -41,8 +43,12 @@ const show = (app, key) => { const v = marriageFieldValue(app, key); return v &&
 // application is created (PcsTab disables the button too).
 // facts = { baptised, member } for this person from PCS (Marriage pipeline Stages 1–2);
 // cellGroup = their PCS cell group (Stage 6 Cell Leader request).
-export default function MarriageApplicationModal({ entry, officialName, couple, prefill: basePrefill, userEmail, onClose, facts = null, cellGroup = null }) {
+// focusProgress (PCS → Marriage in Process → Track Progress): scroll to the 13-stage
+// tracker once the application has loaded.
+export default function MarriageApplicationModal({ entry, officialName, couple, prefill: basePrefill, userEmail, onClose, facts = null, cellGroup = null, focusProgress = false }) {
   const name = String(officialName || '').trim() || getOfficialName(entry)
+  const progressRef = useRef(null)
+  const progressFocused = useRef(false)
   // Finds this person on events by PCS, visitor or person id (rows added before the PCS link).
   const personRef = { id: entry?.id, visitorId: entry?.visitorId || '', personId: entry?.personId || '' }
   // Partner on PCS → their details (DOB, phone, church, baptism, parents) are read from
@@ -62,6 +68,8 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
       if (live) setPartnerLoaded({
         id: partnerPcsId, details: partnerPrefillFromPcs(partnerPcs, profile, visitor),
         baptised: String(profile?.baptised || '').toLowerCase() === 'yes' || !!(profile?.baptismDate || profile?.baptismChurch),
+        // Church Membership status on the partner's PCS profile (Stage 2).
+        membership: { membershipNumber: profile?.membershipNumber || '', membershipStatus: profile?.membershipStatus || '' },
       })
     })
     return () => { live = false }
@@ -77,6 +85,10 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
   const [baptismApps, setBaptismApps] = useState({})
   useEffect(() => subscribeBaptismApplicationsForEntry(entry?.id, (list) => setBaptismApps((p) => ({ ...p, me: list })), () => {}), [entry?.id])
   useEffect(() => subscribeBaptismApplicationsForEntry(partnerPcsId, (list) => setBaptismApps((p) => ({ ...p, partner: list })), () => {}), [partnerPcsId])
+  // "Membership is in process" (an initiated / submitted Membership Application) for Stage 2.
+  const [membershipApps, setMembershipApps] = useState({})
+  useEffect(() => subscribeMembershipApplicationsForEntry(entry?.id, (list) => setMembershipApps((p) => ({ ...p, me: list })), () => {}), [entry?.id])
+  useEffect(() => subscribeMembershipApplicationsForEntry(partnerPcsId, (list) => setMembershipApps((p) => ({ ...p, partner: list })), () => {}), [partnerPcsId])
   const eventDetails = caringEvents === null ? null
     : marriageEventPrefill(couple ? caringEvents.find((e) => e.id === couple.eventId) : null)
   const applicantStamp = Object.fromEntries(APPLICANT_STAMP_KEYS.map((k) => [k, basePrefill?.[k] || '']))
@@ -109,8 +121,6 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
   const [selectedId, setSelectedId] = useState('')
   const [engDate, setEngDate] = useState('')
   const [savingEng, setSavingEng] = useState(false)
-  const [deciding, setDeciding] = useState('')
-  const [decideNote, setDecideNote] = useState('')
 
   useEffect(() => subscribeMarriageApplicationsForEntry(entry.id, setApps, (err) => {
     setApps([])
@@ -150,24 +160,6 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
       'prefill.firstName': firstName || '', 'prefill.middleName': rest.length > 1 ? rest.slice(0, -1).join(' ') : '', 'prefill.lastName': rest.length ? rest[rest.length - 1] : '',
     }).catch((err) => console.error('Marriage application couple re-stamp', err))
   }, [app, coupleKey]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const decide = async (req, decision) => {
-    const verb = decision === 'confirm' ? 'Confirm' : 'Reject'
-    const isName = coupleNameFields(app.prefill).some((f) => f.key === req.field)
-    const effect = decision !== 'confirm' ? 'Nothing will be changed.'
-      : isName ? 'This updates the application, the Marriage event and the PCS Official Name.'
-      : 'This updates the application.'
-    if (!window.confirm(`${verb} the change to ${req.label}: “${req.suggested}”? ${effect}`)) return
-    setDeciding(req.id); setError(''); setDecideNote('')
-    try {
-      const { warnings } = await decideMarriageChangeRequest(app.id, req.id, decision, authProfile?.name || userEmail || '')
-      if (warnings?.length) setDecideNote(`Confirmed on the application, but ${warnings.join(' and ')} could not be updated. Please update it by hand.`)
-    } catch (e) {
-      console.error('decideMarriageChangeRequest', e)
-      setError(e?.message || 'Could not save the decision.')
-    }
-    setDeciding('')
-  }
 
   // Preferable engagement date: the applicant's answer, else the office's entry. Before
   // submission it goes on the pre-fill (the applicant may still change it).
@@ -243,7 +235,12 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
     // Stored (never shown) so My Workspace can match the partner's Baptism Application.
     partnerPcsEntryId: partnerPcsId || '',
     partnerBaptised: partnerPcsId ? !!partnerLoaded.baptised : null,
-    partnerMember: partnerPcsId ? !!partnerPcs?.membershipNumber : null,
+    // Church Membership (Stage 2) — a member, or the Church Membership in process.
+    // Pipeline on PCS, "Membership – In Progress" on PCS, or an initiated / submitted
+    // Membership Application all count as "Membership is in process".
+    partnerMember: partnerPcsId ? isChurchMember(partnerPcs, partnerLoaded.membership) : null,
+    membershipInProcess: !facts.member && (!!facts.membershipInProcess || (membershipApps.me || []).some(isMembershipApplicationInitiated)),
+    partnerMembershipInProcess: partnerPcsId ? isChurchMembershipInProcess(partnerPcs, partnerLoaded.membership, membershipApps.partner) : null,
     baptismInProcess: (baptismApps.me || []).some(isBaptismInProcess),
     partnerBaptismInProcess: partnerPcsId ? (baptismApps.partner || []).some(isBaptismInProcess) : null,
   } : null
@@ -288,7 +285,13 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
             <p className="text-sm text-slate-400 text-center py-6">{apps === null ? 'Loading…' : 'Preparing the QR code…'}</p>
           ) : null}
           {app && (
-            <section className="rounded-2xl border border-indigo-200 bg-gradient-to-br from-indigo-50/70 to-white p-4 space-y-2">
+            <section ref={(el) => {
+              progressRef.current = el
+              if (el && focusProgress && !progressFocused.current) {
+                progressFocused.current = true
+                requestAnimationFrame(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+              }
+            }} className="rounded-2xl border border-indigo-200 bg-gradient-to-br from-indigo-50/70 to-white p-4 space-y-2">
               <h4 className="text-xs font-bold uppercase tracking-wider text-indigo-800">Marriage Process · 13 stages</h4>
               <MarriagePipelineTracker app={app} events={caringEvents || []} rights={pipelineRights}
                 by={authProfile?.name || userEmail || ''} facts={pipelineFacts} cellGroup={cellGroup} />
@@ -351,46 +354,8 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
                   fallback={<p className="text-xs text-slate-400 rounded-xl border border-dashed border-slate-200 px-3 py-2">No Marriage event linked yet (Caring → Events).</p>} />
               </div>
 
-              {/* Suggest Change requests from the applicant — nothing changes until Caring confirms. */}
-              {(app.changeRequests || []).length > 0 && (
-                <section className="rounded-2xl border border-violet-200 bg-violet-50/50 p-4 space-y-3">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-violet-800">
-                    Suggested changes{pendingChangeRequests(app).length ? ` · ${pendingChangeRequests(app).length} pending Caring review` : ''}
-                  </h4>
-                  <ul className="space-y-2">
-                    {app.changeRequests.map((r) => (
-                      <li key={r.id} className="rounded-xl bg-white border border-violet-100 px-3 py-2.5 space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="text-sm font-bold text-slate-800">{r.label}</p>
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${r.status === 'pending' ? 'bg-amber-100 text-amber-800 border-amber-200' : r.status === 'confirmed' ? 'bg-emerald-100 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>
-                            {r.status === 'pending' ? 'Pending Caring review' : r.status === 'confirmed' ? 'Confirmed' : 'Rejected'}
-                          </span>
-                        </div>
-                        <p className="text-sm text-slate-700 break-words">
-                          <span className="text-slate-400 line-through">{r.current || '(blank)'}</span>
-                          <span className="mx-1.5 text-slate-400">→</span>
-                          <span className="font-semibold">{r.suggested}</span>
-                        </p>
-                        {r.note && <p className="text-xs text-slate-500 break-words">Reason: {r.note}</p>}
-                        {r.status !== 'pending' && r.decidedBy && <p className="text-[11px] text-slate-400">{r.status === 'confirmed' ? 'Confirmed' : 'Rejected'} by {r.decidedBy}{r.decidedAt ? ` · ${fmt(r.decidedAt)}` : ''}</p>}
-                        {r.status === 'pending' && (
-                          <div className="flex flex-wrap gap-2 pt-0.5">
-                            <button type="button" disabled={!!deciding} onClick={() => decide(r, 'confirm')}
-                              className="min-h-[36px] px-3 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-50">
-                              {deciding === r.id ? 'Saving…' : 'Confirm & apply'}
-                            </button>
-                            <button type="button" disabled={!!deciding} onClick={() => decide(r, 'reject')}
-                              className="min-h-[36px] px-3 rounded-lg border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-50 disabled:opacity-50">
-                              Reject
-                            </button>
-                          </div>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                  {decideNote && <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{decideNote}</p>}
-                </section>
-              )}
+              {/* Suggest Change requests from the applicant: Accept / Reject each (shared with Stage 3). */}
+              <MarriageChangeReview app={app} canDecide by={authProfile?.name || userEmail || ''} />
 
               <div className="flex flex-wrap items-center gap-2">
                 <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${expired ? 'bg-red-100 text-red-700 border-red-200' : app.status === 'pending' ? 'bg-amber-100 text-amber-800 border-amber-200' : 'bg-emerald-100 text-emerald-700 border-emerald-200'}`}>
@@ -456,6 +421,7 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
                       </div>
                     </div>
                   </div>
+                  {app.applicant?.customAnswers?.length > 0 && <div className="p-4"><CustomAnswersView app={app} /></div>}
                   <div className="p-4 space-y-2">
                     <p className="text-[10px] font-extrabold uppercase tracking-wider text-amber-700">Documents</p>
                     <ul className="space-y-1.5">

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useAuth } from '../../context/AuthContext'
 import { canMakeCaringDecisions } from '../../utils/access'
-import { getPCSEntries, requestMembershipInterview, getAllCellGroupMembers, getCellGroups, requestCellLeaderApproval, getMemberProfile, returnMembershipApplicationForRevision } from '../../services/firestore'
+import { getPCSEntries, requestMembershipInterview, getAllCellGroupMembers, getCellGroups, requestCellLeaderApproval, interviewCoveredMessage, getMemberProfile, returnMembershipApplicationForRevision } from '../../services/firestore'
 import { findPcsCellMember } from '../../utils/pcsEngagement'
 import { auth } from '../../lib/firebase'
 import MembershipApplicationPreview from './MembershipApplicationPreview'
@@ -98,7 +98,7 @@ export function CellLeaderRequestLine({ request }) {
 }
 
 /** Stage 5: the candidate's cell + its leader, and "Notify Cell Leader" — a blue
- *  ribbon on the leader's My Workspace (CellLeaderApprovalRibbon) that opens the
+ *  ribbon on the leader's My Workspace (CellLeaderInterviewRibbon) that opens the
  *  call checklist; their submission completes this stage. */
 function CellLeaderNotify({ entry, by, canNotify, onRequested }) {
   const existing = entry.membershipPipeline?.cellLeaderRequest
@@ -126,12 +126,12 @@ function CellLeaderNotify({ entry, by, canNotify, onRequested }) {
     setBusy(true); setMsg('')
     try {
       const profile = entry.visitorId ? await getMemberProfile(entry.visitorId).catch(() => null) : null
-      const { request, account } = await requestCellLeaderApproval({
+      const { request, account, autoCompleted } = await requestCellLeaderApproval({
         candidate: entry, cellName: cell.cellName, cellGroup: cell.group, cellLeaderName: cell.leader, leaderPersonId: cell.leaderPersonId,
         phone: entry.phone || profile?.phone || '', photoUrl: profile?.photoUrl || '', attendingSince: sinceText, by,
       })
       onRequested?.(request)
-      setMsg(account
+      setMsg(autoCompleted ? interviewCoveredMessage(autoCompleted) : account
         ? `✔ Notification successfully sent to ${cell.leader}'s My Workspace dashboard.`
         : `Saved, but ${cell.leader} has no app account matching their email or name, so no workspace notification can reach them. Please tell them directly.`)
     } catch (e) {

@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
 import { createPortal } from 'react-dom'
 import { useAuth } from '../../context/AuthContext'
 import { canMakeCaringDecisions } from '../../utils/access'
 import {
   subscribeCaringEvents, saveCaringEvent, deleteCaringEvent, getPCSEntries, getDepartmentChildren,
   setCaringEventStatus, subscribeSubmittedDedicationApplications, revealDedicationApplication, getDedicationSecretName,
-  getMemberProfile, subscribeDelightVisitors, updateCaringEventParticipants,
+  getMemberProfile, subscribeDelightVisitors, updateCaringEventParticipants, subscribeApplicationsByStatus,
 } from '../../services/firestore'
 import { renameEventParticipants, liveNameLookup } from '../../utils/caringEventNames'
 import { downloadBaptismCertificates, printBaptismCertificates, baptismRegNo, parentsLine } from '../../utils/baptismCertificate'
@@ -19,6 +20,11 @@ import { openCaringEventCertificates } from '../../utils/caringEventCertificates
 import { linkEventParticipants } from '../../utils/marriageCouple'
 import { formatShortDate } from '../../utils/date'
 import DateInput from '../DateInput'
+import EventApplicationProgress from './EventApplicationProgress'
+
+// Every status, so the event card can show where each participant's application is.
+const APP_STATUSES = ['pending', 'submitted', 'info_requested', 'declaration_requested', 'revision_requested', 'approved', 'rejected']
+const EVENT_APP_TYPE = { baptism: 'baptism', dedication: 'dedication', marriage: 'marriage', engagement: 'marriage' }
 
 const TYPE_CLS = {
   baptism: 'bg-sky-100 text-sky-800 border-sky-200',
@@ -403,15 +409,16 @@ function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], rive
                   <label className="block">{label('Time (optional)')}<input type="time" value={engagement.time} onChange={(e) => setEngagement((x) => ({ ...x, time: e.target.value }))} className={inp} /></label>
                   <label className="block">{label('Officiating Pastor / Minister')}<input value={engagement.officiant} onChange={(e) => setEngagement((x) => ({ ...x, officiant: e.target.value }))} className={inp} /></label>
                   <label className="block">{label('Venue / Church location')}<input value={engagement.venue} onChange={(e) => setEngagement((x) => ({ ...x, venue: e.target.value }))} className={inp} /></label>
-                  <p className="sm:col-span-2 text-[11px] text-rose-700">Saving creates a separate Marriage Engagement event for the same couple(s) and links it to this wedding.</p>
+                  <p className="sm:col-span-2 text-[11px] text-rose-700">Saving creates a separate Marriage Engagement event for the same couple(s) and links it to this wedding
+                    {engagement.date ? <> as <b>{suggestBatchCode('engagement', engagement.date, events)}</b></> : ''}.</p>
                 </div>
               )}
             </div>
           ))}
 
           <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
-            {form.type === 'baptism' && 'Saving marks each participant as baptised in PCS, with this date, venue, batch code and their serial number.'}
-            {form.type === 'marriage' && 'Saving sets each participant to Married in PCS with this wedding date. With exactly two participants, they are linked as each other\'s spouse.'}
+            {form.type === 'baptism' && 'Saving shows each participant as "Baptism is in process" in PCS, with this scheduled date. They become Baptised (with this date, venue, batch code and their serial number) only when the event is marked Completed.'}
+            {form.type === 'marriage' && 'Saving shows the couple as "Marriage in Process" in PCS, with this proposed date and each other as bride / groom. They become Married (with Marriage Date and Spouse) only when the event is marked Completed.'}
             {form.type === 'engagement' && 'Saving records the engagement date and fiancé(e) on both partners\' profiles and links their marriage application. Marital status is not changed.'}
             {form.type === 'dedication' && 'Saving records the dedication date and pastor on each child, inside the linked parents\' PCS profiles.'}
             {form.type === 'burial' && 'Saving marks each participant as Promoted to Glory in PCS. They stay in PCS and drop out of all absence warnings.'}
@@ -527,6 +534,21 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
   const [dedicationApps, setDedicationApps] = useState([])
   const [revealedNames, setRevealedNames] = useState({}) // participant key → name (this viewer only)
   const [certBusy, setCertBusy] = useState('') // event id or participant key being generated
+  // Application Form Progression on each expanded event card (live).
+  const navigate = useNavigate()
+  const [eventApps, setEventApps] = useState({ baptism: [], dedication: [], marriage: [] })
+  useEffect(() => {
+    const unsubs = ['baptism', 'dedication', 'marriage'].map((type) => subscribeApplicationsByStatus(type, APP_STATUSES,
+      (list) => setEventApps((prev) => ({ ...prev, [type]: list })), () => setEventApps((prev) => ({ ...prev, [type]: [] }))))
+    return () => unsubs.forEach((u) => u())
+  }, [])
+  const baptismInProcess = useMemo(() => eventApps.baptism.filter((a) => ['submitted', 'info_requested', 'approved'].includes(a.status)), [eventApps.baptism])
+  // Opens the person's PCS profile (where the application and its Suggest Change
+  // requests are reviewed) by name — ids never go in the URL.
+  const openApplicationProfile = (app, fallbackName) => {
+    const entry = pcsEntries.find((e) => e.id === app.pcsEntryId)
+    navigate(`/department/caring?tab=pcs&pcsSearch=${encodeURIComponent(entry?.name || fallbackName || '')}`)
+  }
 
   // Certificate of Baptism data for baptism-event participants: name/serial from the
   // event, Native Place from PCS, parents from linked parent profiles (adult-child
@@ -638,6 +660,31 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
       updateCaringEventParticipants(ev.id, next).catch((err) => console.error('updateCaringEventParticipants', err))
     })
   }, [canEdit, pcsEntries, rawEvents, nameFor, renumbering])
+
+  // Marriage events saved before Dec 2026 wrote "Married" into PCS while still
+  // scheduled. A Marriage event whose PCS writes don't match its status (Married
+  // writes on a scheduled event, or in-process writes on a completed one) is
+  // re-saved once, which undoes them and writes the right set: "Marriage in
+  // Process" + bride/groom until Completed, Married + spouse after.
+  const marriageResynced = useRef(new Set())
+  useEffect(() => {
+    if (!canEdit || !rawEvents) return
+    ;(async () => {
+      for (const ev of rawEvents) {
+        // Baptism events likewise (Dec 2026): saved before the rule, they marked every
+        // participant Baptised while still scheduled → back to "Baptism is in process".
+        if (!['marriage', 'baptism'].includes(ev.type) || marriageResynced.current.has(ev.id)) continue
+        const fields = (ev.syncLog || []).filter((r) => r?.kind === 'field').map((r) => r.fields || {})
+        const wroteMarried = ev.type === 'baptism' ? fields.some((f) => f.baptised === 'yes') : fields.some((f) => f.maritalStatus === 'Married')
+        const wroteInProcess = ev.type === 'baptism' ? fields.some((f) => !!f.baptismScheduledEventId) : fields.some((f) => f.marriageInProcess === true)
+        const done = ev.status === 'completed'
+        if (!(done ? wroteInProcess : wroteMarried)) continue
+        marriageResynced.current.add(ev.id)
+        try { await saveCaringEvent(ev, { previous: ev, savedBy: ev.updatedBy || savedBy }) }
+        catch (err) { console.error('marriage status resync', ev.id, err) }
+      }
+    })()
+  }, [canEdit, rawEvents, savedBy])
 
   // A wedding and its engagement show as ONE registry entry. Linked by the wedding's
   // engagementEventId; otherwise an unlinked wedding + engagement of exactly the same
@@ -834,31 +881,36 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
               </tbody>
             </table>
           </div>
-          <div className="flex flex-wrap gap-2">
+          {/* Inside a Marriage & Engagement pair the wedding shows the couple's application once. */}
+          {EVENT_APP_TYPE[ev.type] && !(inPair && ev.type === 'engagement') && (
+            <EventApplicationProgress ev={ev} apps={eventApps[EVENT_APP_TYPE[ev.type]]} events={events || []} baptismApps={baptismInProcess}
+              rights={{ canCaring: canEdit, canDecide: canDelete, by: savedBy }} onOpenProfile={openApplicationProfile} />
+          )}
+          <div className="flex flex-wrap items-center gap-2">
             {ev.type === 'baptism' && (ev.participants || []).length > 0 ? (
               <>
                 {/* Official Certificate of Baptism template — one page per participant */}
                 <button type="button" disabled={!!certBusy} onClick={() => runCerts(ev.id, ev, ev.participants, 'download')}
-                  className="min-h-[40px] px-4 rounded-xl bg-[#1e3a5f] text-white text-sm font-bold hover:bg-[#16304f] disabled:opacity-60">
+                  className="px-2.5 py-1 text-xs rounded-lg font-bold bg-[#1e3a5f] text-white hover:bg-[#16304f] disabled:opacity-60">
                   {certBusy === ev.id ? 'Preparing…' : 'Download Baptism Certificates (PDF)'}
                 </button>
                 <button type="button" disabled={!!certBusy} onClick={() => runCerts(ev.id, ev, ev.participants, 'print')}
-                  className="min-h-[40px] px-4 rounded-xl border-2 border-[#1e3a5f] text-[#1e3a5f] text-sm font-bold hover:bg-slate-50 disabled:opacity-60">
+                  className="px-2.5 py-1 text-xs rounded-lg font-bold border border-[#1e3a5f] text-[#1e3a5f] hover:bg-slate-50 disabled:opacity-60">
                   Print Certificates
                 </button>
               </>
             ) : churchRoleOf(ev) === 'participating' ? (
               <span className="text-xs text-slate-500">Officiated elsewhere: no church certificate.</span>
             ) : (
-              <button type="button" onClick={() => openCaringEventCertificates(ev, withOfficialNames(ev.participants))} className="min-h-[40px] px-4 rounded-xl bg-[#92400e] text-white text-sm font-bold hover:bg-[#7c3510]">
+              <button type="button" onClick={() => openCaringEventCertificates(ev, withOfficialNames(ev.participants))} className="px-2.5 py-1 text-xs rounded-lg font-bold bg-[#92400e] text-white hover:bg-[#7c3510]">
                 Print Event Certificates
               </button>
             )}
             {canEdit && (
               <>
                 {/* Reopen / Delete live in the Edit modal (Dec 2026, user's call: no accidental clicks here). */}
-                {ev.status !== 'completed' && <button type="button" disabled={busyId === ev.id} onClick={() => complete(ev)} className="min-h-[40px] px-4 rounded-xl bg-emerald-600 text-white text-sm font-bold hover:bg-emerald-700 disabled:opacity-50">{busyId === ev.id ? 'Working…' : 'Mark Completed'}</button>}
-                {!inPair && <button type="button" onClick={() => setEditing(ev)} className="min-h-[40px] px-4 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50">Edit Event</button>}
+                {ev.status !== 'completed' && <button type="button" disabled={busyId === ev.id} onClick={() => complete(ev)} className="px-2.5 py-1 text-xs rounded-lg font-bold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50">{busyId === ev.id ? 'Working…' : 'Mark Completed'}</button>}
+                {!inPair && <button type="button" onClick={() => setEditing(ev)} className="px-2.5 py-1 text-xs rounded-lg font-semibold border border-slate-300 text-slate-700 hover:bg-slate-50">Edit Event</button>}
               </>
             )}
           </div>

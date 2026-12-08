@@ -7,17 +7,19 @@ const fmt = (v) => {
   return d && !isNaN(d.getTime()) ? d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : ''
 }
 
-/** PCS profile: the 3-stage Baptism progress for this person's latest application
+/** PCS profile: the 6-stage Baptism progress for this person's latest application
  *  (renders nothing until they have one). A withheld application (Withhold on the
  *  Baptism Applications ribbon) shows as a Withheld card with "Continue Application",
  *  which puts it back on the ribbon and re-opens its notifications. */
-export default function BaptismEntryProgress({ pcsEntryId, canResume = false }) {
+// withheldOnly: render only a withheld application (PCS → Spiritual; live progress is
+// in PCS → Applications in Process).
+export default function BaptismEntryProgress({ pcsEntryId, canResume = false, withheldOnly = false }) {
   const [app, setApp] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => subscribeBaptismApplicationsForEntry(pcsEntryId, (apps) => setApp(apps[0] || null), () => setApp(null)), [pcsEntryId])
   if (!app) return null
-  if (!app.withheld) return <BaptismStageTracker app={app} />
+  if (!app.withheld) return withheldOnly ? null : <BaptismStageTracker app={app} />
 
   const resume = async () => {
     setBusy(true); setError('')

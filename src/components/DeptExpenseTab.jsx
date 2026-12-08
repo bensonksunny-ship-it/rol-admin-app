@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { format } from 'date-fns'
-import { ChevronLeft, ChevronRight, Plus, Receipt, Trash2 } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
-import { createFinanceExpense, subscribeFinanceExpenseByDept, deleteFinanceExpense, updateFinanceExpenseStatus, confirmFinanceExpenseByDept, rejectFinanceExpenseByDept, resolveFinanceExpenseReminders, subscribeMyFinanceEntryUnlocks, subscribeExpenseFollowUps, clearExpenseFollowUp } from '../services/firestore'
+import { createFinanceExpense, updateFinanceExpenseBillNo, subscribeFinanceExpenseByDept, deleteFinanceExpense, updateFinanceExpenseStatus, confirmFinanceExpenseByDept, rejectFinanceExpenseByDept, resolveFinanceExpenseReminders, subscribeMyFinanceEntryUnlocks, subscribeExpenseFollowUps, clearExpenseFollowUp } from '../services/firestore'
 import { isExpenseDisputed, disputeReason } from '../utils/expenseDispute'
 import { FINANCE_ASSISTANT_LABEL, normalizeDepartmentName } from '../constants/roles'
 import { isMonthClosedForEntry, entryDeadlineLabel, monthKeyLabel } from '../utils/financeEntryLock'
@@ -56,9 +56,21 @@ export default function DeptExpenseTab({ department }) {
   const [loadErr, setLoadErr] = useState('')
   const [deletingId, setDeletingId] = useState(null)
   const [retryKey, setRetryKey] = useState(0)
-  // Bill No is a secondary, optional field — hidden by default behind a trigger icon
-  // so the form's default state is just date/amount/description.
-  const [showBillNo, setShowBillNo] = useState(false)
+  // View Entries: inline Bill Number edit ({ id, value } while editing one row).
+  const [billEdit, setBillEdit] = useState(null)
+  const [billSaving, setBillSaving] = useState(false)
+  const saveBillNo = async () => {
+    if (!billEdit) return
+    setBillSaving(true)
+    try {
+      await updateFinanceExpenseBillNo(billEdit.id, billEdit.value)
+      setEntries(prev => prev.map(e => e.id === billEdit.id ? { ...e, billNo: billEdit.value.trim() } : e))
+      setBillEdit(null)
+    } catch {
+      alert('Could not save the bill number. Please try again.')
+    }
+    setBillSaving(false)
+  }
   const [modalOpen, setModalOpen] = useState(false)
   const [actioningId, setActioningId] = useState(null)
   const [rejectingId, setRejectingId] = useState(null)
@@ -118,7 +130,6 @@ export default function DeptExpenseTab({ department }) {
       // Jump to the new entry's year so it doesn't vanish from a year-scoped view.
       setYear(Number(form.date.slice(0, 4)) || currentYear)
       setForm(f => ({ ...EMPTY_FORM, date: f.date }))
-      setShowBillNo(false)
       setModalOpen(false)
     } catch {
       alert('Failed to save expense. Please try again.')
@@ -702,7 +713,27 @@ export default function DeptExpenseTab({ department }) {
                           {renderBillStatus(e)}
                         </td>
                         <td className="px-4 py-3 text-slate-600">{normalizeDepartmentName(e.department) || department}</td>
-                        <td className="px-4 py-3 text-slate-500">{e.billNo || '—'}</td>
+                        <td className="px-4 py-3 text-slate-500">
+                          {billEdit?.id === e.id ? (
+                            <div className="flex items-center gap-1.5">
+                              <input value={billEdit.value} onChange={ev => setBillEdit(b => ({ ...b, value: ev.target.value }))}
+                                onKeyDown={ev => { if (ev.key === 'Enter') saveBillNo(); if (ev.key === 'Escape') setBillEdit(null) }}
+                                autoFocus placeholder="Bill No." aria-label="Bill number"
+                                className="w-28 rounded-lg border border-slate-300 px-2 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-300" />
+                              <button type="button" disabled={billSaving} onClick={saveBillNo} className="text-xs font-bold text-indigo-700 hover:underline disabled:opacity-50">{billSaving ? '…' : 'Save'}</button>
+                              <button type="button" onClick={() => setBillEdit(null)} className="text-xs text-slate-400 hover:text-slate-700">Cancel</button>
+                            </div>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className={e.billNo ? 'text-slate-700 font-medium' : ''}>{e.billNo || '—'}</span>
+                              {canEdit && !entryLocked(e) && (
+                                <button type="button" onClick={() => setBillEdit({ id: e.id, value: e.billNo || '' })}
+                                  title={e.billNo ? 'Edit bill number' : 'Add bill number'} aria-label={e.billNo ? 'Edit bill number' : 'Add bill number'}
+                                  className="p-1 rounded text-slate-400 hover:text-indigo-600 hover:bg-indigo-50"><Pencil size={12} /></button>
+                              )}
+                            </span>
+                          )}
+                        </td>
                         <td className="px-4 py-3"><StatusBadge status={e.status} /></td>
                         <td className="px-4 py-3 text-right font-semibold text-slate-800 tabular-nums whitespace-nowrap">{fmtAmt(e.amount)}</td>
                         {!openReadOnly && <td className="px-4 py-3 text-right [&>div]:mt-0 [&>div]:justify-end">{renderEntryActions(e)}</td>}
@@ -757,31 +788,18 @@ export default function DeptExpenseTab({ department }) {
             className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400"
           />
 
-          {showBillNo && (
+          <label className="block">
+            <span className="block text-[11px] font-semibold text-slate-500 mb-1">Bill Number <span className="font-normal text-slate-400">(optional)</span></span>
             <input
               type="text"
               value={form.billNo}
               onChange={e => setForm(f => ({ ...f, billNo: e.target.value }))}
-              placeholder="Bill number (optional)"
-              autoFocus
+              placeholder="Bill No. (Optional)"
               className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400"
             />
-          )}
+          </label>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowBillNo(v => !v)}
-              title="Bill No (optional)"
-              aria-label="Toggle bill number"
-              className={`w-11 h-11 shrink-0 rounded-xl border flex items-center justify-center transition-colors active:scale-95 ${
-                showBillNo || form.billNo
-                  ? 'border-indigo-300 bg-indigo-50 text-indigo-600'
-                  : 'border-slate-200 text-slate-400 hover:bg-slate-50'
-              }`}
-            >
-              <Receipt size={18} />
-            </button>
             <button
               type="submit"
               disabled={saving || formMonthClosed}
@@ -790,9 +808,6 @@ export default function DeptExpenseTab({ department }) {
               {saving ? 'Saving…' : 'Add Expense'}
             </button>
           </div>
-          <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
-            🧾 Hand over the original bill to the {FINANCE_ASSISTANT_LABEL} in person. It's ticked as received once they've checked it.
-          </p>
           {formMonthClosed && (
             <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
               {formMonthFinanceLocked

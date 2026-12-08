@@ -5,7 +5,7 @@ import {
   subscribeApplicationsByStatus, getMemberProfile, subscribeMembershipPipelineEntries,
   getCellGroups, getCellGroupMembers,
 } from '../../services/firestore'
-import { hasMembershipPipeline, resolveMembershipStages, currentStage, isBaptismInProcess, BAPTISM_IN_PROCESS_STATUSES } from '../../utils/membershipPipeline'
+import { hasMembershipPipeline, resolveMembershipStages, currentStage, isBaptismInProcess, BAPTISM_IN_PROCESS_STATUSES, baptismOnRecord } from '../../utils/membershipPipeline'
 import { findPcsCellMember } from '../../utils/pcsEngagement'
 import { getMemberDisplayName } from '../../utils/displayName'
 import MembershipPipelineTracker from './MembershipPipelineTracker'
@@ -155,7 +155,8 @@ export default function MembershipPipelineWidget({ canCaring, canPastor, canFirs
     const cg = cm ? cellGroups.find((g) => g.id === cm.cellId) : null
     const application = latestApp(e.id)
     const baptismInProcess = baptismApps.some((a) => a.pcsEntryId === e.id && isBaptismInProcess(a))
-    const stages = resolveMembershipStages(e, { hasCell: !!cg, baptised: isBaptised(profiles[e.visitorId]), baptismInProcess, application })
+    // Baptised only once the Baptism event is Completed (baptismOnRecord).
+    const stages = resolveMembershipStages(e, { hasCell: !!cg, baptised: isBaptised(profiles[e.visitorId]) && baptismOnRecord(profiles[e.visitorId], { inProcessApps: baptismApps.filter((a) => a.pcsEntryId === e.id) }), baptismInProcess, application })
     return { e, cg, application, stages, cur: currentStage(stages) }
   }).sort((a, b) => (a.cur?.n ?? 9) - (b.cur?.n ?? 9) || a.e.name.localeCompare(b.e.name))
 
@@ -219,7 +220,7 @@ export default function MembershipPipelineWidget({ canCaring, canPastor, canFirs
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="flex items-center gap-0.5 flex-shrink-0" aria-hidden="true">
                         {stages.map((s) => (
-                          <span key={s.key} className={`w-1.5 h-1.5 rounded-full ${s.done ? 'bg-emerald-500' : cur?.key === s.key ? 'bg-amber-400 ring-2 ring-amber-100' : 'bg-slate-200'}`} />
+                          <span key={s.key} className={`w-1.5 h-1.5 rounded-full ${s.inProcess ? 'bg-sky-400' : s.done ? 'bg-emerald-500' : cur?.key === s.key ? 'bg-amber-400 ring-2 ring-amber-100' : 'bg-slate-200'}`} />
                         ))}
                       </span>
                       <span className={`text-xs truncate ${cur ? 'text-slate-600' : 'text-emerald-700 font-semibold'}`}>

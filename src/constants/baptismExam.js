@@ -1,4 +1,4 @@
-// Baptism MCQ exam (Baptism Application, Stage 3) — taken by the candidate on
+// Baptism MCQ exam (Baptism Application, Stage 5) — taken by the candidate on
 // /baptism-exam?token=… once their Cell Leader has signed off (Stage 2).
 //
 // DRAFT QUESTIONS: edit the wording, options or answers here — the exam page, the

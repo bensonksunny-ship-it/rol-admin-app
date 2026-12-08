@@ -319,6 +319,28 @@ service cloud.firestore {
         || isSpOffice());
     }
 
+    // Application Questions → Application Forms: extra questions Caring adds to the
+    // Baptism / Membership / Marriage application forms. Same writers as above; read
+    // by everyone signed in (rule above) — new application links copy them.
+    match /settings/application_form_questions {
+      allow write: if isSignedIn() && (
+        getUserRole() in ['Senior Pastor', 'SeniorPastor', 'senior pastor', 'Senior pastor']
+        || canAccessDept('Caring')
+        || isFirstLady() || deptAccessNoFull('First Lady')
+        || isSpOffice());
+    }
+    // Public mirror of the above for the signed-out apply pages (Baptism / Membership /
+    // Marriage): the active added questions + the built-in field edits and order, no
+    // staff names. Anyone may read it so a change shows on the live forms straight away.
+    match /settings/application_form_public {
+      allow read: if true;
+      allow write: if isSignedIn() && (
+        getUserRole() in ['Senior Pastor', 'SeniorPastor', 'senior pastor', 'Senior pastor']
+        || canAccessDept('Caring')
+        || isFirstLady() || deptAccessNoFull('First Lady')
+        || isSpOffice());
+    }
+
     match /tasks/{taskId} {
       // Cell also needs read access to its own cellAssignConsult requests once they've moved
       // to department: 'D Light' — otherwise the Unassigned row status badge can't tell
@@ -857,8 +879,9 @@ service cloud.firestore {
     //  - Caring / full access manage everything (create, list, notes, delete).
     //  - Stage 2: the cell leader a "Notify Cell Leader" request was sent to answers it
     //    once (ready → Completed, not ready → Declined): only the sign-off fields.
-    //  - Stage 3: once signed off, holders of the link may read it until examOpenUntil
-    //    and record MCQ attempts (only `exam`) until they pass.
+    //  - Stage 5 (MCQ exam, Dec 2026 order): once linked to a baptism batch, holders of
+    //    the link may read it until examOpenUntil and record MCQ attempts (only `exam`)
+    //    until they pass.
     match /baptism_applications/{token} {
       allow get, list: if isSpOffice();
       allow create: if isSpOffice() && request.resource.data.status == 'pending';
@@ -881,8 +904,8 @@ service cloud.firestore {
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cellLeaderSignoff', 'cellLeaderRequest', 'examOpenUntil'])
             && request.resource.data.cellLeaderRequest.status in ['Completed', 'Declined']
             && request.resource.data.cellLeaderSignoff.status in ['completed', 'not_ready'])
-        || (resource.data.status in ['submitted', 'info_requested']
-            && resource.data.get('cellLeaderSignoff', {}).get('status', '') == 'completed'
+        || (resource.data.status in ['submitted', 'info_requested', 'approved']
+            && resource.data.get('linkedEventId', '') != ''
             && resource.data.get('examOpenUntil', timestamp.value(0)) > request.time
             && resource.data.get('exam', {}).get('passed', false) != true
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['exam'])
@@ -1107,6 +1130,15 @@ service cloud.firestore {
         || (isNotificationRecipient(resource.data)
             && resource.data.status in ['pending', 'accepted']
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['schedule', 'scheduledAt']));
+    }
+
+    // Unified Cell Leader Interview (Dec 2026): one record per interview, reused by
+    // Baptism / Membership / Marriage for 3 months in the same cell. The cell leader
+    // files their own; Caring (pipeline managers) read them to reuse and may correct.
+    match /cell_leader_interviews/{interviewId} {
+      allow read: if isPipelineManager() || (isSignedIn() && resource.data.get('leaderUid', '') == request.auth.uid);
+      allow create: if isPipelineManager() || (isSignedIn() && request.resource.data.leaderUid == request.auth.uid);
+      allow update, delete: if isPipelineManager();
     }
 
     match /pcs_lookup/{docId} {

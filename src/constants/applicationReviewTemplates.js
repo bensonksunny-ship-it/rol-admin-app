@@ -18,7 +18,7 @@ export const MAX_ANSWER_LENGTH = 2000
 export const MCQ_DEFAULT_OPTIONS = ['Yes', 'No']
 export const MIN_MCQ_OPTIONS = 2
 
-export const TEMPLATE_KEYS = ['baptismCellLeader', 'membershipCellLeader', 'membershipDeacon']
+export const TEMPLATE_KEYS = ['baptismCellLeader', 'membershipCellLeader', 'marriageCellLeader', 'membershipDeacon']
 
 export const TEMPLATE_META = {
   baptismCellLeader: {
@@ -30,6 +30,11 @@ export const TEMPLATE_META = {
     title: 'Membership — Cell Leader Review',
     who: 'Cell Leader',
     blurb: "Shown on the Cell Leader's membership call checklist (Membership Stage 5).",
+  },
+  marriageCellLeader: {
+    title: 'Marriage — Cell Leader Review',
+    who: 'Cell Leader',
+    blurb: 'Asked before the Cell Leader signs a marriage application (Marriage Stage 6). Skipped while a Cell Leader Interview is still valid.',
   },
   membershipDeacon: {
     title: 'Membership — Deacon Review',
@@ -55,6 +60,13 @@ export const DEFAULT_TEMPLATES = {
       { key: 'enjoyingCellGroup', title: '', text: 'Are you enjoying being part of our cell group?', hint: '', type: 'choice', required: true, options: [...MCQ_DEFAULT_OPTIONS] },
       { key: 'acceptedJesus', title: '', text: 'Have you accepted Jesus as your Lord and Saviour?', hint: '', type: 'choice', required: true, options: [...MCQ_DEFAULT_OPTIONS] },
       { key: 'desireToGrowAtROL', title: '', text: 'Would you like to continue growing with our River of Life church family?', hint: '', type: 'choice', required: true, options: [...MCQ_DEFAULT_OPTIONS] },
+    ],
+  },
+  marriageCellLeader: {
+    instructions: 'Meet or call {name} and choose the answer that fits for each question.',
+    questions: [
+      { key: 'knowsApplicant', title: '', text: 'I know this applicant through our cell group', hint: '', type: 'choice', required: true, options: [...MCQ_DEFAULT_OPTIONS] },
+      { key: 'recommendsMarriage', title: '', text: 'I recommend this marriage application', hint: '', type: 'choice', required: true, options: [...MCQ_DEFAULT_OPTIONS] },
     ],
   },
   membershipDeacon: {
@@ -137,3 +149,51 @@ export const answerText = (type, value) =>
 /** Deacon interview: option label ↔ the value older records store. */
 export const deaconAnswerValue = (label) => INTERVIEW_ANSWERS.find((a) => a.label === label)?.value || label
 export const deaconAnswerLabel = (value) => INTERVIEW_ANSWERS.find((a) => a.value === value)?.label || str(value)
+
+// ── Unified Cell Leader Interview (Dec 2026, user's call) ────────────────────
+// A person applying for Baptism, Membership and/or Marriage meets their Cell
+// Leader ONCE: the leader sees one form with every open application's questions,
+// identical questions (same wording, answer type and options) shown once.
+export const INTERVIEW_TYPES = ['baptism', 'membership', 'marriage']
+export const INTERVIEW_TEMPLATE_OF = { baptism: 'baptismCellLeader', membership: 'membershipCellLeader', marriage: 'marriageCellLeader' }
+export const INTERVIEW_TYPE_LABEL = { baptism: 'Baptism', membership: 'Membership', marriage: 'Marriage' }
+
+const questionSignature = (q) => [
+  q.type,
+  str(q.text).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(),
+  q.type === 'choice' ? q.options.map((o) => o.trim().toLowerCase()).join('|') : '',
+].join('§')
+
+/**
+ * One merged question list for these application types. `templates` = { templateKey:
+ * normalized template }. Returns [{ id, q, refs: [{ type, key }] }] in type order;
+ * `id` is the form's answer key, refs say where each answer is filed.
+ */
+export function unifyInterviewQuestions(types, templates) {
+  const out = []
+  const bySig = new Map()
+  INTERVIEW_TYPES.filter((t) => types.includes(t)).forEach((type) => {
+    const tpl = templates[INTERVIEW_TEMPLATE_OF[type]]
+    ;(tpl?.questions || []).forEach((q) => {
+      const sig = questionSignature(q)
+      const hit = bySig.get(sig)
+      if (hit) { hit.refs.push({ type, key: q.key }); hit.q = { ...hit.q, required: hit.q.required || q.required }; return }
+      const row = { id: `${type}:${q.key}`, q: { ...q, key: `${type}:${q.key}` }, refs: [{ type, key: q.key }] }
+      bySig.set(sig, row)
+      out.push(row)
+    })
+  })
+  return out
+}
+
+/** Unified answers ({ rowId: value }) → per type: { type: { answers, questions (snapshot) } }. */
+export function splitInterviewAnswers(rows, answers, types, templates) {
+  const out = {}
+  types.forEach((type) => {
+    const tpl = templates[INTERVIEW_TEMPLATE_OF[type]]
+    const mine = {}
+    rows.forEach((r) => r.refs.filter((x) => x.type === type).forEach((x) => { if (answers[r.id] !== undefined) mine[x.key] = answers[r.id] }))
+    out[type] = { answers: mine, questions: questionSnapshot(tpl?.questions || [], mine) }
+  })
+  return out
+}

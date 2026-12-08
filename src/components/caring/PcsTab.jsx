@@ -70,7 +70,7 @@ import { createPortal } from 'react-dom'
 import MembershipApplicationModal from './MembershipApplicationModal'
 import BaptismApplicationModal from './BaptismApplicationModal'
 import MarriageApplicationModal from './MarriageApplicationModal'
-import { MarriageApplicationAction } from './MarriageChangesChip'
+import { MarriageApplicationSlot } from './MarriageChangesChip'
 import useCaringEvents from '../../hooks/useCaringEvents'
 import { findMarriageEventFor, coupleForApplication, personPrefillFromPcs } from '../../utils/marriageCouple'
 import { Pencil, Download, CheckCircle2, Trash2, ChevronLeft, ChevronDown } from 'lucide-react'
@@ -78,7 +78,8 @@ import { downloadPastoralClosureLetter } from '../../utils/pastoralClosureLetter
 import DeaconOfficeCard from './DeaconOfficeCard'
 import { baptismCertificateEligibility, parentsLine, baptismRegNo, downloadBaptismCertificates, printBaptismCertificates } from '../../utils/baptismCertificate'
 import BaptismEntryProgress from './BaptismEntryProgress'
-import { hasMembershipPipeline, resolveMembershipStages, isMembershipWithheld, membershipHoldRights, isBaptismInProcess, BAPTISM_IN_PROCESS_LABEL } from '../../utils/membershipPipeline'
+import { MarriageInProcessCard, BaptismInProcessCard, MembershipInProcessCard } from './InProcessApplications'
+import { hasMembershipPipeline, resolveMembershipStages, isMembershipWithheld, membershipHoldRights, isBaptismInProcess, BAPTISM_IN_PROCESS_LABEL, baptismOnRecord, isChurchMember, isChurchMembershipInProcess } from '../../utils/membershipPipeline'
 import MembershipPipelineTracker from './MembershipPipelineTracker'
 import WithheldMembershipCard from './WithheldMembershipCard'
 import WithheldApplicationCard from './WithheldApplicationCard'
@@ -138,7 +139,6 @@ export default function PcsTab({
   pcsExpandedId,
   pcsExpandedLoading,
   pcsExpandedProfile,
-  pcsExpandedVisitor,
   pcsFormDirty,
   pcsFormerForRec,
   pcsInviteStatus,
@@ -219,6 +219,7 @@ export default function PcsTab({
   const [pcsMembershipOpenFor, setPcsMembershipOpenFor] = useState(null) // PCS entry id whose Membership Application modal is open
   const [pcsDedicationOpenFor, setPcsDedicationOpenFor] = useState(null) // PCS entry id whose Baby Dedication Application modal is open
   const [pcsMarriageOpenFor, setPcsMarriageOpenFor] = useState(null) // PCS entry id whose Marriage Application modal is open
+  const [pcsMarriageTrack, setPcsMarriageTrack] = useState(false) // opened via "Track Progress" → scroll to the 13-stage tracker
   // Marriage applications open only for a couple on a Marriage event (Caring → Events).
   const caringEvents = useCaringEvents()
   const [pcsClosureLetterBusy, setPcsClosureLetterBusy] = useState(false)
@@ -898,15 +899,40 @@ export default function PcsTab({
     // (older profiles can have a date/church without the Yes/No answer). Gates the
     // Baptism Application button and modal: never offered to someone baptised.
     const DEDICATION_MARRIED_ONLY_MSG = 'Baby Dedication application is available for married members.'
-    const baptismRecorded = String(f.baptised || '').toLowerCase() === 'yes'
-      || !!(f.baptismDate || f.baptismChurch || f.baptismPlace)
+    // Dec 2026, user's rule: Baptised only once the Baptism event is marked Completed.
+    // A baptism this profile got from a still-scheduled event (written before the
+    // rule, until the Events tab re-syncs it) doesn't count as recorded.
+    const myBaptismEvents = (caringEvents || []).filter(ev => ev.type === 'baptism' && (ev.participants || [])
+      .some(p => (p.pcsEntryId && p.pcsEntryId === entry.id) || (p.visitorId && p.visitorId === entry.visitorId)))
+    const scheduledBaptismEvent = myBaptismEvents.find(ev => ev.status !== 'completed') || null
+    const prematureBaptism = !!pcsExpandedProfile?.baptismEventId
+      && (caringEvents || []).some(ev => ev.id === pcsExpandedProfile.baptismEventId && ev.status !== 'completed')
+    // A Yes / date on the profile while the baptism is still in process (open
+    // application or scheduled event) only counts when it's clearly an earlier
+    // baptism — see baptismOnRecord.
+    const baptismRecorded = !prematureBaptism && baptismOnRecord({ ...f, baptismEventId: pcsExpandedProfile?.baptismEventId }, {
+      inProcessApps: pcsEntryApps?.baptism || [], scheduledEvent: scheduledBaptismEvent,
+      completedEvent: myBaptismEvents.find(ev => ev.status === 'completed') || null,
+    })
+    const scheduledBaptismDate = scheduledBaptismEvent ? scheduledBaptismEvent.date : pcsExpandedProfile?.baptismScheduledDate
     // Water baptism is a prerequisite for membership: a *new* membership
     // application can only be started once baptism is recorded. Anyone who
     // already has an application or a membership status keeps access to it.
     // A Baptism Application already submitted in the app = "Baptism in process",
     // which also makes them eligible to apply for membership.
-    const baptismInProcess = !baptismRecorded && (pcsEntryApps?.baptism || []).some(isBaptismInProcess)
+    // On a Baptism event that isn't Completed yet counts too (the profile's
+    // baptismScheduledEventId, written by the event, covers loading).
+    const baptismInProcess = !baptismRecorded && ((pcsEntryApps?.baptism || []).some(isBaptismInProcess)
+      || !!scheduledBaptismEvent || (caringEvents === null && !!pcsExpandedProfile?.baptismScheduledEventId))
+    // Applications in Process: the latest live (not withheld / rejected) Baptism
+    // Application, link-sent included; shown there until the baptism is recorded.
+    const baptismActiveApp = (pcsEntryApps?.baptism || []).find(a => !a.withheld && a.status !== 'rejected') || null
+    const showBaptismInProcessCard = !baptismRecorded && (!!baptismActiveApp || baptismInProcess)
     const membershipBlocked = !baptismRecorded && !baptismInProcess && !pcsMembershipApp && !f.membershipStatus
+    // Membership in Process: an active (not withheld / completed) onboarding pipeline
+    // for someone who isn't a member yet → a card in Applications in Process.
+    const membershipInProcess = hasMembershipPipeline(entry) && !isMembershipWithheld(entry)
+      && entry.membershipPipeline?.status !== 'completed' && f.membershipStatus !== 'member'
     // Baby Dedication is for married members only — the trigger and the modal both use this.
     const canApplyDedication = f.maritalStatus === 'Married'
     const membershipBlockedMsg = `Cannot generate Membership Application. ${getMemberDisplayName(f) || entry.name} must have a recorded baptism in PCS before applying for membership.`
@@ -1127,6 +1153,20 @@ export default function PcsTab({
     const marriageGate = caringEvents === null ? 'Checking Marriage events…'
       : !marriageHit ? 'Create a Marriage event in Caring → Events and add the participant to it first.'
       : !marriageCouple ? 'Add the partner to the Marriage event in Caring → Events first.' : ''
+    // On a Marriage event that isn't Completed yet → "Marriage in Process": proposed
+    // date + Bride / Groom (not Married / Spouse). The live event decides; the
+    // profile's marriageInProcess flag (written by the event) covers loading.
+    const marriageEvent = marriageHit?.event || null
+    const marriageInProcess = marriageEvent
+      ? marriageEvent.status !== 'completed'
+      : pcsExpandedProfile?.marriageInProcess === true && f.maritalStatus !== 'Married'
+    const marriagePartnerRef = marriageHit?.partner || null
+    const marriagePartnerDisplay = marriagePartnerRef
+      ? getMemberDisplayName((marriagePartnerRef.pcsEntryId && pcsEntries.find((e) => e.id === marriagePartnerRef.pcsEntryId)) || marriagePartnerRef)
+      : String(pcsExpandedProfile?.marriagePartnerName || '').trim()
+    const myGender = String(f.gender || '').trim().toLowerCase()
+    const marriagePartnerLabel = myGender === 'male' ? 'Bride Name' : myGender === 'female' ? 'Groom Name' : 'Fiancé(e) / Partner Name'
+    const proposedMarriageDate = marriageEvent ? marriageEvent.date : pcsExpandedProfile?.proposedMarriageDate
     const openApplication = (setter) => { if (hasActiveCellGroup) setter(entry.id) }
     const appTriggerGuard = hasActiveCellGroup ? {} : {
       disabled: true, 'aria-disabled': true,
@@ -1226,7 +1266,6 @@ export default function PcsTab({
 
       const absentWeeks = getSundayAbsentWeeks(entry)
       const cellHealth = isCellOnly(entry) ? getCellHealth(entry) : null
-      const profileNotes = (pcsExpandedProfile?.notes || pcsExpandedVisitor?.notes || '').trim()
       const kids = f.hasKids === 'yes' ? (f.children || []).filter(c => c.name) : []
       const minorKids = kids.filter(c => c.childType !== 'adult')
       const adultKids = kids.filter(c => c.childType === 'adult')
@@ -1276,6 +1315,14 @@ export default function PcsTab({
         },
         isCurrentlyAway(entry) && { when: entry.awayFrom ? fmtD(entry.awayFrom) : null, what: awaySummary(entry, fmtD) },
         isRelocated(entry) && { when: entry.relocatedLastDate ? `Last attended ${fmtD(entry.relocatedLastDate)}` : null, what: `Relocated / Moved Out${entry.relocatedDestination ? ` to ${entry.relocatedDestination}` : ''} · ${entry.relocatedStanding || 'In Good Standing'}` },
+        // Application history on the PCS entry (caring_pcs.changeHistory): applications
+        // verified / approved (and what they filled in), and Suggested changes Caring accepted.
+        ...(entry.changeHistory || []).map(c => ({
+          when: fmtD(c.at),
+          what: c.kind === 'verified'
+            ? `${c.label}${c.summary ? ` · added to profile: ${c.summary}` : ''}${c.by ? ` · by ${c.by}` : ''}`
+            : `${c.label} updated${c.to ? ` to “${c.to}”` : ''} · accepted from ${c.source || 'an application'}${c.by ? ` by ${c.by}` : ''}`,
+        })),
         // Auto-returns from Away (marked present on a Sunday / Cell sheet)
         ...(entry.awayPeriods || []).filter(p => p?.returnedVia).map(p => ({ when: fmtD(p.to), what: awayReturnHistoryLabel(p, fmtD) })),
         // Relocated: post-move weeks are skipped, so a Sunday line would read "Present".
@@ -1413,10 +1460,11 @@ export default function PcsTab({
                 entry={entry}
                 officialName={officialName}
                 couple={marriageCouple}
-                facts={{ baptised: baptismRecorded, member: !!(f.membershipNumber || entry.membershipNumber) }}
+                facts={{ baptised: baptismRecorded, member: isChurchMember(entry, f), membershipInProcess: isChurchMembershipInProcess(entry, f) }}
                 cellGroup={_cg ? { id: _cg.id, cellId: _cg.cellId || '', cellName: _cg.cellName || '', leader: _cg.leader || '', leaderPersonId: _cg.leaderPersonId || '' } : null}
                 userEmail={userProfile?.email || ''}
-                onClose={() => setPcsMarriageOpenFor(null)}
+                focusProgress={pcsMarriageTrack}
+                onClose={() => { setPcsMarriageOpenFor(null); setPcsMarriageTrack(false) }}
                 prefill={{
                   firstName: firstName || '', lastName: rest.join(' '),
                   gender: f.gender || '',
@@ -1489,7 +1537,7 @@ export default function PcsTab({
                   </button>
                 )}
                 <button type="button"
-                  onClick={() => downloadProfileAsPDF(f, churchDuration, ministryAll, _cg, { notes: profileNotes, history: historyItems, kids, parents: familyParents })}
+                  onClick={() => downloadProfileAsPDF(f, churchDuration, ministryAll, _cg, { history: historyItems, kids, parents: familyParents, marriage: marriageInProcess ? { label: marriagePartnerLabel, partner: marriagePartnerDisplay, date: proposedMarriageDate } : null })}
                   title="Export PDF" aria-label="Export PDF"
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-50 transition-colors">
                   <Download className="w-4 h-4" /> <span className="hidden sm:inline">Export PDF</span>
@@ -1526,7 +1574,7 @@ export default function PcsTab({
             {/* ── Body: two columns on A4 width, one column when narrow ── */}
             <div className="px-5 @xl:px-8 py-6 grid grid-cols-1 @xl:grid-cols-2 gap-x-5">
 
-              {/* Main stack — contact & personal, family, church journey, spiritual, membership */}
+              {/* Left column — Contact & Personal, Personal (family), Ministry & Leadership */}
               <div className="min-w-0">
 
                 <Section title="Contact & Personal" color="#1d4ed8">
@@ -1540,11 +1588,21 @@ export default function PcsTab({
                   {row('Address', f.permanentAddress, { wide: true })}
                 </Section>
 
-                {(f.maritalStatus || kids.length > 0 || familyParents.length > 0 || canEdit) && (
+                {(f.maritalStatus || marriageInProcess || kids.length > 0 || familyParents.length > 0 || canEdit) && (
                   <Section title="Personal" color="#0f766e">
-                    {row('Marital Status', f.maritalStatus)}
-                    {f.maritalStatus === 'Married' && row('Marriage Date', fmtD(f.marriageDate), { optional: true })}
-                    {f.maritalStatus === 'Married' && row('Spouse Name', f.spouseName || 'Not recorded')}
+                    {marriageInProcess ? (<>
+                      {row('Marital Status', (
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-rose-700 border border-amber-300">
+                          <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />Marriage in Process
+                        </span>
+                      ))}
+                      {row('Proposed Marriage Date', fmtD(proposedMarriageDate), { optional: true })}
+                      {row(marriagePartnerLabel, marriagePartnerDisplay || 'Not recorded')}
+                    </>) : (<>
+                      {row('Marital Status', f.maritalStatus)}
+                      {f.maritalStatus === 'Married' && row('Marriage Date', fmtD(f.marriageDate), { optional: true })}
+                      {f.maritalStatus === 'Married' && row('Spouse Name', f.spouseName || 'Not recorded')}
+                    </>)}
                     {/* Children — one line each with age / DOB; quick "+ Add Child" opens the
                         edit form with a new blank child row (hidden for Single, like the form). */}
                     <div className="col-span-2 min-w-0 py-1.5 border-b border-slate-100">
@@ -1584,16 +1642,18 @@ export default function PcsTab({
                           canResume={membershipHoldRights(userProfile, { isFounder, isSeniorPastor, canCaring: !!canEdit }).canHold} />
                       </div>
                     )}
-                    {canEdit && !isPendingDiscard && !pcsExpandedLoading && (f.maritalStatus !== 'Married' || marriageHit) && (
+                    {/* In process → the Marriage card in Applications in Process instead. */}
+                    {canEdit && !isPendingDiscard && !pcsExpandedLoading && !marriageInProcess && (f.maritalStatus !== 'Married' || marriageHit) && (
                       <div className="col-span-2 pt-2">
-                        <button type="button"
-                          {...(hasActiveCellGroup && marriageGate
-                            ? { disabled: true, 'aria-disabled': true, title: marriageGate, style: { opacity: 0.45, cursor: 'not-allowed' } }
-                            : appTriggerGuard)}
-                          onClick={() => { if (marriageCouple) openApplication(setPcsMarriageOpenFor) }}
-                          className="w-full flex items-center justify-center gap-2 min-h-[40px] rounded-xl text-sm font-bold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors">
-                          <MarriageApplicationAction pcsEntryId={entry.id} />
-                        </button>
+                        <MarriageApplicationSlot pcsEntryId={entry.id} inProcess={marriageInProcess} events={caringEvents || []}
+                          buttonProps={{
+                            ...(hasActiveCellGroup && marriageGate
+                              ? { disabled: true, 'aria-disabled': true, title: marriageGate, style: { opacity: 0.45, cursor: 'not-allowed' } }
+                              : appTriggerGuard),
+                            onClick: () => { if (marriageCouple) { setPcsMarriageTrack(false); openApplication(setPcsMarriageOpenFor) } },
+                          }}
+                          onView={() => { if (marriageCouple) { setPcsMarriageTrack(false); openApplication(setPcsMarriageOpenFor) } }}
+                          onTrack={() => { if (marriageCouple) { setPcsMarriageTrack(true); openApplication(setPcsMarriageOpenFor) } }} />
                         {hasActiveCellGroup && marriageGate && (
                           <p className="mt-1.5 text-xs text-slate-500">🔒 {marriageGate}</p>
                         )}
@@ -1602,10 +1662,197 @@ export default function PcsTab({
                   </Section>
                 )}
 
-                <Section title="Church Journey" color="#065f46"
+                {ministryAll.length > 0 && (
+                  <Section title="Ministry & Leadership" color="#1e3a5f" grid={false}>
+                    <div className="space-y-1.5 pt-1">
+                      {ministryAll.map((r, i) => <MinistryRow key={r.id || i} r={r} />)}
+                    </div>
+                  </Section>
+                )}
+
+              </div>
+
+              {/* Right column — Activity History, Church & Spiritual Journey, Membership,
+                  Submitted Applications & Forms (Dec 2026, user's call). Applications in
+                  Process spans both columns below. */}
+              <div className="min-w-0">
+
+                <Section title="Activity History" color="#4338ca" grid={false}>
+                  {historyItems.length === 0
+                    ? <p className="text-[13px] text-slate-300 pt-1">No history yet</p>
+                    : (
+                      <ul className="space-y-2 pt-1">
+                        {historyItems.map((h, i) => (
+                          <li key={i} className="flex items-start gap-2.5">
+                            <span className={`mt-1.5 w-1.5 h-1.5 rounded-full flex-shrink-0 ${h.warn ? 'bg-red-500' : 'bg-indigo-300'}`} />
+                            <div className="min-w-0 flex-1">
+                              <p className={`text-[13px] font-medium leading-snug ${h.warn ? 'text-red-600' : 'text-slate-700'}`}>{h.what}</p>
+                              {h.when && <p className="text-[10px] text-slate-400">{h.when}</p>}
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                </Section>
+
+                {/* Church & Spiritual Journey (Dec 2026, user's call): the former Spiritual
+                    and Church Journey cards in one — baptism status + dedication first, then
+                    church engagement, cell, attendance and Deacon Office Management. */}
+                <Section title="Church & Spiritual Journey" color="#065f46"
                   badge={churchDuration
                     ? <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-100">{churchDuration}</span>
                     : null}>
+                  <p className="col-span-2 pt-0.5 pb-0.5 text-[9px] font-extrabold uppercase tracking-[0.14em] text-slate-400">Baptism & Dedication</p>
+                  {baptismRecorded ? (() => {
+                    // "Baptised on 14 Feb 2022 at ROLCC" — or "Baptised: Yes" plus a
+                    // pointer to Edit when the details are only partly recorded.
+                    const on = formatShortDate(f.baptismDate)
+                    const at = [f.baptismChurch, f.baptismPlace].filter(Boolean).join(', ')
+                    const partial = !on || !at
+                    const open = pcsBaptismOpenId === entry.id
+                    const officiant = pcsExpandedProfile?.baptismOfficiant || ''
+                    return (
+                      <div className="col-span-2 py-1.5">
+                        {/* Compact green badge; the details + certificate actions open on click. */}
+                        <button type="button" aria-expanded={open} aria-controls={`baptism-details-${entry.id}`}
+                          onClick={() => setPcsBaptismOpenId(open ? null : entry.id)}
+                          className="inline-flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm font-semibold hover:bg-emerald-100 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-emerald-400">
+                          <span className="w-5 h-5 rounded-full bg-emerald-500 text-white flex items-center justify-center flex-shrink-0">
+                            <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={3} />
+                          </span>
+                          Baptised
+                          <ChevronDown className={`w-4 h-4 text-emerald-500 transition-transform ${open ? 'rotate-180' : ''}`} />
+                        </button>
+                        {open && (
+                          <div id={`baptism-details-${entry.id}`} className="mt-2 p-3 rounded-xl border border-emerald-100 bg-emerald-50/40 space-y-1.5">
+                            <p className="text-sm text-slate-700">
+                              {on || at ? `${on || 'Date not recorded'}${at ? ` at ${at}` : ''}` : 'Baptism date and church not recorded.'}
+                            </p>
+                            {/* Written by a Caring Events baptism record */}
+                            {(f.baptismBatch || f.baptismSerialNo) && (
+                              <p className="text-[11px] text-slate-500">
+                                Batch {f.baptismBatch || '—'}{f.baptismSerialNo ? ` · Serial #${String(f.baptismSerialNo).padStart(2, '0')}` : ''}
+                              </p>
+                            )}
+                            {officiant && <p className="text-[11px] text-slate-500">Officiated by {officiant}</p>}
+                            {partial && !isPendingDiscard && (on || at) && (
+                              <p className="text-[11px] text-slate-400">
+                                Baptism {!on ? 'date is' : 'church is'} not recorded.
+                              </p>
+                            )}
+                            {!pcsExpandedLoading && (() => {
+                              // Certificate of Baptism on the official template (utils/baptismCertificate.js).
+                              // Only for ROLCC in-house baptisms — external ones get an info badge instead.
+                              // Parents come from linked parent profiles (adult-child links), birthplace
+                              // from Native Place; blanks stay as lines to fill by hand.
+                              const elig = baptismCertificateEligibility({
+                                baptised: f.baptised, baptismChurch: f.baptismChurch,
+                                baptismBatch: f.baptismBatch, baptismEventId: pcsExpandedProfile?.baptismEventId,
+                              })
+                              if (!elig.ok) {
+                                if (elig.reason === 'not_baptised') return null
+                                return (
+                                  <div className="pt-1">
+                                    <span className="inline-block text-[11px] font-bold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                                      {elig.reason === 'external'
+                                        ? `Baptized Externally: ${elig.church}`
+                                        : 'Baptism church not recorded'}
+                                    </span>
+                                    <p className="text-[11px] text-slate-400 mt-1">
+                                      {elig.reason === 'external'
+                                        ? 'Baptized at another church (Certificate not issued by ROLCC).'
+                                        : 'Set the Baptism Church to River of Life Christian Church to issue a ROLCC certificate.'}
+                                    </p>
+                                  </div>
+                                )
+                              }
+                              const cert = () => [{
+                                inHouse: true,
+                                name: getOfficialName({ ...entry, ...f, legalName: entry.legalName }),
+                                // Father & mother from the profile; else linked parent profiles
+                                parents: parentsLine(f.fatherName, f.motherName) || (pcsExpandedProfile?.parents || []).map(x => x?.name).filter(Boolean).join(' & '),
+                                gender: f.gender || '',
+                                birthplace: f.nativity || '',
+                                baptismDate: f.baptismDate || '',
+                                officiant: pcsExpandedProfile?.baptismOfficiant || '',
+                                regNo: baptismRegNo(f.baptismBatch, f.baptismSerialNo),
+                              }]
+                              const run = async (fn) => {
+                                setPcsCertBusy(true)
+                                try { await fn(cert()) } catch (e) { console.error('Baptism certificate', e); alert('Could not create the certificate. Please try again.') }
+                                setPcsCertBusy(false)
+                              }
+                              return (
+                                <div className="pt-1 flex gap-2">
+                                  <button type="button" disabled={pcsCertBusy} onClick={() => run(downloadBaptismCertificates)}
+                                    className="flex-1 min-h-[40px] rounded-xl bg-[#1e3a5f] text-white text-sm font-bold hover:bg-[#16304f] disabled:opacity-60">
+                                    {pcsCertBusy ? 'Preparing…' : 'Download Baptism Certificate'}
+                                  </button>
+                                  <button type="button" disabled={pcsCertBusy} onClick={() => run(printBaptismCertificates)}
+                                    className="min-h-[40px] px-4 rounded-xl border-2 border-[#1e3a5f] text-[#1e3a5f] text-sm font-bold hover:bg-slate-50 disabled:opacity-60">
+                                    Print
+                                  </button>
+                                </div>
+                              )
+                            })()}
+                            {canEdit && !isPendingDiscard && (
+                              <button type="button" onClick={() => setPcsEditingId(entry.id)}
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-violet-700 hover:underline">
+                                <Pencil className="w-3 h-3" /> Edit baptism record
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })() : baptismInProcess ? row('Baptised', (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-rose-700 border border-amber-300">
+                      <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />{BAPTISM_IN_PROCESS_LABEL}
+                    </span>
+                  )) : row('Baptised', f.baptised === 'no' ? 'No' : null, { optional: true })}
+                  {row('First Church', f.isFirstChurch === 'yes' ? 'Yes' : f.isFirstChurch === 'no' ? 'No' : null, { optional: true })}
+                  {f.isFirstChurch !== 'yes' && row('Previous Church', f.previousChurchName, { optional: true })}
+                  {f.isFirstChurch !== 'yes' && row('Previous Church Location', f.previousChurchPlace, { optional: true })}
+                  {!baptismRecorded && !pcsExpandedLoading && (
+                    <div className="col-span-2 pt-2 space-y-2 empty:hidden">
+                      {/* Progress, batch and View Application live in Applications in Process;
+                          here only a withheld application (Continue Application). */}
+                      <BaptismEntryProgress pcsEntryId={entry.id} withheldOnly
+                        canResume={membershipHoldRights(userProfile, { isFounder, isSeniorPastor, canCaring: !!canEdit }).canHold} />
+                      {!showBaptismInProcessCard && (
+                        <button type="button" {...appTriggerGuard} onClick={() => openApplication(setPcsBaptismOpenFor)}
+                          className={`w-full flex items-center justify-center gap-2 min-h-[40px] rounded-xl text-sm font-bold transition-colors ${f.baptised === 'no'
+                                      ? 'bg-violet-600 text-white hover:bg-violet-700 shadow-sm'
+                                      : 'bg-violet-50 text-violet-700 border border-violet-200 hover:bg-violet-100'}`}>
+                          {f.baptised === 'no' ? 'Baptism Application & QR' : '+ Baptism Application'}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {!pcsExpandedLoading && (
+                    <div className="col-span-2 empty:hidden pt-2">
+                      <WithheldApplicationCard type="dedication" pcsEntryId={entry.id}
+                        canResume={membershipHoldRights(userProfile, { isFounder, isSeniorPastor, canCaring: !!canEdit }).canHold} />
+                    </div>
+                  )}
+                  {/* Baby Dedication — married members only (same check guards the modal) */}
+                  {canEdit && !isPendingDiscard && !pcsExpandedLoading && (
+                    <div className="col-span-2 pt-2">
+                      {canApplyDedication ? (
+                        <button type="button" {...appTriggerGuard} onClick={() => openApplication(setPcsDedicationOpenFor)}
+                          className="w-full flex items-center justify-center gap-2 min-h-[40px] rounded-xl text-sm font-bold bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100 transition-colors">
+                          + Baby Dedication Application
+                        </button>
+                      ) : (
+                        <button type="button" disabled title={DEDICATION_MARRIED_ONLY_MSG} aria-describedby={`ded-note-${entry.id}`}
+                          className="w-full flex items-center justify-center gap-2 min-h-[40px] rounded-xl text-sm font-bold bg-slate-50 text-slate-400 border border-slate-200 cursor-not-allowed">
+                          + Baby Dedication Application
+                        </button>
+                      )}
+                      {!canApplyDedication && <p id={`ded-note-${entry.id}`} className="text-[10px] text-slate-400 mt-1 text-center">{DEDICATION_MARRIED_ONLY_MSG}</p>}
+                    </div>
+                  )}
+                  <p className="col-span-2 pt-2.5 pb-0.5 text-[9px] font-extrabold uppercase tracking-[0.14em] text-slate-400">Church Engagement & Cell</p>
                   {row('First Visit', fmtD(f.attendedDate))}
                   {row('Service', f.serviceAttended)}
                   {row('Engagement', engagementLabel(entry.engagementType))}
@@ -1679,167 +1926,8 @@ export default function PcsTab({
                   />
                 </Section>
 
-                {(baptismRecorded || f.baptised === 'no' || !pcsExpandedLoading || f.isFirstChurch || f.previousChurchName || f.previousChurchPlace) && (
-                  <Section title="Spiritual" color="#5b21b6">
-                    {baptismRecorded ? (() => {
-                      // "Baptised on 14 Feb 2022 at ROLCC" — or "Baptised: Yes" plus a
-                      // pointer to Edit when the details are only partly recorded.
-                      const on = formatShortDate(f.baptismDate)
-                      const at = [f.baptismChurch, f.baptismPlace].filter(Boolean).join(', ')
-                      const partial = !on || !at
-                      const open = pcsBaptismOpenId === entry.id
-                      const officiant = pcsExpandedProfile?.baptismOfficiant || ''
-                      return (
-                        <div className="col-span-2 py-1.5">
-                          {/* Compact green badge; the details + certificate actions open on click. */}
-                          <button type="button" aria-expanded={open} aria-controls={`baptism-details-${entry.id}`}
-                            onClick={() => setPcsBaptismOpenId(open ? null : entry.id)}
-                            className="inline-flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm font-semibold hover:bg-emerald-100 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-emerald-400">
-                            <span className="w-5 h-5 rounded-full bg-emerald-500 text-white flex items-center justify-center flex-shrink-0">
-                              <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={3} />
-                            </span>
-                            Baptised
-                            <ChevronDown className={`w-4 h-4 text-emerald-500 transition-transform ${open ? 'rotate-180' : ''}`} />
-                          </button>
-                          {open && (
-                            <div id={`baptism-details-${entry.id}`} className="mt-2 p-3 rounded-xl border border-emerald-100 bg-emerald-50/40 space-y-1.5">
-                              <p className="text-sm text-slate-700">
-                                {on || at ? `${on || 'Date not recorded'}${at ? ` at ${at}` : ''}` : 'Baptism date and church not recorded.'}
-                              </p>
-                              {/* Written by a Caring Events baptism record */}
-                              {(f.baptismBatch || f.baptismSerialNo) && (
-                                <p className="text-[11px] text-slate-500">
-                                  Batch {f.baptismBatch || '—'}{f.baptismSerialNo ? ` · Serial #${String(f.baptismSerialNo).padStart(2, '0')}` : ''}
-                                </p>
-                              )}
-                              {officiant && <p className="text-[11px] text-slate-500">Officiated by {officiant}</p>}
-                              {partial && !isPendingDiscard && (on || at) && (
-                                <p className="text-[11px] text-slate-400">
-                                  Baptism {!on ? 'date is' : 'church is'} not recorded.
-                                </p>
-                              )}
-                              {!pcsExpandedLoading && (() => {
-                                // Certificate of Baptism on the official template (utils/baptismCertificate.js).
-                                // Only for ROLCC in-house baptisms — external ones get an info badge instead.
-                                // Parents come from linked parent profiles (adult-child links), birthplace
-                                // from Native Place; blanks stay as lines to fill by hand.
-                                const elig = baptismCertificateEligibility({
-                                  baptised: f.baptised, baptismChurch: f.baptismChurch,
-                                  baptismBatch: f.baptismBatch, baptismEventId: pcsExpandedProfile?.baptismEventId,
-                                })
-                                if (!elig.ok) {
-                                  if (elig.reason === 'not_baptised') return null
-                                  return (
-                                    <div className="pt-1">
-                                      <span className="inline-block text-[11px] font-bold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
-                                        {elig.reason === 'external'
-                                          ? `Baptized Externally: ${elig.church}`
-                                          : 'Baptism church not recorded'}
-                                      </span>
-                                      <p className="text-[11px] text-slate-400 mt-1">
-                                        {elig.reason === 'external'
-                                          ? 'Baptized at another church (Certificate not issued by ROLCC).'
-                                          : 'Set the Baptism Church to River of Life Christian Church to issue a ROLCC certificate.'}
-                                      </p>
-                                    </div>
-                                  )
-                                }
-                                const cert = () => [{
-                                  inHouse: true,
-                                  name: getOfficialName({ ...entry, ...f, legalName: entry.legalName }),
-                                  // Father & mother from the profile; else linked parent profiles
-                                  parents: parentsLine(f.fatherName, f.motherName) || (pcsExpandedProfile?.parents || []).map(x => x?.name).filter(Boolean).join(' & '),
-                                  gender: f.gender || '',
-                                  birthplace: f.nativity || '',
-                                  baptismDate: f.baptismDate || '',
-                                  officiant: pcsExpandedProfile?.baptismOfficiant || '',
-                                  regNo: baptismRegNo(f.baptismBatch, f.baptismSerialNo),
-                                }]
-                                const run = async (fn) => {
-                                  setPcsCertBusy(true)
-                                  try { await fn(cert()) } catch (e) { console.error('Baptism certificate', e); alert('Could not create the certificate. Please try again.') }
-                                  setPcsCertBusy(false)
-                                }
-                                return (
-                                  <div className="pt-1 flex gap-2">
-                                    <button type="button" disabled={pcsCertBusy} onClick={() => run(downloadBaptismCertificates)}
-                                      className="flex-1 min-h-[40px] rounded-xl bg-[#1e3a5f] text-white text-sm font-bold hover:bg-[#16304f] disabled:opacity-60">
-                                      {pcsCertBusy ? 'Preparing…' : 'Download Baptism Certificate'}
-                                    </button>
-                                    <button type="button" disabled={pcsCertBusy} onClick={() => run(printBaptismCertificates)}
-                                      className="min-h-[40px] px-4 rounded-xl border-2 border-[#1e3a5f] text-[#1e3a5f] text-sm font-bold hover:bg-slate-50 disabled:opacity-60">
-                                      Print
-                                    </button>
-                                  </div>
-                                )
-                              })()}
-                              {canEdit && !isPendingDiscard && (
-                                <button type="button" onClick={() => setPcsEditingId(entry.id)}
-                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-violet-700 hover:underline">
-                                  <Pencil className="w-3 h-3" /> Edit baptism record
-                                </button>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      )
-                    })() : baptismInProcess ? null : row('Baptised', f.baptised === 'no' ? 'No' : null, { optional: true })}
-                    {row('First Church', f.isFirstChurch === 'yes' ? 'Yes' : f.isFirstChurch === 'no' ? 'No' : null, { optional: true })}
-                    {f.isFirstChurch !== 'yes' && row('Previous Church', f.previousChurchName, { optional: true })}
-                    {f.isFirstChurch !== 'yes' && row('Previous Church Location', f.previousChurchPlace, { optional: true })}
-                    {!baptismRecorded && !pcsExpandedLoading && (
-                      <div className="col-span-2 pt-2 space-y-2">
-                        {baptismInProcess && (
-                          // Application submitted, baptism not yet recorded: shown instead of
-                          // "Baptised: No" until the Baptism event completes (→ Baptised).
-                          <div className="rounded-xl border border-sky-200 bg-gradient-to-br from-sky-50 to-amber-50 px-3 py-2.5 flex items-center gap-2 flex-wrap">
-                            <span className="inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-full bg-sky-600 text-white shadow-sm">
-                              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />{BAPTISM_IN_PROCESS_LABEL}
-                            </span>
-                            <span className="text-[11px] text-slate-600">Application submitted · eligible for membership application</span>
-                          </div>
-                        )}
-                        {/* Application → Cell Leader sign-off → MCQ exam, once an application exists */}
-                        <BaptismEntryProgress pcsEntryId={entry.id}
-                          canResume={membershipHoldRights(userProfile, { isFounder, isSeniorPastor, canCaring: !!canEdit }).canHold} />
-                        <button type="button" {...appTriggerGuard} onClick={() => openApplication(setPcsBaptismOpenFor)}
-                          className={`w-full flex items-center justify-center gap-2 min-h-[40px] rounded-xl text-sm font-bold transition-colors ${baptismInProcess
-                                      ? 'bg-white text-sky-700 border border-sky-300 hover:bg-sky-50'
-                                      : f.baptised === 'no'
-                                      ? 'bg-violet-600 text-white hover:bg-violet-700 shadow-sm'
-                                      : 'bg-violet-50 text-violet-700 border border-violet-200 hover:bg-violet-100'}`}>
-                          {/* In process: no second initiation, only the existing application. */}
-                          {baptismInProcess ? 'View Baptism Application' : f.baptised === 'no' ? 'Baptism Application & QR' : '+ Baptism Application'}
-                        </button>
-                      </div>
-                    )}
-                    {!pcsExpandedLoading && (
-                      <div className="col-span-2 empty:hidden pt-2">
-                        <WithheldApplicationCard type="dedication" pcsEntryId={entry.id}
-                          canResume={membershipHoldRights(userProfile, { isFounder, isSeniorPastor, canCaring: !!canEdit }).canHold} />
-                      </div>
-                    )}
-                    {/* Baby Dedication — married members only (same check guards the modal) */}
-                    {canEdit && !isPendingDiscard && !pcsExpandedLoading && (
-                      <div className="col-span-2 pt-2">
-                        {canApplyDedication ? (
-                          <button type="button" {...appTriggerGuard} onClick={() => openApplication(setPcsDedicationOpenFor)}
-                            className="w-full flex items-center justify-center gap-2 min-h-[40px] rounded-xl text-sm font-bold bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100 transition-colors">
-                            + Baby Dedication Application
-                          </button>
-                        ) : (
-                          <button type="button" disabled title={DEDICATION_MARRIED_ONLY_MSG} aria-describedby={`ded-note-${entry.id}`}
-                            className="w-full flex items-center justify-center gap-2 min-h-[40px] rounded-xl text-sm font-bold bg-slate-50 text-slate-400 border border-slate-200 cursor-not-allowed">
-                            + Baby Dedication Application
-                          </button>
-                        )}
-                        {!canApplyDedication && <p id={`ded-note-${entry.id}`} className="text-[10px] text-slate-400 mt-1 text-center">{DEDICATION_MARRIED_ONLY_MSG}</p>}
-                      </div>
-                    )}
-                  </Section>
-                )}
-
-                {(f.membershipStatus || pcsMembershipApp || canEdit) && (
+                {/* In process → shown only once, as the Membership card in Applications in Process. */}
+                {!membershipInProcess && (f.membershipStatus || pcsMembershipApp || canEdit) && (
                   <Section title="Membership" color="#92400e">
                     {f.membershipStatus && row('Status', f.membershipStatus === 'member' ? 'Member' : 'Membership – In Progress')}
                     {/* Membership Onboarding Pipeline — 8 stages (utils/membershipPipeline.js) */}
@@ -1859,7 +1947,7 @@ export default function PcsTab({
                         />
                       </div>
                     ) : hasMembershipPipeline(entry) ? (
-                      <div className="col-span-2 pt-2 pb-1">
+                      <div className="col-span-2 pt-2 pb-1 scroll-mt-4" data-pcs-membership-tracker>
                         <MembershipPipelineTracker
                           entry={entry}
                           stages={resolveMembershipStages(entry, { hasCell: !!_cg, baptised: baptismRecorded, baptismInProcess, application: pcsMembershipApp })}
@@ -1925,47 +2013,14 @@ export default function PcsTab({
                     )}
                   </Section>
                 )}
-              </div>
-
-              {/* Side — ministry, notes, history, submitted forms */}
-              <div className="min-w-0">
-
-                {ministryAll.length > 0 && (
-                  <Section title="Ministry & Leadership" color="#1e3a5f" grid={false}>
-                    <div className="space-y-1.5 pt-1">
-                      {ministryAll.map((r, i) => <MinistryRow key={r.id || i} r={r} />)}
-                    </div>
-                  </Section>
-                )}
-
-                <Section title="Notes" color="#475569" grid={false}>
-                  {profileNotes
-                    ? <p className="text-[13px] text-slate-700 leading-relaxed whitespace-pre-wrap pt-1">{profileNotes}</p>
-                    : <p className="text-[13px] text-slate-300 pt-1">No notes recorded</p>}
-                </Section>
-
-                <Section title="Activity History" color="#4338ca" grid={false}>
-                  {historyItems.length === 0
-                    ? <p className="text-[13px] text-slate-300 pt-1">No history yet</p>
-                    : (
-                      <ul className="space-y-2 pt-1">
-                        {historyItems.map((h, i) => (
-                          <li key={i} className="flex items-start gap-2.5">
-                            <span className={`mt-1.5 w-1.5 h-1.5 rounded-full flex-shrink-0 ${h.warn ? 'bg-red-500' : 'bg-indigo-300'}`} />
-                            <div className="min-w-0 flex-1">
-                              <p className={`text-[13px] font-medium leading-snug ${h.warn ? 'text-red-600' : 'text-slate-700'}`}>{h.what}</p>
-                              {h.when && <p className="text-[10px] text-slate-400">{h.when}</p>}
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                </Section>
 
                 {/* Submitted Applications & Forms — every digital form this person
                     has completed (Baptism, Baby Dedication, Membership). */}
                 {(() => {
-                  const submitted = APPLICATION_TYPE_KEYS.flatMap(type =>
+                  // Types with a card in Applications in Process (bottom) are left out here,
+                  // so an in-process application is shown only once.
+                  const shownBelow = { baptism: showBaptismInProcessCard, marriage: marriageInProcess, membership: membershipInProcess }
+                  const submitted = APPLICATION_TYPE_KEYS.flatMap(type => shownBelow[type] ? [] :
                     (pcsEntryApps[type] || []).filter(a => a.status && a.status !== 'pending').map(app => ({ type, app })))
                   if (!submitted.length) return null
                   return (
@@ -1993,6 +2048,55 @@ export default function PcsTab({
                   )
                 })()}
               </div>
+
+              {/* Applications in Process (Dec 2026, user's call): every in-process
+                  application in one area, each the same amber / rose card — a full-width
+                  row spanning both columns, at the very end of the profile. */}
+              {!pcsExpandedLoading && !isPendingDiscard && (marriageInProcess || showBaptismInProcessCard || membershipInProcess) && (
+                <div className="min-w-0 @xl:col-span-2">
+                  <Section title="Applications in Process" color="#be123c" grid={false}>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 @3xl:grid-cols-3 gap-3 pb-2">
+                      {marriageInProcess && (
+                        <MarriageInProcessCard pcsEntryId={entry.id} events={caringEvents || []}
+                          proposedDate={proposedMarriageDate} partnerLabel={marriagePartnerLabel.replace(' Name', '')} partnerName={marriagePartnerDisplay}
+                          disabled={!canEdit || !hasActiveCellGroup || !!marriageGate}
+                          disabledTitle={!hasActiveCellGroup ? appTriggerGuard.title : marriageGate}
+                          onInitiate={() => { if (marriageCouple) { setPcsMarriageTrack(false); openApplication(setPcsMarriageOpenFor) } }}
+                          onView={() => { if (marriageCouple) { setPcsMarriageTrack(false); openApplication(setPcsMarriageOpenFor) } }}
+                          onTrack={() => { if (marriageCouple) { setPcsMarriageTrack(true); openApplication(setPcsMarriageOpenFor) } }} />
+                      )}
+                      {showBaptismInProcessCard && (
+                        <BaptismInProcessCard app={baptismActiveApp} events={caringEvents || []}
+                          scheduledEvent={scheduledBaptismEvent} scheduledDate={pcsExpandedProfile?.baptismScheduledEventId ? scheduledBaptismDate : ''}
+                          person={{ id: entry.id, visitorId: entry.visitorId, personId: entry.personId }}
+                          disabled={!hasActiveCellGroup} disabledTitle={appTriggerGuard.title}
+                          onView={() => openApplication(setPcsBaptismOpenFor)} />
+                      )}
+                      {membershipInProcess && (
+                        <MembershipInProcessCard application={pcsMembershipApp}
+                          stages={resolveMembershipStages(entry, { hasCell: !!_cg, baptised: baptismRecorded, baptismInProcess, application: pcsMembershipApp })}
+                          disabled={!canEdit || !hasActiveCellGroup} disabledTitle={!canEdit ? '' : appTriggerGuard.title}
+                          onView={() => openApplication(setPcsMembershipOpenFor)}
+                          trackContent={
+                            <MembershipPipelineTracker
+                              entry={entry}
+                              stages={resolveMembershipStages(entry, { hasCell: !!_cg, baptised: baptismRecorded, baptismInProcess, application: pcsMembershipApp })}
+                              application={pcsMembershipApp}
+                              cellLeaderName={_cg?.leader || ''}
+                              canCaring={!!canEdit}
+                              canPastor={!!(isFounder || isSeniorPastor)}
+                              by={userProfile?.displayName || userProfile?.email || ''}
+                              onChanged={(id, fn, patch) => {
+                                onPipelineChanged(id, fn, patch)
+                                if (patch?.membershipNumber) setF(p => ({ ...p, membershipNumber: patch.membershipNumber, membershipStatus: 'member' }))
+                              }}
+                            />
+                          } />
+                      )}
+                    </div>
+                  </Section>
+                </div>
+              )}
             </div>
 
             {/* Footer */}
@@ -2991,7 +3095,7 @@ export default function PcsTab({
   // (same navy band, left = identity + contact/personal, right = church
   // journey / ministry / notes / history), so keep the two in step.
   const downloadProfileAsPDF = (data, dur, ministry, cellGroup, extras = {}) => {
-    const { notes = '', history = [], kids = [], parents = [] } = extras
+    const { history = [], kids = [], parents = [], marriage = null } = extras
     const minorKids = kids.filter(c => c.childType !== 'adult')
     const adultKids = kids.filter(c => c.childType === 'adult')
     const fmt = (d) => d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' }) : null
@@ -3096,9 +3200,11 @@ export default function PcsTab({
                       field('How Known', data.howKnown) +
                       field('Address', data.permanentAddress, { wide: true })
                     )}
-                    ${(data.maritalStatus || kids.length || parents.length) ? section('Personal', '#0f766e',
-                      field('Marital Status', data.maritalStatus, { optional: true }) +
-                      (data.maritalStatus === 'Married' ? field('Marriage Date', fmt(data.marriageDate), { optional: true }) + field('Spouse', data.spouseName, { optional: true }) : '') +
+                    ${(data.maritalStatus || marriage || kids.length || parents.length) ? section('Personal', '#0f766e',
+                      (marriage
+                        ? field('Marital Status', 'Marriage in Process') + field('Proposed Marriage Date', fmt(marriage.date), { optional: true }) + field(marriage.label, marriage.partner, { optional: true })
+                        : field('Marital Status', data.maritalStatus, { optional: true })) +
+                      (!marriage && data.maritalStatus === 'Married' ?field('Marriage Date', fmt(data.marriageDate), { optional: true }) + field('Spouse', data.spouseName, { optional: true }) : '') +
                       (minorKids.length ? field('Kids', minorKids.map(c => `${c.name}${c.riverKidsChildId ? ' (River Kids)' : ''}`).join(', '), { wide: true }) : '') +
                       (adultKids.length ? field('Linked Adult Child', adultKids.map(c => c.name).join(', '), { wide: true }) : '') +
                       (parents.length ? field(parents.length === 1 ? 'Parent' : 'Parents', parents.map(p => p.name).join(', '), { wide: true }) : '')
@@ -3126,11 +3232,6 @@ export default function PcsTab({
                       { badge: dur ? `<span style="font-size:8.5px;font-weight:700;color:#047857;background:#ecfdf5;border:1px solid #d1fae5;padding:1px 7px;border-radius:20px">${dur}</span>` : '' }
                     )}
                     ${ministryRows ? section('Ministry &amp; Leadership', '#1e3a5f', ministryRows, { grid: false }) : ''}
-                    ${section('Notes', '#475569',
-                      notes
-                        ? `<div style="font-size:10.5px;color:#334155;line-height:1.5;white-space:pre-wrap">${esc(notes)}</div>`
-                        : `<div style="font-size:10.5px;color:#cbd5e1">No notes recorded</div>`,
-                      { grid: false })}
                     ${section('Activity History', '#4338ca',
                       historyRows || `<div style="font-size:10.5px;color:#cbd5e1">No history yet</div>`,
                       { grid: false })}

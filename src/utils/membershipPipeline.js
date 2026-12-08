@@ -40,11 +40,90 @@ export const BAPTISM_IN_PROCESS_STATUSES = ['submitted', 'info_requested', 'appr
 export const BAPTISM_IN_PROCESS_LABEL = 'Baptism is in process'
 export const isBaptismInProcess = (app) => !!app && !app.withheld && BAPTISM_IN_PROCESS_STATUSES.includes(app.status)
 
+const isoDay = (d) => {
+  const dt = d instanceof Date ? d : d ? new Date(d) : null
+  return dt && !isNaN(dt.getTime()) ? `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}` : ''
+}
+
+/**
+ * Does the baptism on a profile count as done? Dec 2026, user's rule: someone whose
+ * baptism is in process (an open Baptism Application, or on a Baptism event not yet
+ * Completed) is Baptised only once that event is marked Completed. A Yes / date /
+ * church on their profile then counts only when it's clearly an earlier baptism:
+ * dated before the application was made, not the scheduled event's date, not in the
+ * future. `completedEvent` = a Completed Baptism event they're on (always counts).
+ */
+export function baptismOnRecord(profile, { inProcessApps = [], scheduledEvent = null, completedEvent = null } = {}) {
+  const p = profile || {}
+  const recorded = String(p.baptised || '').toLowerCase() === 'yes' || !!(p.baptismDate || p.baptismChurch || p.baptismPlace)
+  if (!recorded) return false
+  if (completedEvent) return true
+  const apps = (inProcessApps || []).filter(isBaptismInProcess)
+  if (!scheduledEvent && !apps.length) return true
+  // baptismEventId is written by a Completed Baptism event — unless it's this scheduled one.
+  if (p.baptismEventId) return p.baptismEventId !== scheduledEvent?.id
+  const date = String(p.baptismDate || '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false
+  if (scheduledEvent && date === scheduledEvent.date) return false
+  if (date > isoDay(new Date())) return false
+  const started = apps.map((a) => isoDay(a.createdAt)).filter(Boolean).sort()[0]
+  return !(started && date >= started)
+}
+
 export const hasMembershipPipeline = (entry) => !!entry?.membershipPipeline?.startedAt
 
 /** Withheld = paused by staff (Withhold Application); every stage is kept and
  *  "Continue Application" on the PCS profile puts it back in the pipeline. */
 export const isMembershipWithheld = (entry) => entry?.membershipPipeline?.status === 'withheld'
+
+// Church Membership (not "on PCS": PCS also holds regular attendees who aren't
+// members). Church Member = holds a membership number / status 'member';
+// Church Membership in Process = an active (started, not withheld / completed)
+// Membership Onboarding Pipeline. Used by Marriage Stage 2.
+export const CHURCH_MEMBER_LABEL = 'Church Member'
+export const CHURCH_MEMBERSHIP_IN_PROCESS_LABEL = 'Membership is in process'
+export const NOT_CHURCH_MEMBER_LABEL = 'Not a Church Member'
+export const MEMBERSHIP_NOT_REQUIRED_LABEL = 'Not required (partner not from our church)'
+export const isChurchMember = (entry, profile = null) =>
+  !!(entry?.membershipNumber || profile?.membershipNumber) || entry?.membershipStatus === 'member' || profile?.membershipStatus === 'member'
+
+/** A Membership Application that was initiated (link sent) or submitted and is still
+ *  live — not withheld, rejected or cancelled. */
+export const isMembershipApplicationInitiated = (app) =>
+  !!app && !app.withheld && !['rejected', 'cancelled', 'withdrawn'].includes(app.status)
+
+/**
+ * Church Membership in process — any of: an active Membership Onboarding Pipeline on
+ * PCS, "Membership – In Progress" on PCS (membershipStatus 'applying'), or an initiated /
+ * submitted Membership Application (`apps`, this person's applications).
+ */
+export const isChurchMembershipInProcess = (entry, profile = null, apps = null) => {
+  if (isChurchMember(entry, profile)) return false
+  if (hasMembershipPipeline(entry) && !isMembershipWithheld(entry) && entry?.membershipPipeline?.status !== 'completed') return true
+  if (entry?.membershipStatus === 'applying' || profile?.membershipStatus === 'applying') return true
+  return (apps || []).some(isMembershipApplicationInitiated)
+}
+
+const normName = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ')
+const normPhone = (v) => String(v || '').replace(/\D/g, '').slice(-10)
+/** The Membership Applications that belong to one person: by PCS entry / visitor id,
+ *  else by normalized name + contact (phone or email). */
+export function membershipAppsForPerson(apps, person = {}) {
+  const { pcsEntryId, visitorId, name, phone, email } = person
+  const n = normName(name), p = normPhone(phone), e = normName(email)
+  return (apps || []).filter((a) => {
+    if (pcsEntryId && a.pcsEntryId === pcsEntryId) return true
+    if (visitorId && a.visitorId === visitorId) return true
+    if (!n) return false
+    const ap = a.applicant || {}, pre = a.prefill || {}
+    const src = ap.firstName || ap.lastName ? ap : pre
+    const aName = normName([src.firstName, src.middleName, src.lastName].filter(Boolean).join(' ') || ap.name || pre.name)
+    if (aName !== n) return false
+    const aPhone = normPhone(ap.phone || pre.phone)
+    const aEmail = normName(ap.email || pre.email)
+    return (p && aPhone === p) || (e && aEmail === e)
+  })
+}
 
 /**
  * Who may Withhold / Cancel / Continue a membership application: the Founder, the

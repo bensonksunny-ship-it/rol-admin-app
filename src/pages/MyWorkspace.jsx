@@ -13,10 +13,8 @@ import { getDepartmentRole, isSpOfficeOnly, isCaringAssistantOnly, isDepartmentD
 import { membershipHoldRights } from '../utils/membershipPipeline'
 import DeaconInterviewRibbon from '../components/workspace/DeaconInterviewRibbon'
 import DeclarationRequestRibbon from '../components/workspace/DeclarationRequestRibbon'
-import CellLeaderApprovalRibbon from '../components/workspace/CellLeaderApprovalRibbon'
+import CellLeaderInterviewRibbon from '../components/workspace/CellLeaderInterviewRibbon'
 import CellChangeApprovalRibbon from '../components/workspace/CellChangeApprovalRibbon'
-import BaptismSignoffRibbon from '../components/workspace/BaptismSignoffRibbon'
-import MarriageSignoffRibbon from '../components/workspace/MarriageSignoffRibbon'
 import ExpenseDisputeRibbon from '../components/workspace/ExpenseDisputeRibbon'
 import FinanceUnlockRequestRibbon from '../components/workspace/FinanceUnlockRequestRibbon'
 import QuickActionsWidget from '../components/workspace/QuickActionsWidget'
@@ -153,9 +151,9 @@ export default function MyWorkspace() {
   const ribbons = (
     <div className="flex flex-col gap-2 empty:hidden [&>*]:my-0">
       <DepartmentAlertRibbons />
-      <CellLeaderApprovalRibbon {...ids} />
-      {/* Cell Leader: sign a couple's marriage application (Marriage pipeline Stage 6). */}
-      <MarriageSignoffRibbon {...ids} />
+      {/* Cell Leader: ONE interview per person for Baptism / Membership / Marriage
+          (unified Dec 2026; Marriage still signed). */}
+      <CellLeaderInterviewRibbon {...ids} />
       <DeaconInterviewRibbon {...ids} />
       <DeclarationRequestRibbon {...ids} />
     </div>

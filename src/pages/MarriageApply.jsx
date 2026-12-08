@@ -16,6 +16,10 @@ import { coupleNameFields, hasCoupleNames } from '../utils/marriageCouple'
 import SuggestChangeSheet from '../components/SuggestChangeSheet'
 import { initialFamilyState, familyPayload } from '../utils/familyDetails'
 import DateInput from '../components/DateInput'
+import { AdditionalQuestionsSection, InlineQuestion } from '../components/applications/AdditionalQuestions'
+import { missingCustomAnswers, customAnswersPayload, customAnswersFileChars } from '../constants/applicationFormQuestions'
+import { applyFieldLayout, sectionItems, questionsInSection, EXTRA_SECTION } from '../constants/applicationFormLayout'
+import useApplicationFormConfig from '../hooks/useApplicationFormConfig'
 
 const fmtDate = (d) => {
   if (!d) return ''
@@ -48,6 +52,7 @@ export default function MarriageApply() {
   const [signature, setSignature] = useState('')
   const [docs, setDocs] = useState({})
   const [agreed, setAgreed] = useState(false)
+  const [extra, setExtra] = useState({}) // answers to the form's additional questions
   // "Suggest Change" requests on locked / pre-filled details (Pending Caring Review).
   const [changes, setChanges] = useState([])
   const [suggestFor, setSuggestFor] = useState(null) // { field, label, current, type }
@@ -73,6 +78,12 @@ export default function MarriageApply() {
       .catch(() => setState('notFound'))
   }, [token])
 
+  // Live Application Questions settings: added questions + built-in field edits / order
+  // (a Bride / Groom field edit applies to both sides).
+  const { questions: formQuestions, layout } = useApplicationFormConfig('marriage', app)
+  const sideFields = (side) => applyFieldLayout('marriage', SIDE_FIELDS[side], layout)
+  const weddingFields = applyFieldLayout('marriage', MARRIAGE_WEDDING_FIELDS, layout)
+  const cellFields = applyFieldLayout('marriage', MARRIAGE_CELL_FIELDS, layout)
   const pre = app?.prefill || {}
   const partnerInPcs = hasValue(pre.partnerInPcs)
   // Locked = pre-filled: the applicant's side from PCS, the partner's only when the
@@ -84,10 +95,10 @@ export default function MarriageApply() {
     if (side === 'applicant') return true
     return !!f.event || CELL_KEYS.includes(f.key)
   }
-  const sideAsk = (side) => SIDE_FIELDS[side].filter((f) => !isLocked(f, side))
+  const sideAsk = (side) => sideFields(side).filter((f) => !isLocked(f, side))
   const askFields = [
     ...sideAsk('applicant'), ...sideAsk('partner'),
-    ...MARRIAGE_WEDDING_FIELDS.filter((f) => !isLocked(f)), ...MARRIAGE_CELL_FIELDS.filter((f) => !isLocked(f)),
+    ...weddingFields.filter((f) => !isLocked(f)), ...cellFields.filter((f) => !isLocked(f)),
   ].filter((f) => !f.age)
   const relation = answers.formApplicantRelation || 'Self'
   const missingRequired = [
@@ -120,11 +131,14 @@ export default function MarriageApply() {
   }
   const setAnswer = (key, v) => setAnswers((a) => ({ ...a, [key]: v }))
   const totalChars = () => (photo?.length || 0) + (signature?.length || 0) + Object.values(docs).reduce((n, v) => n + (v?.length || 0), 0)
+    + customAnswersFileChars(formQuestions, extra)
 
   const submit = async () => {
     setError('')
     if (!fullName || !partnerName) { setError('This application is not ready yet. Please contact the church office.'); return }
     if (missingRequired.length) { setError(`Please fill: ${missingRequired.join(', ')}`); return }
+    const extraMissing = missingCustomAnswers(formQuestions, extra)
+    if (extraMissing.length) { setError(`Please answer: ${extraMissing.join(', ')}`); return }
     if (!agreed) { setError('Please tick the declaration.'); return }
     if (!signature) { setError('Please sign, or upload a signature image.'); return }
     if (totalChars() > MAX_TOTAL_CHARS) { setError('The photo, signature or document images are too large together. Please remove one or use smaller images.'); return }
@@ -152,6 +166,7 @@ export default function MarriageApply() {
         // Children only — the partner becomes the spouse once the wedding is recorded.
         family: familyPayload(family, { includeSpouse: false }),
       })
+      if (formQuestions.length) applicant.customAnswers = customAnswersPayload(formQuestions, extra)
       await submitMarriageApplication(token, { applicant, photoDataUrl: photo, signatureDataUrl: signature, changeRequests: changes })
       setApp((a) => ({ ...a, applicant, changeRequests: changes, photoDataUrl: photo, signatureDataUrl: signature, status: 'submitted', submittedAt: new Date() }))
       setState('submitted')
@@ -212,7 +227,7 @@ export default function MarriageApply() {
     </div>
   )
   // A locked value (names from the Marriage event, details from PCS) with "Suggest Change".
-  const lockedCard = ({ field, label, value, type, wide, tone = 'emerald' }) => {
+  const lockedCard = ({ field, label, value, type, wide, tone = 'emerald', hint = '' }) => {
     const pending = changeFor(field)
     const tones = { emerald: 'bg-emerald-50/60 border-emerald-200 text-emerald-700', slate: 'bg-slate-50 border-slate-300 text-slate-600' }
     return (
@@ -225,6 +240,7 @@ export default function MarriageApply() {
           </button>
         </div>
         <p className="text-sm font-semibold text-slate-800 break-words">{type === 'date' ? fmtDate(value) : value}</p>
+        {hint && <p className="text-[11px] text-slate-500">{hint}</p>}
         {pending && (
           <div className="mt-1.5 rounded-lg bg-amber-50 border border-amber-200 px-2 py-1.5">
             <p className="text-[11px] font-bold text-amber-800">Suggested: {type === 'date' ? fmtDate(pending.suggested) : pending.suggested} · Pending Caring review</p>
@@ -238,14 +254,18 @@ export default function MarriageApply() {
   }
   // One field: locked card when pre-filled, else an input. Age shows the worked-out value.
   const field = (f, side = '') => {
-    if (isLocked(f, side)) return lockedCard({ field: f.key, label: f.label, value: pre[f.key], type: f.type, wide: f.wide })
+    if (isLocked(f, side)) return lockedCard({ field: f.key, label: f.label, value: pre[f.key], type: f.type, wide: f.wide, hint: f.hint })
     if (f.age) {
       const auto = computedAge(side)
       return fieldBox(f, input({ ...f, type: 'number' }, { placeholder: auto ? `${auto} years` : 'Years' }),
         auto ? (hasValue(answers[f.key]) ? `From date of birth: ${auto}. Clear to use it.` : 'Worked out from the date of birth. Type to change.') : '')
     }
-    return fieldBox(f, input(f))
+    return fieldBox(f, input(f), f.hint)
   }
+  // A section's fields + the added questions placed in it, in the saved order.
+  const sectionNodes = (sectionKey, list) => sectionItems('marriage', sectionKey, list, formQuestions, layout).map((it) => (it.kind === 'field'
+    ? field(it.f)
+    : <InlineQuestion key={it.id} q={it.q} answers={extra} onChange={(k, v) => setExtra((m) => ({ ...m, [k]: v }))} />))
   const sectionTitle = (text, color = 'text-blue-700 border-blue-700') => (
     <h2 className={`text-[11px] font-extrabold uppercase tracking-[0.15em] border-b-2 pb-1 ${color}`}>{text}</h2>
   )
@@ -253,7 +273,7 @@ export default function MarriageApply() {
   // Bride / Groom block — the same fields for both, permanent address grouped.
   const personSection = (nf) => {
     const side = nf.side
-    const fields = SIDE_FIELDS[side]
+    const fields = sideFields(side)
     const main = fields.filter((f) => f.group !== 'perm')
     const perm = fields.filter((f) => f.group === 'perm')
     const isPartner = side === 'partner'
@@ -336,14 +356,14 @@ export default function MarriageApply() {
           {sectionTitle('Marriage, Engagement & Counselling', 'text-violet-700 border-violet-700')}
           <p className="text-xs text-slate-500 mt-3">The wedding date, place, presiding church and pastor come from the church's Marriage event when it has them.</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
-            {MARRIAGE_WEDDING_FIELDS.map((f) => field(f))}
+            {sectionNodes('wedding', weddingFields)}
           </div>
         </section>
 
         <section>
           {sectionTitle('Cell Meeting', 'text-teal-700 border-teal-700')}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
-            {MARRIAGE_CELL_FIELDS.map((f) => field(f))}
+            {sectionNodes('cell', cellFields)}
           </div>
           <p className="text-xs text-slate-500 mt-2">Your cell leader's signature / approval is collected by the Caring team after you submit.</p>
         </section>
@@ -374,6 +394,8 @@ export default function MarriageApply() {
             ))}
           </ol>
         </section>
+
+        <AdditionalQuestionsSection questions={questionsInSection('marriage', formQuestions, EXTRA_SECTION, layout)} answers={extra} onChange={(k, v) => setExtra((m) => ({ ...m, [k]: v }))} />
 
         <section>
           {sectionTitle('Declaration', 'text-emerald-800 border-emerald-800')}

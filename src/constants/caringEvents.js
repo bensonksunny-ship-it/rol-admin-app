@@ -38,15 +38,21 @@ export const CARING_EVENT_DEFAULT_VENUE = 'River of Life Christian Church, Banga
 export const CARING_EVENT_CHURCH_NAME = 'River of Life Christian Church'
 export const CARING_EVENT_CHURCH_PLACE = 'Bangalore'
 
-/** Next batch code for a type in a year, e.g. "BAP-2026-B3" when two already exist. */
+/**
+ * Next batch code for a type: `<PREFIX>-<event year>-B<N>`. N runs on per event
+ * type across all years and never resets (Dec 2026, user's call): last Marriage
+ * MAR-2026-B8 → next MAR-2027-B9. Each type (BAP / MAR / ENG / DED / BUR) has its
+ * own series, read from every existing code with that type's prefix.
+ */
 export function suggestBatchCode(type, date, events) {
   const year = String(date || '').slice(0, 4) || String(new Date().getFullYear())
-  const prefix = `${caringEventType(type).codePrefix}-${year}-B`
-  const used = events
-    .map((e) => String(e.batchCode || ''))
-    .filter((c) => c.startsWith(prefix))
-    .map((c) => Number(c.slice(prefix.length)) || 0)
-  return `${prefix}${(used.length ? Math.max(...used) : 0) + 1}`
+  const pfx = caringEventType(type).codePrefix
+  const re = new RegExp(`^${pfx}-\\d{4}-B(\\d+)\\s*$`, 'i')
+  const used = (events || [])
+    .map((e) => re.exec(String(e.batchCode || '').trim()))
+    .filter(Boolean)
+    .map((m) => Number(m[1]) || 0)
+  return `${pfx}-${year}-B${(used.length ? Math.max(...used) : 0) + 1}`
 }
 
 export const serialLabel = (n) => `#${String(n).padStart(2, '0')}`

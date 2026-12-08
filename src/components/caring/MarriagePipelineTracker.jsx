@@ -7,11 +7,20 @@ import {
 import {
   resolveMarriageStages, currentMarriageStage, marriageStageSummary, marriageStageBlock, marriageRoleBlock,
   undoableMarriageStage, marriageEventFor, engagementEventFor, LEGAL_ID_TYPES, BOARD_DECISIONS, MARRIAGE_STAGE_COUNT,
+  marriageLiveFacts, marriageMembershipScope,
 } from '../../utils/marriagePipeline'
 import { marriageSides, marriageFieldValue } from '../../constants/marriageForm'
 import { serialLabel } from '../../constants/caringEvents'
+import MarriageChangeReview from './MarriageChangeReview'
 import { openCaringEventCertificates } from '../../utils/caringEventCertificates'
 import { imageFileToDataUrl } from '../../utils/imageDataUrl'
+import { CHURCH_MEMBER_LABEL, CHURCH_MEMBERSHIP_IN_PROCESS_LABEL, NOT_CHURCH_MEMBER_LABEL, MEMBERSHIP_NOT_REQUIRED_LABEL } from '../../utils/membershipPipeline'
+
+// Stage 2: Church Membership (not "on PCS"). `required` false (or the label to show)
+// = that person is not from our church, so their membership isn't asked for.
+const churchMembershipLabel = (member, inProcess, required = true) =>
+  member ? CHURCH_MEMBER_LABEL : inProcess ? CHURCH_MEMBERSHIP_IN_PROCESS_LABEL
+    : required === true ? NOT_CHURCH_MEMBER_LABEL : typeof required === 'string' ? required : MEMBERSHIP_NOT_REQUIRED_LABEL
 
 const fmt = (d) => {
   const dt = typeof d?.toDate === 'function' ? d.toDate() : d instanceof Date ? d : d ? new Date(d) : null
@@ -55,10 +64,17 @@ function coupleRow(app, ev) {
  * rights = { canCaring, canDecide, canPastor, canFirstLady }; `by` = who is acting.
  * cellGroup = { id, cellName, leader, leaderPersonId } for the Cell Leader request.
  */
-// baptismApps = live Baptism Applications ("Baptism in process" for Stage 1).
-export default function MarriagePipelineTracker({ app, events = [], rights = {}, by = '', facts = null, cellGroup = null, compact = false, baptismApps = null }) {
+// baptismApps = live Baptism Applications ("Baptism in process" for Stage 1);
+// membershipApps / membershipPipelineEntries = live Membership Applications and
+// onboarding pipelines ("Membership is in process" for Stage 2).
+export default function MarriagePipelineTracker({ app, events = [], rights = {}, by = '', facts = null, cellGroup = null, compact = false, baptismApps = null, membershipApps = null, membershipPipelineEntries = null }) {
   const [openKey, setOpenKey] = useState(null)
-  const stages = resolveMarriageStages(app, events, { facts: facts || undefined, baptismApps: baptismApps || undefined })
+  const live = {
+    facts: facts || undefined, baptismApps: baptismApps || undefined,
+    membershipApps: membershipApps || undefined, membershipPipelineEntries: membershipPipelineEntries || undefined,
+  }
+  const stages = resolveMarriageStages(app, events, live)
+  const liveFacts = marriageLiveFacts(app, live)
   const cur = currentMarriageStage(stages)
   const doneCount = stages.filter((s) => s.finished).length
 
@@ -122,7 +138,7 @@ export default function MarriagePipelineTracker({ app, events = [], rights = {},
         </ol>
       )}
       {openStage && (
-        <StageWindow stage={openStage} stages={stages} app={app} events={events} rights={rights} by={by} facts={facts || app.pipeline?.facts || {}}
+        <StageWindow stage={openStage} stages={stages} app={app} events={events} rights={rights} by={by} facts={liveFacts}
           cellGroup={cellGroup} onClose={() => setOpenKey(null)} />
       )}
     </div>
@@ -174,20 +190,35 @@ function StageWindow({ stage, stages, app, events, rights, by, facts, cellGroup,
       case 'baptism': return (
         <div className="space-y-3">
           <Facts rows={[
-            [sides.find((s) => s.side === 'applicant')?.label || 'Applicant', facts.baptised ? 'Baptised (PCS)' : facts.baptismInProcess ? 'Baptism in process (application submitted)' : 'No baptism on PCS'],
-            [sides.find((s) => s.side === 'partner')?.label || 'Partner', !facts.partnerInPcs ? 'Not on PCS — baptism proof checked at Verification' : facts.partnerBaptised ? 'Baptised (PCS)' : facts.partnerBaptismInProcess ? 'Baptism in process (application submitted)' : 'No baptism on PCS'],
+            [sides.find((s) => s.side === 'applicant')?.label || 'Applicant', stage.baptismScope?.applicant === false ? 'Not required (not from our church)' : facts.baptised ? 'Baptised (PCS)' : facts.baptismInProcess ? 'Baptism in process (application submitted)' : 'No baptism on PCS'],
+            [sides.find((s) => s.side === 'partner')?.label || 'Partner', stage.baptismScope?.partner === false ? 'Not required (partner not from our church)'
+              : !facts.partnerInPcs ? (stage.baptismScope?.partner === true ? 'Not on PCS — add them to PCS to verify baptism' : 'Not on PCS — baptism proof checked at Verification')
+              : facts.partnerBaptised ? 'Baptised (PCS)' : facts.partnerBaptismInProcess ? 'Baptism in process (application submitted)' : 'No baptism on PCS'],
           ]} />
           {stage.state === 'waived' && <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">Baptism requirement waived{rec.reason ? `: ${rec.reason}` : ''}{rec.by ? ` — by ${rec.by}` : ''}{rec.completedAt ? `, ${fmt(rec.completedAt)}` : ''}.</p>}
           {stage.state !== 'done' && stage.state !== 'waived' && <p className="text-xs text-slate-500">Record the baptism on the PCS profile and this completes automatically.</p>}
         </div>
       )
-      case 'membership': return (
+      case 'membership': {
+        // Same church-representation rule as Baptism: only our church's applicant(s).
+        const scope = marriageMembershipScope(app, events, facts)
+        const anyInProcess = (scope.applicant && facts.membershipInProcess && !facts.member)
+          || (scope.partner && facts.partnerMembershipInProcess && !facts.partnerMember)
+        return (
         <div className="space-y-3">
           <Facts rows={[
-            [sides.find((s) => s.side === 'applicant')?.label || 'Applicant', facts.member ? 'Active member (PCS)' : 'Not a member on PCS'],
-            ...(facts.partnerInPcs ? [[sides.find((s) => s.side === 'partner')?.label || 'Partner', facts.partnerMember ? 'Active member (PCS)' : 'Not a member on PCS']] : []),
+            [sides.find((s) => s.side === 'applicant')?.label || 'Applicant', scope.applicant
+              ? churchMembershipLabel(facts.member, facts.membershipInProcess)
+              : churchMembershipLabel(facts.member, facts.membershipInProcess, 'Not required (not from our church)')],
+            [sides.find((s) => s.side === 'partner')?.label || 'Partner', !scope.partner
+              ? churchMembershipLabel(facts.partnerInPcs && facts.partnerMember, facts.partnerInPcs && facts.partnerMembershipInProcess, false)
+              : !facts.partnerInPcs ? 'Not on PCS — add them to PCS to verify membership'
+              : churchMembershipLabel(facts.partnerMember, facts.partnerMembershipInProcess)],
           ]} />
-          {stage.state !== 'done' && <p className="text-xs text-slate-500">Not a member yet? Start <b>Initiate Membership Process</b> on the PCS profile — this completes when the membership is recorded.</p>}
+          {stage.state === 'done' && anyInProcess && (
+            <p className="text-xs text-sky-800 bg-sky-50 border border-sky-200 rounded-lg px-3 py-2">Passed with <b>{CHURCH_MEMBERSHIP_IN_PROCESS_LABEL}</b> — the marriage application moves on to Stage 3 while the Church Membership process continues.</p>
+          )}
+          {stage.state !== 'done' && <p className="text-xs text-slate-500">{NOT_CHURCH_MEMBER_LABEL} yet? Start <b>Initiate Membership Process</b> on the PCS profile — this stage passes as soon as the Church Membership is in process.</p>}
           {canEdit && stage.state !== 'done' && (
             <div className="rounded-xl border border-slate-200 p-3 space-y-2">
               <Field label="Verified by Caring (e.g. member of a partner church)">
@@ -197,14 +228,19 @@ function StageWindow({ stage, stages, app, events, rights, by, facts, cellGroup,
             </div>
           )}
         </div>
-      )
+        )
+      }
       case 'application': return (
-        <Facts rows={[
-          ['Marriage event', ev ? [ev.batchCode, fmt(ev.date)].filter(Boolean).join(' · ') || 'Linked' : 'Not linked — add the couple in Caring → Events'],
-          ['Form', app.status === 'pending' ? 'Link sent — not submitted yet' : `Submitted ${fmt(app.submittedAt)}`],
-          ['Suggested changes', `${(app.changeRequests || []).filter((r) => r.status === 'pending').length} pending review`],
-          ...sides.map((s) => [`${s.label} (Official Name)`, s.name]),
-        ]} />
+        <div className="space-y-3">
+          <Facts rows={[
+            ['Marriage event', ev ? [ev.batchCode, fmt(ev.date)].filter(Boolean).join(' · ') || 'Linked' : 'Not linked — add the couple in Caring → Events'],
+            ['Form', app.status === 'pending' ? 'Link sent — not submitted yet' : `Submitted ${fmt(app.submittedAt)}`],
+            ['Suggested changes', `${(app.changeRequests || []).filter((r) => r.status === 'pending').length} pending review`],
+            ...sides.map((s) => [`${s.label} (Official Name)`, s.name]),
+          ]} />
+          {/* Accept / Reject each suggestion; 0 pending completes Stage 3 by itself. */}
+          <MarriageChangeReview app={app} canDecide={!!rights.canCaring} by={by} />
+        </div>
       )
       case 'verification': return (
         <div className="space-y-3">
@@ -238,7 +274,7 @@ function StageWindow({ stage, stages, app, events, rights, by, facts, cellGroup,
             <p className="text-xs font-extrabold uppercase tracking-wider text-slate-600">Membership Verification</p>
             <Field label="Checked against">
               <select disabled={!canEdit} value={form.membershipProof} onChange={(e) => set('membershipProof', e.target.value)} className={inp}>
-                <option value="">Select…</option>{['PCS active membership', 'Membership card', 'Membership verified at Stage 2'].map((t) => <option key={t}>{t}</option>)}
+                <option value="">Select…</option>{[...new Set([CHURCH_MEMBER_LABEL, CHURCH_MEMBERSHIP_IN_PROCESS_LABEL, 'Membership card', 'Membership verified at Stage 2', ...(form.membershipProof ? [form.membershipProof] : [])])].map((t) => <option key={t}>{t}</option>)}
               </select>
             </Field>
             <label className="flex items-center gap-2 text-sm text-slate-700">

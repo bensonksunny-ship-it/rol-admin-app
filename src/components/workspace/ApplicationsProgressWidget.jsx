@@ -14,6 +14,7 @@ import { StageProgress, StageSummaryCard, StageList, RowChevron } from './applic
 import BaptismStageActions from './BaptismStageActions'
 import EventStageActions from './EventStageActions'
 import MarriagePipelineTracker from '../caring/MarriagePipelineTracker'
+import useMembershipInProcessLive from '../../hooks/useMembershipInProcessLive'
 
 // Every status an application can be in, link-sent included.
 const ALL_STATUSES = ['pending', 'submitted', 'info_requested', 'declaration_requested', 'revision_requested', 'approved', 'rejected']
@@ -49,7 +50,7 @@ const fmtDate = (d) => {
 
 
 /** One application's row — same three-level accordion as the Membership Onboarding Pipeline. */
-function ApplicationRow({ type, app, levels, cur, finished, events, level, onToggle, onSetLevel, rights, onHoldDone, onOpenProfile, baptismApps }) {
+function ApplicationRow({ type, app, levels, cur, finished, events, level, onToggle, onSetLevel, rights, onHoldDone, onOpenProfile, baptismApps, membershipLive }) {
   const card = level !== 'collapsed' ? stageSummaryCard(app, levels, cur) : null
   // Baptism: the current stage's own controls, inline. In the stage card on the
   // summary level, next to the current step once the full list is open.
@@ -60,7 +61,7 @@ function ApplicationRow({ type, app, levels, cur, finished, events, level, onTog
     : type === 'baptism' ? <BaptismStageActions app={app} cur={cur} events={events} rights={rights} />
     : type === 'marriage' ? (
       <div onClick={(e) => e.stopPropagation()}>
-        <MarriagePipelineTracker app={app} events={events} compact by={rights.by || ''} baptismApps={baptismApps} rights={{
+        <MarriagePipelineTracker app={app} events={events} compact by={rights.by || ''} baptismApps={baptismApps} {...membershipLive} rights={{
           canCaring: !!rights.canAct, canDecide: !!rights.canDecide, canPastor: !!rights.canPastor, canFirstLady: !!rights.canFirstLady,
         }} />
       </div>
@@ -116,7 +117,7 @@ function ApplicationRow({ type, app, levels, cur, finished, events, level, onTog
 }
 
 /** One application type's collapsible ribbon: count badge, Show completed, its rows. */
-function ApplicationTypeRibbon({ type, rows, rights, events, baptismApps }) {
+function ApplicationTypeRibbon({ type, rows, rights, events, baptismApps, membershipLive }) {
   const navigate = useNavigate()
   // Always starts collapsed (one line); opens only when clicked.
   const [open, setOpen] = useState(false)
@@ -176,7 +177,7 @@ function ApplicationTypeRibbon({ type, rows, rights, events, baptismApps }) {
       ) : (
         <ul className="px-3 py-1">
           {shown.map((r) => (
-            <ApplicationRow key={r.app.id} {...r} rights={rights} events={events} baptismApps={baptismApps}
+            <ApplicationRow key={r.app.id} {...r} rights={rights} events={events} baptismApps={baptismApps} membershipLive={membershipLive}
               level={levelOf(r.app.id)}
               onToggle={() => setLevel(r.app.id, NEXT_LEVEL[levelOf(r.app.id)])}
               onSetLevel={(lv) => setLevel(r.app.id, lv)}
@@ -216,14 +217,16 @@ export default function ApplicationsProgressWidget({ rights = null, only = null 
     if (!wantsMarriage) return
     return subscribeApplicationsByStatus('baptism', BAPTISM_IN_PROCESS_STATUSES, setBaptismApps, () => setBaptismApps([]))
   }, [wantsMarriage])
+  // Membership Applications / onboarding pipelines → Marriage Stage 2 ("Membership is in process").
+  const membershipLive = useMembershipInProcessLive(wantsMarriage)
 
   const byType = useMemo(() => Object.fromEntries(APPLICATION_TYPE_KEYS.map((type) => [type, (apps[type] || [])
     // Withheld applications stay out until "Continue Application" on the PCS profile.
     .filter((app) => !app.withheld && !applicationLapsed(type, app))
     .map((app) => {
-      const levels = applicationLevels(type, app, events, { baptismApps })
+      const levels = applicationLevels(type, app, events, { baptismApps, ...membershipLive })
       return { type, app, levels, cur: currentLevel(levels), finished: applicationFinished(type, app, levels) }
-    })])), [apps, events, baptismApps])
+    })])), [apps, events, baptismApps, membershipLive])
 
   // A ribbon only for types with something in progress.
   const types = orderedTypes()
@@ -232,7 +235,7 @@ export default function ApplicationsProgressWidget({ rights = null, only = null 
   if (!types.length) return null
   return (
     <div className="flex flex-col gap-2">
-      {types.map((type) => <ApplicationTypeRibbon key={type} type={type} rows={byType[type]} rights={rights} events={events} baptismApps={baptismApps} />)}
+      {types.map((type) => <ApplicationTypeRibbon key={type} type={type} rows={byType[type]} rights={rights} events={events} baptismApps={baptismApps} membershipLive={membershipLive} />)}
     </div>
   )
 }

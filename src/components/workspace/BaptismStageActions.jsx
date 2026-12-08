@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
-  getPCSEntryById, getCellGroups, getAllCellGroupMembers, requestBaptismCellSignoff, recordBaptismCellSignoffByStaff,
+  getPCSEntryById, getCellGroups, getAllCellGroupMembers, requestBaptismCellSignoff, recordBaptismCellSignoffByStaff, interviewCoveredMessage,
   markBaptismApplicationSubmitted, extendBaptismApplicationLink, extendBaptismExam, markBaptismExamPassed,
   updateApplication, syncApplicationToProfile, saveCaringEvent, setCaringEventStatus,
 } from '../../services/firestore'
@@ -36,9 +36,9 @@ async function copyText(text) {
  *
  *   Application  → Send / Resend Application Link · Mark Submitted
  *   Cell Leader  → cell selector + Assign & Notify Cell Leader · Sign Off / Approve
- *   MCQ Exam     → Send Exam Link · Mark Exam Passed
  *   Approval     → Approve · Request Info (Approve held back from the Caring Assistant)
- *   Baptism Batch→ batch selector + Link to Batch
+ *   Baptism Batch→ batch selector + Link to Batch (opens the MCQ exam)
+ *   MCQ Exam     → Send Exam Link · Mark Exam Passed
  *   Baptised     → Mark Batch Completed / Baptised
  *
  * Everything writes straight to Firestore; the ribbon's live subscriptions move the
@@ -151,15 +151,15 @@ export default function BaptismStageActions({ app, cur, events = [], rights }) {
             candidateName: name, cellName: picked.cellName,
             cellGroup: { id: picked.id, cellId: picked.cellId, cellName: picked.cellName },
             cellLeaderName: picked.leader, leaderPersonId: picked.leaderPersonId, phone, by,
-          }), ({ account }) => (account
+          }), ({ account, autoCompleted }) => (autoCompleted ? interviewCoveredMessage(autoCompleted) : account
             ? `Sent to ${picked.leader}'s My Workspace.`
             : `Saved, but ${picked.leader} has no app account we could match, so tell them directly.`))}>
           {busy === 'notify' ? 'Notifying…' : awaiting || app.cellLeaderSignoff?.status === 'not_ready' ? 'Re-assign & Notify Cell Leader' : 'Assign & Notify Cell Leader'}
         </button>
         {awaiting && (
           <button type="button" disabled={!!busy} className={GREEN}
-            onClick={() => window.confirm(`Record ${req.recipientName || req.cellLeaderName || 'the cell leader'}'s sign-off for ${name}? Do this only after they confirmed readiness to you. The MCQ exam opens next.`)
-              && run('signoff', () => recordBaptismCellSignoffByStaff(app, { by }), 'Sign-off recorded. The MCQ exam is open.')}>
+            onClick={() => window.confirm(`Record ${req.recipientName || req.cellLeaderName || 'the cell leader'}'s sign-off for ${name}? Do this only after they confirmed readiness to you. Approval comes next.`)
+              && run('signoff', () => recordBaptismCellSignoffByStaff(app, { by }), 'Sign-off recorded. Next: approval.')}>
             {busy === 'signoff' ? 'Saving…' : 'Sign Off / Approve'}
           </button>
         )}
@@ -185,7 +185,7 @@ export default function BaptismStageActions({ app, cur, events = [], rights }) {
         <button type="button" className={GHOST} onClick={() => copyText(link).then((ok) => ok && setMsg({ ok: true, text: 'Exam link copied.' }))}>Copy link</button>
         <button type="button" disabled={!!busy} className={GREEN}
           onClick={() => window.confirm(`Mark ${name}'s MCQ exam as passed? (e.g. taken orally or on paper)`)
-            && run('pass', () => markBaptismExamPassed(app, { by }), 'Exam marked passed. Ready for approval.')}>
+            && run('pass', () => markBaptismExamPassed(app, { by }), 'Exam marked passed. Baptised once the batch is marked Completed.')}>
           {busy === 'pass' ? 'Saving…' : 'Mark Exam Passed'}
         </button>
       </>
@@ -250,7 +250,9 @@ export default function BaptismStageActions({ app, cur, events = [], rights }) {
             await saveCaringEvent({ ...ev, participants: [...(ev.participants || []), { key: newKey(), ...person, applicationId: app.id, serialNo }] }, { previous: ev, savedBy: by })
             await updateApplication('baptism', app.id, { status: 'approved', linkedEventId: ev.id, decidedBy: app.decidedBy || by, decidedAt: app.decidedAt || new Date() })
             await syncApplicationToProfile('baptism', app, by).catch(() => {})
-          }, `Linked to ${ev?.batchCode || 'the batch'}.`)}>
+            // Stage 5: linking to a batch opens the MCQ exam window.
+            if (!(app.examOpenUntil instanceof Date && app.examOpenUntil > new Date())) await extendBaptismExam(app.id).catch(() => {})
+          }, `Linked to ${ev?.batchCode || 'the batch'}. Next: the MCQ exam.`)}>
           {busy === 'link' ? 'Linking…' : 'Link to Batch'}
         </button>
       </>
