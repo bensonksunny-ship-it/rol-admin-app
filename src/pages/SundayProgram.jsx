@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { format } from 'date-fns'
 import { useNavigate } from 'react-router-dom'
+import { Baby, BookOpen, Clock, Flag, HandHeart, Megaphone, Music, Plus, Sparkles, Timer, Video } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import {
   getSundayProgramDefault,
@@ -49,6 +50,26 @@ const DEPT_META = {
   'worship':        { name: 'Worship',        accent: '#f59e0b', light: '#fef3c7' },
   'd-light':        { name: 'D Light',        accent: '#10b981', light: '#d1fae5' },
   'administration': { name: 'Administration', accent: '#8b5cf6', light: '#ede9fe' },
+}
+
+// ─── Segment colours ─────────────────────────────────────────────────────────
+// Each programme gets a colour family + icon from its name, so the same kind of
+// item (any worship, any prayer…) always looks the same on the rundown and the
+// quick-add tiles. Purely visual — nothing here is saved.
+
+const SEGMENTS = [
+  { key: 'dedication', label: 'Dedication', match: /dedicat|baby|baptis|child/, accent: '#e11d48', light: '#fff1f2', soft: '#ffe4e6', to: '#f59e0b', Icon: Baby },
+  { key: 'worship', label: 'Worship', match: /worship|pre.?service|praise|song|altar/, accent: '#6366f1', light: '#eef2ff', soft: '#e0e7ff', to: '#8b5cf6', Icon: Music },
+  { key: 'prayer', label: 'Prayer', match: /pray|benedict|intercess|invocat|blessing/, accent: '#0284c7', light: '#f0f9ff', soft: '#e0f2fe', to: '#14b8a6', Icon: HandHeart },
+  { key: 'word', label: 'Word', match: /sermon|message|word|psalm|scripture|reading|bible/, accent: '#0d9488', light: '#f0fdfa', soft: '#ccfbf1', to: '#0284c7', Icon: BookOpen },
+  { key: 'media', label: 'Media', match: /video|media|clip|testimon/, accent: '#c026d3', light: '#fdf4ff', soft: '#fae8ff', to: '#6366f1', Icon: Video },
+  { key: 'ministry', label: 'Ministry', match: /announce|offering|tithe|ministry|welcome|talk|leader|notice/, accent: '#059669', light: '#ecfdf5', soft: '#d1fae5', to: '#f97316', Icon: Megaphone },
+]
+const SEGMENT_DEFAULT = { key: 'other', label: 'Programme', accent: '#64748b', light: '#f8fafc', soft: '#f1f5f9', to: '#6366f1', Icon: Sparkles }
+
+function segmentFor(programName) {
+  const n = String(programName || '').toLowerCase()
+  return SEGMENTS.find((s) => s.match.test(n)) || SEGMENT_DEFAULT
 }
 
 // ─── Timing helpers ──────────────────────────────────────────────────────────
@@ -387,11 +408,19 @@ function DefaultProgramTab({ canEdit, userProfile, navigate }) {
     }))
   )
 
-  const programColors = sorted.map((_, idx) => CARD_COLORS[idx % CARD_COLORS.length])
+  const programColors = sorted.map((x) => segmentFor(x.programName))
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-5">
-      <h2 className="font-semibold text-slate-800">Programme</h2>
+    <div className="rounded-3xl border border-indigo-100 bg-gradient-to-br from-white via-white to-indigo-50/60 p-4 sm:p-5 shadow-[0_8px_30px_rgba(99,102,241,0.08)] space-y-5">
+      <div className="flex items-center gap-3">
+        <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-500 text-white flex items-center justify-center shadow-md shadow-indigo-500/30">
+          <Flag size={17} strokeWidth={2.2} />
+        </span>
+        <div className="min-w-0">
+          <h2 className="font-bold text-slate-900 leading-tight">Programme</h2>
+          <p className="text-xs text-slate-500">{sorted.length} {sorted.length === 1 ? 'item' : 'items'} on the run of show</p>
+        </div>
+      </div>
 
       {/* ── Add / edit form ── */}
       {canEdit && (() => {
@@ -401,14 +430,14 @@ function DefaultProgramTab({ canEdit, userProfile, navigate }) {
         const hasAnything = available.length > 0 || (!editingId && removedItems.length > 0)
         if (!editingId && !hasAnything) return null
         return (
-        <div className="space-y-3 pb-1">
-          <p className="text-xs font-medium text-slate-500">
+        <div className="space-y-3 rounded-2xl border border-slate-200/80 bg-white/80 backdrop-blur p-3 sm:p-4 shadow-sm">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
             {editingId ? 'Change programme' : 'Select programme to add'}
           </p>
           {(() => {
             if (!hasAnything) return null
             return (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {!editingId && removedItems.map((item) => (
                   <button key={item.localId} type="button"
                     onClick={() => {
@@ -416,40 +445,54 @@ function DefaultProgramTab({ canEdit, userProfile, navigate }) {
                       setRemovedItems(prev => prev.filter(r => r.localId !== item.localId))
                       setForm(f => ({ ...f, programName: '' }))
                     }}
-                    className="text-left px-3 py-2.5 rounded-xl text-xs font-semibold transition-all"
-                    style={{ borderColor: '#10b981', background: '#ecfdf5', color: '#065f46', border: '1.5px dashed #10b981' }}>
-                    <span style={{ marginRight: 4, fontWeight: 800 }}>↩</span>{item.programName}
+                    title="Put back on the schedule"
+                    className="flex items-center gap-2 text-left px-3 py-2.5 rounded-xl text-xs font-semibold transition-all hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98]"
+                    style={{ background: '#ecfdf5', color: '#065f46', border: '1.5px dashed #10b981' }}>
+                    <span className="w-6 h-6 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center font-black flex-shrink-0">↩</span>
+                    <span className="min-w-0 truncate">{item.programName}</span>
                   </button>
                 ))}
                 {available.map((p) => {
                   const isSel = form.programName === p
+                  const seg = segmentFor(p)
+                  const SegIcon = seg.Icon
                   return (
                     <button key={p} type="button" onClick={() => setForm((f) => ({ ...f, programName: p }))}
-                      className="text-left px-3 py-2.5 rounded-xl border text-xs font-semibold transition-all"
-                      style={isSel ? { borderColor: '#6366f1', background: '#eef2ff', color: '#4338ca', boxShadow: '0 0 0 1.5px #6366f1' }
-                        : { borderColor: '#e2e8f0', background: '#f8fafc', color: '#374151' }}>
-                      {isSel && <span className="mr-1.5 text-indigo-500">✓</span>}{p}
+                      className="flex items-center gap-2 text-left px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98]"
+                      style={{
+                        background: isSel ? `linear-gradient(135deg, ${seg.soft}, #fff)` : '#fff',
+                        color: isSel ? seg.accent : '#334155',
+                        border: `1.5px solid ${isSel ? seg.accent : '#e2e8f0'}`,
+                        borderLeft: `4px solid ${seg.accent}`,
+                        boxShadow: isSel ? `0 4px 14px ${seg.accent}33` : '0 1px 2px #0f172a0a',
+                      }}>
+                      <span className="w-6 h-6 rounded-lg flex items-center justify-center flex-shrink-0"
+                        style={{ background: isSel ? seg.accent : seg.light, color: isSel ? '#fff' : seg.accent }}>
+                        {isSel ? <span className="font-black text-[11px]">✓</span> : <SegIcon size={13} strokeWidth={2.2} />}
+                      </span>
+                      <span className="min-w-0 truncate">{p}</span>
                     </button>
                   )
                 })}
               </div>
             )
           })()}
-          <div className="flex flex-wrap gap-2 items-center pt-1">
+          <div className="flex flex-wrap gap-2 items-end pt-1">
             <div className="w-24">
-              <label className="block text-xs text-slate-500 mb-1">Position</label>
+              <label className="block text-[11px] font-semibold text-slate-500 mb-1">Position</label>
               <input type="number" min={1} value={form.order}
                 onChange={(e) => setForm((f) => ({ ...f, order: Number(e.target.value) || 1 }))}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm" />
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-300" />
             </div>
             <button type="button" onClick={addRow} disabled={!form.programName}
-              className="px-4 py-2 rounded-lg bg-slate-700 text-white text-sm font-medium hover:bg-slate-800 disabled:opacity-40 mt-4">
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-sm font-bold shadow-md shadow-indigo-500/30 hover:shadow-lg hover:shadow-indigo-500/40 active:scale-[0.98] transition-all disabled:opacity-40 disabled:shadow-none">
+              {!editingId && <Plus size={16} strokeWidth={2.5} />}
               {editingId ? 'Apply edit' : 'Add Programme'}
             </button>
             {editingId && (
               <button type="button"
                 onClick={() => { setEditingId(null); setForm({ programName: '', order: sorted.length + 1 }) }}
-                className="px-3 py-2 rounded-lg border border-slate-300 text-sm mt-4">
+                className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm font-medium text-slate-600 hover:bg-slate-50">
                 Cancel
               </button>
             )}
@@ -459,43 +502,42 @@ function DefaultProgramTab({ canEdit, userProfile, navigate }) {
       })()}
 
       {/* ── Service start time ── */}
-      <div style={{
-        display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10,
-        background: 'linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%)',
-        border: '1px solid #e0e7ff', borderRadius: 14,
-        padding: '10px 16px',
-      }}>
-        <span style={{ fontSize: 18, lineHeight: 1 }}>🕐</span>
-        <label style={{ fontSize: 11, fontWeight: 700, color: '#6366f1', letterSpacing: 0.2 }}>Service starts</label>
-        {canEdit ? (
-          <input type="time" value={serviceStartTime}
-            onChange={(e) => handleServiceStartChange(e.target.value)}
-            style={{
-              padding: '4px 10px', borderRadius: 10,
-              border: '1.5px solid #a5b4fc', fontSize: 14, fontWeight: 800,
-              color: '#3730a3', background: '#fff',
-              fontVariantNumeric: 'tabular-nums',
-              boxShadow: '0 1px 4px #6366f111',
-              outline: 'none',
-            }} />
-        ) : (
-          <span style={{ fontSize: 15, fontWeight: 900, color: '#3730a3', fontVariantNumeric: 'tabular-nums' }}>
-            {serviceStartTime ? fmt12(serviceStartTime) : '—'}
-          </span>
-        )}
-        {totalMinutes > 0 && (
-          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span style={{
-              fontSize: 11, fontWeight: 700, color: '#6366f1',
-              background: '#e0e7ff', borderRadius: 20, padding: '3px 10px',
-            }}>{totalMinutes} min</span>
-            {serviceStartTime && totalMinutes > 0 && (
-              <span style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>
-                ends <span style={{ color: '#3730a3' }}>{fmt12(minsToTime(timeToMins(serviceStartTime) + totalMinutes))}</span>
-              </span>
-            )}
+      <div className="rounded-2xl p-[1.5px] bg-gradient-to-r from-indigo-400 via-violet-400 to-emerald-400 shadow-md shadow-indigo-500/10">
+        <div className="rounded-[14px] bg-gradient-to-r from-indigo-50 via-white to-emerald-50 px-3 sm:px-4 py-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-indigo-600 text-white flex items-center justify-center shadow-sm shadow-indigo-500/40">
+              <Clock size={17} strokeWidth={2.2} />
+            </span>
+            <div className="leading-tight">
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-indigo-500">Service starts</label>
+              {canEdit ? (
+                <input type="time" value={serviceStartTime}
+                  onChange={(e) => handleServiceStartChange(e.target.value)}
+                  className="mt-0.5 px-2 py-0.5 rounded-lg border-[1.5px] border-indigo-200 bg-white text-[15px] font-extrabold text-indigo-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-300" />
+              ) : (
+                <span className="block text-[15px] font-black text-indigo-900 tabular-nums">
+                  {serviceStartTime ? fmt12(serviceStartTime) : '—'}
+                </span>
+              )}
+            </div>
           </div>
-        )}
+          {totalMinutes > 0 && (
+            <>
+              {/* Connector line — the "timeline" between start and end */}
+              <div className="hidden sm:block flex-1 min-w-[40px] h-1 rounded-full bg-gradient-to-r from-indigo-300 via-violet-300 to-emerald-300" />
+              <div className="flex items-center gap-2 ml-auto sm:ml-0">
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-violet-700 bg-violet-100 border border-violet-200 rounded-full px-2.5 py-1">
+                  <Timer size={12} strokeWidth={2.4} /> {totalMinutes} min
+                </span>
+                {serviceStartTime && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-200 rounded-full px-2.5 py-1 tabular-nums">
+                    <Flag size={12} strokeWidth={2.4} /> ends {fmt12(minsToTime(timeToMins(serviceStartTime) + totalMinutes))}
+                  </span>
+                )}
+              </div>
+            </>
+          )}
+        </div>
       </div>
 
       {/* ── Visual timeline — fixed flowing table, height by duration ── */}
@@ -576,41 +618,50 @@ function DefaultProgramTab({ canEdit, userProfile, navigate }) {
               return (
                 <div key={row.localId} style={{ display: 'flex', alignItems: 'flex-start' }}>
                   {/* Time label */}
-                  <div style={{ width: 72, flexShrink: 0, paddingTop: 11, paddingRight: 8, textAlign: 'right' }}>
+                  <div style={{ width: 72, flexShrink: 0, paddingTop: 13, paddingRight: 8, textAlign: 'right' }}>
                     {startLabel && (
                       <span style={{
-                        fontSize: 10, fontWeight: 800, color: '#475569',
-                        fontVariantNumeric: 'tabular-nums',
-                        background: '#f1f5f9', borderRadius: 5, padding: '1px 5px',
-                        border: '1px solid #e2e8f0', display: 'inline-block', lineHeight: 1.6,
+                        fontSize: 10, fontWeight: 800, color: color.accent,
+                        fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap',
+                        background: color.light, borderRadius: 999, padding: '2px 7px',
+                        border: `1px solid ${color.accent}33`, display: 'inline-block', lineHeight: 1.5,
                       }}>{startLabel}</span>
                     )}
                   </div>
 
                   {/* Dot + spine segment */}
-                  <div style={{ width: 16, flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                    <div style={{ width: 10, height: 10, borderRadius: '50%', background: color.accent, flexShrink: 0, marginTop: 10, boxShadow: `0 0 0 3px ${color.accent}22` }} />
-                    {!isLast && <div style={{ flex: 1, width: 2, background: '#e2e8f0', minHeight: 12, marginTop: 3 }} />}
+                  <div style={{ width: 16, flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', alignSelf: 'stretch' }}>
+                    <div style={{ width: 12, height: 12, borderRadius: '50%', background: `linear-gradient(135deg, ${color.accent}, ${color.to || color.accent})`, flexShrink: 0, marginTop: 16, boxShadow: `0 0 0 3px #fff, 0 0 0 5px ${color.accent}33` }} />
+                    {!isLast && <div style={{ flex: 1, width: 2, background: `linear-gradient(${color.accent}55, ${programColors[idx + 1]?.accent || color.accent}55)`, minHeight: 12, marginTop: 4 }} />}
                   </div>
 
                   {/* Card + overlapping backend blocks */}
-                  <div style={{ flex: 1, minWidth: 0, paddingLeft: 8, paddingBottom: isLast ? 0 : 4, display: 'flex', gap: 6, alignItems: 'flex-start' }}>
+                  <div style={{ flex: 1, minWidth: 0, paddingLeft: 8, paddingBottom: isLast ? 0 : 8, display: 'flex', gap: 6, alignItems: 'flex-start' }}>
                     {/* Main card */}
                     <div style={{
                       flex: 1, minWidth: 0, minHeight: blockH,
-                      background: '#fff', borderRadius: 10,
+                      background: `linear-gradient(135deg, ${color.light} 0%, #ffffff 55%)`, borderRadius: 14,
                       borderLeft: `4px solid ${color.accent}`,
-                      boxShadow: isExpanded ? `0 4px 16px ${color.accent}22, 0 0 0 1.5px ${color.accent}55` : '0 1px 3px #0000000a, 0 0 0 1px #e9ecef',
+                      boxShadow: isExpanded ? `0 6px 20px ${color.accent}26, 0 0 0 1.5px ${color.accent}66` : `0 1px 3px #0f172a0d, 0 0 0 1px ${color.accent}1f`,
+                      transition: 'box-shadow 0.15s',
                     }}>
                       {/* Collapsed header */}
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 10px', minHeight: MIN_BLOCK_PX }}>
                         <div
                           onClick={() => setExpandedBlock(isExpanded ? null : row.localId)}
-                          style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 0, cursor: 'pointer', userSelect: 'none' }}>
-                          <div style={{ width: 3, alignSelf: 'stretch', borderRadius: 2, background: color.accent, flexShrink: 0, opacity: 0.4 }} />
+                          style={{ display: 'flex', alignItems: 'center', gap: 7, flex: 1, minWidth: 0, cursor: 'pointer', userSelect: 'none' }}>
+                          {(() => {
+                            const SegIcon = color.Icon || Sparkles
+                            return (
+                              <span title={color.label} style={{ width: 26, height: 26, borderRadius: 9, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: color.soft || color.light, color: color.accent }}>
+                                <SegIcon size={14} strokeWidth={2.2} />
+                              </span>
+                            )
+                          })()}
                           {row.programNumber && (
                             <span style={{ fontSize: 9, fontWeight: 800, color: color.accent, background: color.light, borderRadius: 5, padding: '1px 6px', flexShrink: 0 }}>#{row.programNumber}</span>
                           )}
+                          <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
                           {renamingBlock === row.localId ? (
                             <input
                               autoFocus
@@ -644,18 +695,33 @@ function DefaultProgramTab({ canEdit, userProfile, navigate }) {
                               {row.programName}
                             </p>
                           ) : (
-                            <p style={{ flex: 1, minWidth: 0, margin: 0, fontSize: 12, fontWeight: 700, color: '#1e293b', lineHeight: 1.25, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            <p style={{ flex: 1, minWidth: 0, margin: 0, fontSize: 13, fontWeight: 700, color: '#0f172a', lineHeight: 1.25, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                               {row.programName}
                             </p>
                           )}
-                          {inCharge[row.programName] && (
-                            <span title={[inCharge[row.programName].dept, inCharge[row.programName].role].filter(Boolean).join(' · ')}
-                              style={{ fontSize: 9, fontWeight: 600, color: '#4338ca', background: '#eef2ff', borderRadius: 5, padding: '1px 6px', flexShrink: 1, minWidth: 0, maxWidth: '40%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                              {inCharge[row.programName].name}
-                            </span>
-                          )}
-                          {dur > 0 && <span style={{ fontSize: 9, fontWeight: 700, color: color.accent, background: color.light, borderRadius: 5, padding: '1px 5px', flexShrink: 0 }}>{dur}m</span>}
-                          {deptRows.some(d => d.elements.length > 0) && <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981', flexShrink: 0 }} />}
+                          {/* Pills: who's in charge (display names only), duration, and the
+                              departments that have set elements for this item. */}
+                          {(() => {
+                            const who = inCharge[row.programName]
+                            const teams = deptRows.filter((d) => d.elements.length > 0)
+                            if (!who && !dur && !teams.length) return null
+                            const pill = { fontSize: 10, fontWeight: 700, borderRadius: 999, padding: '1px 8px', lineHeight: 1.6, whiteSpace: 'nowrap', border: '1px solid transparent' }
+                            return (
+                              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4, minWidth: 0 }}>
+                                {dur > 0 && <span style={{ ...pill, color: color.accent, background: '#fff', borderColor: `${color.accent}44` }}>{dur} min</span>}
+                                {who?.name && (
+                                  <span title={[who.dept, who.role].filter(Boolean).join(' · ')}
+                                    style={{ ...pill, color: '#3730a3', background: '#eef2ff', borderColor: '#c7d2fe', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                    {who.name}
+                                  </span>
+                                )}
+                                {teams.map(({ slug, meta }) => (
+                                  <span key={slug} style={{ ...pill, color: meta.accent, background: meta.light, borderColor: `${meta.accent}33` }}>{meta.name}</span>
+                                ))}
+                              </div>
+                            )
+                          })()}
+                          </div>
                           <span style={{ fontSize: 10, color: '#94a3b8', flexShrink: 0, transition: 'transform 0.15s', display: 'inline-block', transform: isExpanded ? 'rotate(180deg)' : 'none' }}>▼</span>
                         </div>
                         {canEdit && renamingBlock !== row.localId && (
@@ -1133,16 +1199,16 @@ function SubTabBar({ active, onChange }) {
     { id: 'design', label: 'Design Program' },
   ]
   return (
-    <div className="flex gap-1 border-b border-slate-200 mb-4">
+    <div className="inline-flex gap-1 p-1 mb-4 rounded-2xl bg-white/70 backdrop-blur border border-slate-200 shadow-sm">
       {tabs.map((t) => (
         <button
           key={t.id}
           type="button"
           onClick={() => onChange(t.id)}
-          className={`px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition ${
+          className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all ${
             active === t.id
-              ? 'border-indigo-600 text-indigo-700'
-              : 'border-transparent text-slate-500 hover:text-slate-700'
+              ? 'bg-gradient-to-r from-violet-500 to-fuchsia-500 text-white shadow-md shadow-violet-500/30'
+              : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
           }`}
         >
           {t.label}
