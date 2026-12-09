@@ -4,9 +4,25 @@
 // labels, "Rev. Benson K Sunny / Sr. Pastor ROLCC"); only the blanks are written.
 // Coordinates are PDF points from the bottom-left, measured off the template's
 // blank lines — adjust FIELDS if the template file is ever replaced.
+// Added on top of the artwork (Dec 2026, to match the official certificate): the
+// church registration number under the header, "CERTIFICATE NO:" in place of the
+// template's "REG. NO:" label, an optional Sr. Pastor signature, DD/MM/YYYY issue date.
+// Names are Official Names; internal PCS / database ids are never printed.
 // pdf-lib is loaded on demand (it's large) — see buildBaptismCertificatesPdf.
 
 const TEMPLATE_URL = encodeURI('/assets/templates/Certificate_1 (1).pdf')
+// Optional transparent PNG of Rev. Benson K Sunny's signature — drawn above his name
+// when the file exists (or pass `signature` on a certificate: a data URL / URL).
+const SIGNATURE_URL = '/assets/templates/sr_pastor_signature.png'
+
+/** The church's registration number, printed under the header. */
+export const CHURCH_REG_NO = 'REG. NO.: BK IV BNG - BMH 790/2018-2019'
+const HEADER_REG = { cx: 500, y: 1096, size: 12, tracking: 1 }
+// The template's "REG. NO:" label under the centre line → "CERTIFICATE NO:".
+const CERT_LABEL_BOX = { x: 440, y: 246, width: 110, height: 24 }
+const CERT_LABEL = { cx: 494.5, y: 254, size: 12.5, text: 'CERTIFICATE NO:' }
+// Signature area above "Rev. Benson K Sunny".
+const SIGNATURE_BOX = { cx: 229, y: 298, maxWidth: 170, maxHeight: 52 }
 
 // Each blank: centre x, baseline y, the line's usable width, preferred size.
 const FIELDS = {
@@ -43,7 +59,7 @@ const ddmmyyyy = (v) => {
   const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/)
   const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : (v instanceof Date ? v : null)
   if (!d || isNaN(d.getTime())) return ''
-  return `${String(d.getDate()).padStart(2, '0')} / ${String(d.getMonth() + 1).padStart(2, '0')} / ${d.getFullYear()}`
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`
 }
 const longDate = (v) => {
   const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/)
@@ -62,6 +78,20 @@ async function loadTemplate() {
   return templateBytes
 }
 
+let signatureBytes // undefined = not tried; null = no signature file
+async function loadBytes(src) {
+  if (src instanceof ArrayBuffer || src instanceof Uint8Array) return src
+  const res = await fetch(src)
+  if (!res.ok) return null
+  // The SPA rewrite answers a missing file with index.html — accept images only.
+  if (!/^image\//.test(res.headers.get('content-type') || 'image/')) return null
+  return res.arrayBuffer()
+}
+async function loadDefaultSignature() {
+  if (signatureBytes === undefined) signatureBytes = await loadBytes(SIGNATURE_URL).catch(() => null)
+  return signatureBytes
+}
+
 /**
  * One certificate's data. Blank values leave the printed line empty for handwriting.
  * `gender` ('Male' | 'Female') picks "Son of" / "Daughter of".
@@ -75,10 +105,30 @@ async function loadTemplate() {
 // of a 403), so no screen can bypass the check.
 export const EXTERNAL_BAPTISM_ERROR = 'Forbidden: Certificates can only be issued for ROLCC in-house baptisms'
 
-/** "River Of Life Christian Church" (any case/spacing), "ROLCC", "River of Life …". */
+/** "River Of Life Christian Church" (any case/spacing/punctuation), "ROLCC",
+ *  "River of Life Church", "… Bangalore / Bengaluru". */
 export function isRolccChurch(name) {
-  const n = String(name || '').trim().toLowerCase().replace(/\s+/g, ' ')
-  return !!n && (n === 'rolcc' || /^river of life( christian church)?(,? bangalore)?$/.test(n))
+  const n = String(name || '').trim().toLowerCase().replace(/[.,()]/g, ' ').replace(/\s+/g, ' ').trim()
+  return !!n && /^(rolcc|river of life( christian)?( church)?)( (bangalore|bengaluru))?$/.test(n)
+}
+
+export const IN_HOUSE_BAPTISM_LABEL = 'Baptised at River of Life Christian Church — certificate not required'
+
+/**
+ * Membership Stage 4, item 3: was this applicant baptised at our church? Then no
+ * baptism certificate / self-declaration is needed. True when the PCS profile records
+ * the baptism as ours (a completed Caring Events baptism — baptismEventId / batch —
+ * or Baptised with church ROLCC), or the membership application names ROLCC as the
+ * baptising church. `profile` = member profile (+ baptismEventId); `application` = the
+ * membership application (applicant answers, else the PCS pre-fill).
+ */
+export function inHouseBaptism({ profile = null, application = null } = {}) {
+  if (profile && baptismCertificateEligibility({
+    baptised: profile.baptised, baptismChurch: profile.baptismChurch || (isRolccChurch(profile.baptismPlace) ? profile.baptismPlace : ''),
+    baptismBatch: profile.baptismBatch, baptismEventId: profile.baptismEventId,
+  }).ok) return true
+  const church = application?.applicant?.baptismChurch || application?.prefill?.baptismChurch || ''
+  return isRolccChurch(church)
 }
 
 /**
@@ -109,6 +159,23 @@ export async function buildBaptismCertificatesPdf(certs) {
     bold: await out.embedFont(StandardFonts.HelveticaBold),
     label: await out.embedFont(StandardFonts.Helvetica),
   }
+  // Signature images, embedded once per source.
+  const sigCache = new Map()
+  const embedSignature = async (src) => {
+    if (!src) return null
+    if (sigCache.has(src)) return sigCache.get(src)
+    let img = null
+    try {
+      const bytes = typeof src === 'string' ? await loadBytes(src) : src
+      if (bytes) {
+        const head = new Uint8Array(bytes instanceof ArrayBuffer ? bytes : bytes.buffer, 0, 4)
+        img = head[0] === 0x89 && head[1] === 0x50 ? await out.embedPng(bytes) : await out.embedJpg(bytes)
+      }
+    } catch (e) { console.warn('Baptism certificate signature', e) }
+    sigCache.set(src, img)
+    return img
+  }
+  const defaultSig = await loadDefaultSignature()
 
   for (const c of certs) {
     const [page] = await out.copyPages(template, [0])
@@ -134,7 +201,30 @@ export async function buildBaptismCertificatesPdf(certs) {
     write('birthplace', c.birthplace)
     write('date', longDate(c.baptismDate))
     write('officiant', c.officiant)
-    write('regNo', c.regNo, NAVY)
+    // Church registration number under the header, letter-spaced like the header.
+    {
+      const { cx, y, size, tracking } = HEADER_REG
+      const chars = [...CHURCH_REG_NO]
+      const total = chars.reduce((w, ch) => w + fonts.bold.widthOfTextAtSize(ch, size), 0) + tracking * (chars.length - 1)
+      let x = cx - total / 2
+      for (const ch of chars) {
+        page.drawText(ch, { x, y, size, font: fonts.bold, color: NAVY })
+        x += fonts.bold.widthOfTextAtSize(ch, size) + tracking
+      }
+    }
+    // "CERTIFICATE NO:" under the centre line, in the template's label style.
+    page.drawRectangle({ ...CERT_LABEL_BOX, color: rgb(1, 1, 1) })
+    {
+      const w = fonts.label.widthOfTextAtSize(CERT_LABEL.text, CERT_LABEL.size)
+      page.drawText(CERT_LABEL.text, { x: CERT_LABEL.cx - w / 2, y: CERT_LABEL.y, size: CERT_LABEL.size, font: fonts.label, color: LABEL })
+    }
+    write('regNo', c.certificateNo || c.regNo, NAVY)
+    // Sr. Pastor's signature above his printed name (when one is available).
+    const sig = await embedSignature(c.signature || null) || (defaultSig ? await embedSignature(defaultSig) : null)
+    if (sig) {
+      const s = Math.min(SIGNATURE_BOX.maxWidth / sig.width, SIGNATURE_BOX.maxHeight / sig.height)
+      page.drawImage(sig, { x: SIGNATURE_BOX.cx - (sig.width * s) / 2, y: SIGNATURE_BOX.y, width: sig.width * s, height: sig.height * s })
+    }
     page.drawRectangle({ ...ISSUE_PLACEHOLDER_BOX, color: rgb(1, 1, 1) })
     write('issue', ddmmyyyy(c.issueDate || new Date()) || ddmmyyyy(new Date()), NAVY)
   }
@@ -170,6 +260,25 @@ export async function printBaptismCertificates(certs) {
     setTimeout(() => { frame.remove(); URL.revokeObjectURL(url) }, 60000)
   }
   document.body.appendChild(frame)
+}
+
+/** Preview: the filled PDF as an object URL (revoke it when the preview closes). */
+export async function baptismCertificatesUrl(certs) {
+  const bytes = await buildBaptismCertificatesPdf(certs)
+  return URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))
+}
+
+// Phones / tablets can't print a PDF from a hidden frame — they get the file instead.
+const isTouchDevice = () => typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches
+
+/**
+ * One click "Print / Download PDF": the print dialog on a computer (its "Save as PDF"
+ * gives the file; a PDF prints without browser headers or app chrome, A4 portrait),
+ * a direct PDF download on a phone or tablet.
+ */
+export async function printOrDownloadBaptismCertificates(certs, filename) {
+  if (isTouchDevice()) return downloadBaptismCertificates(certs, filename)
+  return printBaptismCertificates(certs)
 }
 
 /** "BAP-2026-B3 / #05" from a batch code + serial number. */

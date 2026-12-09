@@ -14,7 +14,7 @@ import {
   deleteCellReportFull,
 } from '../services/firestore'
 import { isCellLeaderInPositions } from '../utils/cellReportPermissions'
-import { CELL_REPORT_SUBMIT_STAMP_SINCE } from '../utils/cellWeek'
+import { isRealCellReportSubmission, buildCellWeekReportMap, computeMeetingDateISO, cellReportHasContent } from '../utils/cellWeek'
 import { getDepartmentRole } from '../utils/access'
 import { formatDisplayDate, formatDMYTime, computeDurationMinutes, formatMeetingTimeRange, formatTime12h, addMinutesToTime } from '../utils/date'
 import { AnimatePresence, motion } from 'framer-motion'
@@ -115,14 +115,9 @@ function getInitials(name) {
 // Same rule as isRealCellReportSubmission: from CELL_REPORT_SUBMIT_STAMP_SINCE on, only
 // a formal save (submittedAt) counts — attendance taps alone are a draft. Archives
 // written before the archive job copied submittedAt (no such key) keep the content rule.
+// One rule with the Hub's Cell Report Status (utils/cellWeek isRealCellReportSubmission).
 function isRealSubmission(row) {
-  if (row.submittedAt || row.meetingFinalizedAt) return true
-  const stampKnown = !row._archived || 'submittedAt' in row
-  if (stampKnown && String(row.meetingDateISO || '').slice(0, 10) >= CELL_REPORT_SUBMIT_STAMP_SINCE) return false
-  return (
-    (Number(row.totalAttendance) || 0) > 0 ||
-    (effectiveDurationMinutes(row) || 0) > 0
-  )
+  return isRealCellReportSubmission(row)
 }
 
 // "Submitted" must mean the same thing everywhere a report can end up: real recorded
@@ -132,11 +127,21 @@ function isRealSubmission(row) {
 // the Attendance tab where they actually finish the report. That mismatch is exactly
 // why fully completed reports (real attendance, real duration) sat stuck on the amber
 // "In Progress" badge: the data was there, the unrelated Timer flag just wasn't.
-function reportStatus(row) {
+function reportStatus(row, currentWeekKey, todayISO) {
   if (isRealSubmission(row)) {
     return { label: 'Submitted', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' }
   }
-  if (row._archived) {
+  // A cell with no report this week (placeholder card) whose meeting hasn't come yet.
+  if (row._placeholder && row.meetingDateISO >= todayISO) {
+    return { label: 'Upcoming', cls: 'bg-slate-50 text-slate-500 border-slate-200' }
+  }
+  // Attendance was recorded but the leader never pressed Save — show the data as a
+  // draft (Edit → Save submits it) rather than as an empty "Not Submitted".
+  if (!row._placeholder && cellReportHasContent(row)) {
+    return { label: 'Draft · Not Saved', cls: 'bg-amber-50 text-amber-700 border-amber-200' }
+  }
+  // Archived, a placeholder, or a blank draft left in a week that has ended.
+  if (row._archived || row._placeholder || (currentWeekKey && weekStartKey(row.meetingDateISO) < currentWeekKey)) {
     return { label: 'Not Submitted', cls: 'bg-red-50 text-red-700 border-red-200' }
   }
   return { label: 'In Progress', cls: 'bg-amber-50 text-amber-700 border-amber-200' }
@@ -305,6 +310,11 @@ export default function CellHistory({ embedded = false }) {
   const [loading, setLoading]         = useState(true)
   const [history, setHistory]         = useState([])
   const [expandedId, setExpandedId]   = useState(null)
+  // Clickable chips: per-week Submitted / Pending filter and attendance sort, and a
+  // cell filter from the Top Performing Cell card.
+  const [weekFilter, setWeekFilter]   = useState({}) // weekKey → 'submitted' | 'pending'
+  const [weekSort, setWeekSort]       = useState({}) // weekKey → true (by attendance)
+  const [cellFilter, setCellFilter]   = useState(null) // { id, name }
 
   const isDirector = useMemo(() => {
     if (!userProfile) return false
@@ -427,8 +437,9 @@ export default function CellHistory({ embedded = false }) {
 
         if (isDirector) {
           ;[historyList, liveList] = await Promise.all([
-            getCellReportHistory({ limitCount: 200 }),
-            getLatestCellReports(50),
+            // Same depth as the Hub's Cell Report Status (10+ weeks for every cell).
+            getCellReportHistory({ limitCount: 400 }),
+            getLatestCellReports(1000),
           ])
         } else {
           if (!linkedCellId) { if (alive) { setHistory([]); setLoading(false) } return }
@@ -438,10 +449,9 @@ export default function CellHistory({ embedded = false }) {
           ])
         }
 
-        // Dates already covered by the archived history — skip those from live list
-        const archivedKeys = new Set(
-          historyList.map((h) => `${h.cellId}_${String(h.meetingDateISO || '').slice(0, 10)}`)
-        )
+        // Live and archived copies of one week are merged per cell below
+        // (buildCellWeekReportMap) — the live doc wins when it holds the submission.
+        const recentISO = formatDateFns(new Date(Date.now() - 14 * 86400000), 'yyyy-MM-dd')
 
         // Live (not-yet-archived) reports have no top-level duration field of their
         // own — the segment timer writes straight to cell_midweek_sessions and only
@@ -451,10 +461,7 @@ export default function CellHistory({ embedded = false }) {
         // of defaulting to null (which the Segment Timings card previously read as 0 min).
         const liveHistory = await Promise.all(
           liveList
-            .filter((r) => {
-              const date = String(r.reportDate || '').slice(0, 10)
-              return date && !archivedKeys.has(`${r.cellId}_${date}`)
-            })
+            .filter((r) => String(r.reportDate || '').slice(0, 10))
             .map(async (r) => {
               const dateStr = String(r.reportDate || '').slice(0, 10)
               let meetingDurationMinutes = null
@@ -462,7 +469,8 @@ export default function CellHistory({ embedded = false }) {
               // extra segment-summing fetch entirely.
               if (r.startTime && r.endTime) {
                 meetingDurationMinutes = computeDurationMinutes(r.startTime, r.endTime)
-              } else if (r.cellId && dateStr) {
+              } else if (r.cellId && dateStr >= recentISO) {
+                // Only recent weeks — older ones take the duration from their archive copy.
                 try {
                   const session = await getMidweekSessionData(r.cellId, dateStr)
                   if (session?.segmentTimings) meetingDurationMinutes = sumSegmentMinutes(session.segmentTimings)
@@ -508,17 +516,23 @@ export default function CellHistory({ embedded = false }) {
     return () => { alive = false }
   }, [userProfile, isDirector, linkedCellId, cellGroupsLoaded])
 
-  // Sort newest first
+  // One report per cell per Sun–Sat week (the Hub's rule), newest first.
+  const weekReportMap = useMemo(() => buildCellWeekReportMap(history, cellGroups), [history, cellGroups])
   const sorted = useMemo(
-    () => [...history].sort((a, b) => (b.meetingDateISO || '').localeCompare(a.meetingDateISO || '')),
-    [history]
+    () => [...weekReportMap.values()].flatMap((byWeek) => [...byWeek.values()])
+      .sort((a, b) => (b.meetingDateISO || '').localeCompare(a.meetingDateISO || '')),
+    [weekReportMap]
   )
 
-  const currentWeekKey = useMemo(() => {
-    const now = new Date()
-    const todayISO = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-    return weekStartKey(todayISO)
-  }, [])
+  const todayISO = useMemo(() => formatDateFns(new Date(), 'yyyy-MM-dd'), [])
+  const currentWeekKey = useMemo(() => weekStartKey(todayISO), [todayISO])
+
+  // Cells that should have a card every week: all active cells (Director) or the
+  // leader's own cell.
+  const scheduledCells = useMemo(() => {
+    const active = cellGroups.filter((g) => g.status !== 'inactive')
+    return isDirector ? active : active.filter((g) => g.id === linkedCellId)
+  }, [cellGroups, isDirector, linkedCellId])
 
   // Active cell count — denominator for each week's "Cells Submitted" compliance badge
   const totalActiveCells = useMemo(
@@ -535,6 +549,27 @@ export default function CellHistory({ embedded = false }) {
       if (!key) return
       if (!map.has(key)) map.set(key, [])
       map.get(key).push(row)
+    })
+    // Every scheduled cell gets exactly one card per week: its report, else a
+    // "Not Submitted" / "Upcoming" card on its meeting day (cells created after
+    // the week are skipped).
+    const createdISO = (g) => {
+      const c = g.createdAt?.toDate ? g.createdAt.toDate() : g.createdAt ? new Date(g.createdAt) : null
+      return c && !isNaN(c.getTime()) ? formatDateFns(c, 'yyyy-MM-dd') : ''
+    }
+    map.forEach((rows, key) => {
+      const weekEnd = formatDateFns(new Date(new Date(`${key}T00:00:00`).getTime() + 6 * 86400000), 'yyyy-MM-dd')
+      const have = new Set(rows.map((r) => r.groupId || r.cellId))
+      scheduledCells.forEach((g) => {
+        if (have.has(g.id)) return
+        const created = createdISO(g)
+        if (created && created > weekEnd) return
+        rows.push({
+          id: `scheduled_${key}_${g.id}`, cellId: g.id, groupId: g.id, cellName: g.cellName || 'Unnamed',
+          meetingDateISO: computeMeetingDateISO(g.meetingDay, new Date(`${key}T00:00:00`)),
+          membersAttended: 0, visitors: 0, children: 0, totalAttendance: 0, _placeholder: true,
+        })
+      })
     })
     return [...map.entries()]
       .sort((a, b) => b[0].localeCompare(a[0]))
@@ -568,7 +603,7 @@ export default function CellHistory({ embedded = false }) {
           avgDurationMinutes,
         }
       })
-  }, [sorted, currentWeekKey, totalActiveCells])
+  }, [sorted, currentWeekKey, totalActiveCells, scheduledCells])
 
   // Per-month compliance, aggregated across that month's own weeks — drives the
   // MonthDivider's colour/bar so months read consistently even though each
@@ -606,9 +641,11 @@ export default function CellHistory({ embedded = false }) {
 
   // Summary stats across every loaded report
   const stats = useMemo(() => {
-    if (sorted.length === 0) return null
-    const totalReports = sorted.length
-    const totalAttendanceSum = sorted.reduce((s, r) => s + (Number(r.totalAttendance) || 0), 0)
+    // Submitted reports only — blank / unsaved drafts aren't "reports submitted".
+    const submittedRows = sorted.filter(isRealSubmission)
+    if (submittedRows.length === 0) return null
+    const totalReports = submittedRows.length
+    const totalAttendanceSum = submittedRows.reduce((s, r) => s + (Number(r.totalAttendance) || 0), 0)
     const avgAttendance = totalAttendanceSum / totalReports
 
     // "Top Performing Cell" only makes sense when comparing across multiple
@@ -618,24 +655,24 @@ export default function CellHistory({ embedded = false }) {
     let topCell = null
     if (isDirector) {
       const byCell = new Map()
-      sorted.forEach((r) => {
-        const key = r.cellId || r.cellName
+      submittedRows.forEach((r) => {
+        const key = r.groupId || r.cellId || r.cellName
         if (!key) return
-        if (!byCell.has(key)) byCell.set(key, { name: r.cellName || '—', sum: 0, count: 0 })
+        if (!byCell.has(key)) byCell.set(key, { id: key, name: r.cellName || '—', sum: 0, count: 0 })
         const entry = byCell.get(key)
         entry.sum += Number(r.totalAttendance) || 0
         entry.count += 1
       })
       byCell.forEach((c) => {
         const avg = c.sum / c.count
-        if (!topCell || avg > topCell.avg) topCell = { name: c.name, avg }
+        if (!topCell || avg > topCell.avg) topCell = { id: c.id, name: c.name, avg }
       })
     }
 
     let topWeek = null
     weekGroups.forEach((g) => {
       if (!topWeek || g.totalAttendance > topWeek.totalAttendance) {
-        topWeek = { label: g.label, totalAttendance: g.totalAttendance }
+        topWeek = { key: g.key, label: g.label, totalAttendance: g.totalAttendance }
       }
     })
 
@@ -656,12 +693,12 @@ export default function CellHistory({ embedded = false }) {
           <Fragment key={row.id}>
             <ReportCard
               row={row}
-              leaderName={cellLeaderById[row.cellId] || ''}
-              status={reportStatus(row)}
+              leaderName={cellLeaderById[row.groupId || row.cellId] || ''}
+              status={reportStatus(row, currentWeekKey, todayISO)}
               expanded={expanded}
-              onToggle={() => toggleExpand(row.id)}
-              canEdit={canEditRow(row)}
-              isDirector={isDirector}
+              onToggle={() => { if (!row._placeholder) toggleExpand(row.id) }}
+              canEdit={!row._placeholder && canEditRow(row)}
+              isDirector={isDirector && !row._placeholder}
               onEdit={() => { setIsNewEntry(false); setEditRow(row) }}
               onDelete={() => requestDelete(row)}
             />
@@ -690,16 +727,19 @@ export default function CellHistory({ embedded = false }) {
           icon="🏆"
           label="Top Performing Cell"
           value={stats.topCell?.name || '—'}
-          sub={stats.topCell ? `${stats.topCell.avg.toFixed(1)} avg attendance` : ''}
+          sub={stats.topCell ? `${stats.topCell.avg.toFixed(1)} avg attendance · ${cellFilter?.id === stats.topCell.id ? 'tap to show all' : 'tap to show only this cell'}` : ''}
           accent={STAT_ACCENTS.emerald}
+          active={!!stats.topCell && cellFilter?.id === stats.topCell.id}
+          onClick={stats.topCell ? () => setCellFilter((f) => (f?.id === stats.topCell.id ? null : { id: stats.topCell.id, name: stats.topCell.name })) : undefined}
         />
       ) : (
         <StatCard
           icon="🏆"
           label="Best Week"
           value={stats.topWeek?.label || '—'}
-          sub={stats.topWeek ? `${stats.topWeek.totalAttendance} attended` : ''}
+          sub={stats.topWeek ? `${stats.topWeek.totalAttendance} attended · tap to go to the week` : ''}
           accent={STAT_ACCENTS.emerald}
+          onClick={stats.topWeek ? () => document.getElementById(`cell-week-${stats.topWeek.key}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) : undefined}
         />
       )}
       <StatCard
@@ -712,10 +752,29 @@ export default function CellHistory({ embedded = false }) {
     </div>
   )
 
+  const toggleWeekFilter = (key, kind) => setWeekFilter((m) => ({ ...m, [key]: m[key] === kind ? null : kind }))
+  // The cards a week shows after its chip filter, the cell filter and the sort.
+  const weekRows = (group) => {
+    const wf = weekFilter[group.key]
+    let rows = group.rows
+    if (cellFilter) rows = rows.filter((r) => (r.groupId || r.cellId || r.cellName) === cellFilter.id)
+    if (wf === 'submitted') rows = rows.filter(isRealSubmission)
+    if (wf === 'pending') rows = rows.filter((r) => !isRealSubmission(r))
+    if (weekSort[group.key]) rows = [...rows].sort((a, b) => (Number(b.totalAttendance) || 0) - (Number(a.totalAttendance) || 0))
+    return rows
+  }
+  const cellFilterBar = cellFilter && (
+    <div className="flex items-center gap-2 text-xs text-slate-600 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+      Showing only <b className="text-slate-800">{cellFilter.name}</b>
+      <button type="button" onClick={() => setCellFilter(null)} className="ml-auto font-semibold text-emerald-700 hover:underline cursor-pointer">Show all cells</button>
+    </div>
+  )
+
   const weeklyContent = (() => {
     let lastMonthKey = null
     return (
       <div className="space-y-6">
+        {cellFilterBar}
         {weekGroups.map((group) => {
           const weekPct = group.totalCells ? Math.round((group.cellsSubmitted / group.totalCells) * 100) : 0
           const weekTier = submissionTier(weekPct)
@@ -725,12 +784,13 @@ export default function CellHistory({ embedded = false }) {
           const showMonthDivider = group.monthKey !== lastMonthKey
           lastMonthKey = group.monthKey
           const monthStat = monthStats.get(group.monthKey)
+          const wf = weekFilter[group.key] || null
           return (
             <Fragment key={group.key}>
               {showMonthDivider && monthStat && (
                 <MonthDivider label={monthStat.label} pct={monthStat.pct} tier={monthStat.tier} />
               )}
-              <div className="space-y-3">
+              <div id={`cell-week-${group.key}`} className="space-y-3 scroll-mt-4">
                 <div className={`rounded-2xl px-4 py-3 flex flex-wrap items-center gap-2.5 ${bandClasses}`}>
                   <p className="text-sm font-black text-slate-800 uppercase tracking-wide whitespace-nowrap">
                     Week of {group.label}
@@ -742,22 +802,27 @@ export default function CellHistory({ embedded = false }) {
                   )}
 
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    {/* Submitted (green) · still pending (orange) — numbers only; tooltips name them. */}
-                    <span title={`${group.cellsSubmitted} submitted`} aria-label={`${group.cellsSubmitted} submitted`}
-                      className="min-w-[2.25rem] text-center text-lg font-black leading-none text-white bg-emerald-500 px-2.5 py-1.5 rounded-xl tabular-nums">
+                    {/* Submitted (green) · still pending (orange): tap to show only those
+                        cards in this week (tap again for all). Total Attendance sorts by attendance. */}
+                    <button type="button" onClick={() => toggleWeekFilter(group.key, 'submitted')} aria-pressed={wf === 'submitted'}
+                      title={wf === 'submitted' ? 'Show all cells' : `Show the ${group.cellsSubmitted} submitted`}
+                      className={`min-w-[2.25rem] text-center text-lg font-black leading-none text-white bg-emerald-500 hover:bg-emerald-600 px-2.5 py-1.5 rounded-xl tabular-nums cursor-pointer transition-all ${wf === 'submitted' ? 'ring-2 ring-offset-1 ring-emerald-600' : ''}`}>
                       {group.cellsSubmitted}
-                    </span>
+                    </button>
                     {group.totalCells - group.cellsSubmitted > 0 && (
-                      <span title={`${group.totalCells - group.cellsSubmitted} pending`} aria-label={`${group.totalCells - group.cellsSubmitted} pending`}
-                        className="min-w-[2.25rem] text-center text-lg font-black leading-none text-white bg-orange-500 px-2.5 py-1.5 rounded-xl tabular-nums">
+                      <button type="button" onClick={() => toggleWeekFilter(group.key, 'pending')} aria-pressed={wf === 'pending'}
+                        title={wf === 'pending' ? 'Show all cells' : `Show the ${group.totalCells - group.cellsSubmitted} not submitted`}
+                        className={`min-w-[2.25rem] text-center text-lg font-black leading-none text-white bg-orange-500 hover:bg-orange-600 px-2.5 py-1.5 rounded-xl tabular-nums cursor-pointer transition-all ${wf === 'pending' ? 'ring-2 ring-offset-1 ring-orange-600' : ''}`}>
                         {group.totalCells - group.cellsSubmitted}
-                      </span>
+                      </button>
                     )}
-                    <span className="text-[10px] font-bold text-slate-600 bg-white/80 border border-slate-200 px-2 py-1 rounded-full whitespace-nowrap">
-                      Total Attendance: {group.totalAttendance}
-                    </span>
+                    <button type="button" onClick={() => setWeekSort((m) => ({ ...m, [group.key]: !m[group.key] }))} aria-pressed={!!weekSort[group.key]}
+                      title={weekSort[group.key] ? 'Back to date order' : 'Sort this week by attendance'}
+                      className={`text-[10px] font-bold px-2 py-1 rounded-full whitespace-nowrap border cursor-pointer transition-colors ${weekSort[group.key] ? 'text-indigo-700 bg-indigo-50 border-indigo-300' : 'text-slate-600 bg-white/80 border-slate-200 hover:bg-white'}`}>
+                      Total Attendance: {group.totalAttendance}{weekSort[group.key] ? ' ↓' : ''}
+                    </button>
                     {group.avgDurationMinutes != null && (
-                      <span className="text-[10px] font-bold text-slate-600 bg-white/80 border border-slate-200 px-2 py-1 rounded-full whitespace-nowrap">
+                      <span className="text-[10px] font-bold text-slate-600 bg-white/80 border border-slate-200 px-2 py-1 rounded-full whitespace-nowrap cursor-default">
                         Avg Time: {formatDuration(Math.round(group.avgDurationMinutes))}
                       </span>
                     )}
@@ -779,7 +844,12 @@ export default function CellHistory({ embedded = false }) {
                     </button>
                   )}
                 </div>
-                {renderGrid(group.rows)}
+                {(() => {
+                  const shown = weekRows(group)
+                  return shown.length ? renderGrid(shown) : (
+                    <p className="text-xs text-slate-400 px-1">No {wf === 'submitted' ? 'submitted' : wf === 'pending' ? 'pending' : ''} cards{cellFilter ? ` for ${cellFilter.name}` : ''} this week.</p>
+                  )
+                })()}
               </div>
             </Fragment>
           )
@@ -975,9 +1045,12 @@ function DeleteReportModal({ row, deleting, error, onCancel, onConfirm }) {
 
 // ── Stat Card ──────────────────────────────────────────────────────────────────
 
-function StatCard({ icon, label, value, sub, accent }) {
+function StatCard({ icon, label, value, sub, accent, onClick, active = false }) {
+  // Interactive only when it has an action — then it's a real button with a pointer.
+  const Tag = onClick ? 'button' : 'div'
   return (
-    <div className={`relative overflow-hidden rounded-2xl p-4 border ${accent.border} ${accent.bg}`}>
+    <Tag {...(onClick ? { type: 'button', onClick, 'aria-pressed': active } : {})}
+      className={`relative overflow-hidden rounded-2xl p-4 border text-left w-full ${accent.border} ${accent.bg} ${onClick ? 'cursor-pointer hover:shadow-md transition-shadow' : ''} ${active ? 'ring-2 ring-emerald-400' : ''}`}>
       <div className={`absolute -top-6 -right-6 w-20 h-20 rounded-full opacity-30 blur-2xl ${accent.blob}`} />
       <div className="relative">
         <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-lg mb-3 ${accent.iconBg}`}>
@@ -987,7 +1060,7 @@ function StatCard({ icon, label, value, sub, accent }) {
         <p className={`text-2xl font-black mt-1 tracking-tight truncate ${accent.value}`} title={String(value)}>{value}</p>
         {sub && <p className="text-xs text-slate-400 mt-1">{sub}</p>}
       </div>
-    </div>
+    </Tag>
   )
 }
 
@@ -1020,11 +1093,13 @@ function ReportCard({ row, leaderName, status, expanded, onToggle, canEdit = fal
 
   return (
     <div
-      role="button"
-      tabIndex={0}
-      onClick={onToggle}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle() } }}
-      className={`group relative bg-white rounded-xl border shadow-sm p-3 cursor-pointer transition-all ${
+      {...(row._placeholder ? {} : {
+        role: 'button',
+        tabIndex: 0,
+        onClick: onToggle,
+        onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle() } },
+      })}
+      className={`group relative bg-white rounded-xl border shadow-sm p-3 transition-all ${row._placeholder ? 'cursor-default border-dashed' : 'cursor-pointer'} ${
         expanded ? 'border-indigo-300 shadow-indigo-100 ring-1 ring-indigo-100' : 'border-slate-200 hover:border-slate-300 hover:shadow-md'
       }`}
     >
@@ -1085,7 +1160,7 @@ function ReportCard({ row, leaderName, status, expanded, onToggle, canEdit = fal
           </span>
           <span className="text-[10px] text-slate-500 truncate">{leaderName || 'No leader linked'}</span>
         </div>
-        <svg className={`w-3.5 h-3.5 text-slate-300 flex-shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <svg className={`w-3.5 h-3.5 text-slate-300 flex-shrink-0 transition-transform ${expanded ? 'rotate-180' : ''} ${row._placeholder ? 'invisible' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
         </svg>
       </div>

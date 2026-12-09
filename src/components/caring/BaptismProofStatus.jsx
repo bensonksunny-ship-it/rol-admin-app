@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { subscribeBaptismDeclarationsForEntry, requestMembershipDeclaration } from '../../services/firestore'
 import { membershipWaterBaptism } from '../../constants/membershipForm'
+import { IN_HOUSE_BAPTISM_LABEL } from '../../utils/baptismCertificate'
 
 const fmt = (d) => {
   const dt = d ? new Date(d) : null
@@ -17,7 +18,7 @@ const fmt = (d) => {
  *    application is 'declaration_requested', so the pipeline shows Stage 3 again.
  * Declarations signed through the older separate link still show as received.
  */
-export default function BaptismProofStatus({ entry, application, requestedBy, canRequest, onDeclared }) {
+export default function BaptismProofStatus({ entry, application, requestedBy, canRequest, onDeclared, inHouse = false }) {
   const [legacyRequests, setLegacyRequests] = useState([])
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState(null) // { kind: 'ok' | 'error', text }
@@ -50,6 +51,15 @@ export default function BaptismProofStatus({ entry, application, requestedBy, ca
         : 'Could not send the request. Please try again.')
     } finally { setBusy(false) }
   }
+
+  // Baptised at our church: no certificate / self-declaration is asked for.
+  if (inHouse) return (
+    <div className="pl-7 pr-1 pb-2">
+      <span className="inline-flex text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+        ✓ {IN_HOUSE_BAPTISM_LABEL}
+      </span>
+    </div>
+  )
 
   return (
     <div className="pl-7 pr-1 pb-1 space-y-1.5">

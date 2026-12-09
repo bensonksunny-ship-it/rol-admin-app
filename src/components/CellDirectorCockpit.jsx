@@ -27,7 +27,7 @@ import {
   VISITOR_REQUIRED_MESSAGE,
   isCellMemberConflict,
 } from '../services/firestore'
-import { cellWeekStart, totalAttendanceFromCellReport, weekStartKey, isRealCellReportSubmission, pickCellWeekReport } from '../utils/cellWeek'
+import { cellWeekStart, totalAttendanceFromCellReport, buildCellWeekReportMap } from '../utils/cellWeek'
 import DirectorDashboardCellWidgets, { CellMemberGrowthChart } from './DirectorDashboard'
 import { findCellMatch, suggestCellFor } from '../utils/cellSuggestion'
 
@@ -305,17 +305,8 @@ export function CellDirectorCockpit({
   // in — not by guessing an "expected" date from the cell's configured
   // meetingDay. That guess silently misses (shows 0 attended) for any cell
   // with a missing/wrong meetingDay or one that met on an unusual day.
-  const reportsByCellWeek = useMemo(() => {
-    const m = new Map()
-    for (const r of weeklyReports) {
-      if (!r?.cellId || !r?.reportDate) continue
-      const wk = weekStartKey(String(r.reportDate).slice(0, 10))
-      if (!m.has(r.cellId)) m.set(r.cellId, new Map())
-      const prev = m.get(r.cellId).get(wk)
-      if (!prev || (!isRealCellReportSubmission(prev) && isRealCellReportSubmission(r))) m.get(r.cellId).set(wk, r)
-    }
-    return m
-  }, [weeklyReports])
+  // Same one-report-per-cell-per-week rule as the Hub status and the Reports tab.
+  const reportsByCellWeek = useMemo(() => buildCellWeekReportMap(weeklyReports, activeCells), [weeklyReports, activeCells])
 
   // Re-checked every minute (like DirectorDashboardCellWidgets) so a dashboard left
   // open, or an installed app resumed days later, moves on to the new week.
@@ -328,7 +319,7 @@ export function CellDirectorCockpit({
   const growthData = useMemo(
     () => cellMemberData.map(({ cellId, cellName, memberCount }) => {
       const cell = activeCells.find((c) => c.id === cellId)
-      const report = pickCellWeekReport(reportsByCellWeek, { id: cellId, cellId: cell?.cellId }, currentWeekKey)
+      const report = reportsByCellWeek.get(cell?.id || cellId)?.get(currentWeekKey) || null
       return { cellName, memberCount, attended: totalAttendanceFromCellReport(report) }
     }),
     [cellMemberData, activeCells, reportsByCellWeek, currentWeekKey]

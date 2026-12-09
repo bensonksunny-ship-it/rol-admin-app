@@ -12,11 +12,11 @@ import {
   Legend,
   ResponsiveContainer,
 } from 'recharts'
-import { format, subWeeks, parseISO } from 'date-fns'
-import { getCellGroups, subscribeLatestCellReports, createCellReportReminder } from '../services/firestore'
+import { format, subWeeks, parseISO, addDays } from 'date-fns'
+import { getCellGroups, subscribeLatestCellReports, getCellReportHistory, createCellReportReminder } from '../services/firestore'
 import { ROLES } from '../constants/roles'
 import { getDepartmentRole, isFounder as isFounderUser } from '../utils/access'
-import { cellWeekStart, computeMeetingDateISO, formatWeekRangeLabel, formatWeekDayRangeShort, monthSpanLabel, totalAttendanceFromCellReport, weekStartKey, isRealCellReportSubmission, pickCellWeekReport } from '../utils/cellWeek'
+import { cellWeekStart, computeMeetingDateISO, formatWeekRangeLabel, formatWeekDayRangeShort, monthSpanLabel, totalAttendanceFromCellReport, isRealCellReportSubmission, buildCellWeekReportMap, toLocalDateISO } from '../utils/cellWeek'
 
 const CELL_DEPARTMENT = 'Cell'
 const TREND_LINE_COLOR = '#6366f1'
@@ -48,29 +48,6 @@ export function canSeeCellDirectorDashboard(userProfile) {
   if (isFounderUser(userProfile) || userProfile?.role === ROLES.FOUNDER) return true
   if (getDepartmentRole(userProfile, CELL_DEPARTMENT) === 'DIRECTOR') return true
   return directorDepartments(userProfile).length > 0
-}
-
-/**
- * Buckets reports by cellId + the Sunday-anchored week the report's own date
- * falls in — not by a guessed "expected" date derived from the cell's configured
- * meetingDay. A cell with a missing/wrong meetingDay, or one that met on a
- * different day than usual, still gets counted here since we key off the report
- * it actually filed rather than where we expected it to land. This is the one
- * week-matching rule for every widget here (banner, status table, 10-week badges,
- * trend chart). When a week holds several docs, a real submission wins over a
- * blank auto-created one.
- */
-function buildReportsByCellWeek(reports) {
-  const m = new Map()
-  for (const r of reports || []) {
-    if (!r?.cellId || !r?.reportDate) continue
-    const wk = weekStartKey(String(r.reportDate).slice(0, 10))
-    if (!m.has(r.cellId)) m.set(r.cellId, new Map())
-    const byWeek = m.get(r.cellId)
-    const prev = byWeek.get(wk)
-    if (!prev || (!isRealCellReportSubmission(prev) && isRealCellReportSubmission(r))) byWeek.set(wk, r)
-  }
-  return m
 }
 
 export function AlertPanelCellReports({ missingCount, submittedCount, totalCount, onOpenDetails }) {
@@ -154,7 +131,7 @@ function MissingWeeksList({ weeks }) {
       {weeks.map((w) => (
         <li key={w.weekStart} className="px-3 py-2 text-xs text-slate-600 flex items-center gap-2">
           <span className="w-1.5 h-1.5 rounded-full bg-red-400 flex-shrink-0" />
-          Week of {format(parseISO(w.weekStart), 'dd/MM/yyyy')}
+          Week of {formatWeekRangeLabel(w.weekStart)}
         </li>
       ))}
     </ul>
@@ -166,6 +143,8 @@ export function MissingCellReportsTable({ rows, tenWeekByCellId = new Map(), loa
   const submitted = rows.filter((r) => r.submitted).length
   const missing   = rows.filter((r) => r.isDue && !dismissedIds.has(r.cellId)).length
   const dismissed = rows.filter((r) => r.isDue && dismissedIds.has(r.cellId)).length
+  // Meeting today / later this week — so the chips add up to the rows listed.
+  const upcoming  = rows.length - submitted - missing - dismissed
 
   return (
     <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
@@ -180,6 +159,12 @@ export function MissingCellReportsTable({ rows, tenWeekByCellId = new Map(), loa
               <span className="w-1.5 h-1.5 rounded-full bg-red-500 inline-block" />
               {missing} Missing
             </span>
+            {upcoming > 0 && (
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-full">
+                <span className="w-1.5 h-1.5 rounded-full bg-slate-300 inline-block" />
+                {upcoming} Upcoming
+              </span>
+            )}
             {dismissed > 0 && (
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-100 px-2.5 py-1 rounded-full">
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-400 inline-block" />
@@ -203,7 +188,7 @@ export function MissingCellReportsTable({ rows, tenWeekByCellId = new Map(), loa
                 <th className="px-5 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Cell</th>
                 <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Due Date</th>
                 <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Status</th>
-                <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Missing (10 Wks)</th>
+                <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">{trackedHeader(tenWeekByCellId)}</th>
                 <th className="px-4 py-3 w-44" />
               </tr>
             </thead>
@@ -232,7 +217,7 @@ export function MissingCellReportsTable({ rows, tenWeekByCellId = new Map(), loa
                             }`}
                           >
                             <span className="w-1.5 h-1.5 rounded-full bg-current inline-block opacity-70" />
-                            {tenWeekBadgeLabel(tw.missingCount)}
+                            {tenWeekBadgeLabel(tw.missingCount, tw.weeks.length)}
                           </button>
 
                           {isOpen && missingWeeks.length > 0 && (
@@ -319,7 +304,7 @@ export function MissingCellReportsTable({ rows, tenWeekByCellId = new Map(), loa
                       }`}
                     >
                       <span className="w-1.5 h-1.5 rounded-full bg-current inline-block opacity-70" />
-                      {tenWeekBadgeLabel(tw.missingCount)}
+                      {tenWeekBadgeLabel(tw.missingCount, tw.weeks.length)}
                     </button>
                     {isOpen && missingWeeks.length > 0 && (
                       <div className="mt-2 rounded-xl border border-slate-200 overflow-hidden">
@@ -382,10 +367,18 @@ function tenWeekBadgeStyle(missingCount) {
   return 'text-red-700 bg-red-50 border-red-200'
 }
 
-function tenWeekBadgeLabel(missingCount) {
-  if (missingCount === 0) return `${TEN_WEEK_COUNT}/${TEN_WEEK_COUNT} Submitted`
-  if (missingCount <= 2) return `${missingCount} Missing`
-  return `${missingCount}/${TEN_WEEK_COUNT} Missing — Action Required`
+// Counts come from the weeks actually tracked for that cell (a new cell has fewer).
+function tenWeekBadgeLabel(missingCount, tracked) {
+  if (!tracked) return 'New cell'
+  if (missingCount === 0) return `${tracked}/${tracked} Submitted`
+  if (missingCount <= 2) return `${missingCount} of ${tracked} Missing`
+  return `${missingCount}/${tracked} Missing — Action Required`
+}
+
+/** "Missing (Last 10 Wks)" — the widest window any listed cell is tracked over. */
+function trackedHeader(byCellId) {
+  const n = Math.max(0, ...[...byCellId.values()].map((r) => r.weeks.length))
+  return n ? `Missing (Last ${n} Wk${n === 1 ? '' : 's'})` : 'Missing Weeks'
 }
 
 export function CellWeeklyTrendsChart({ chartData }) {
@@ -442,6 +435,7 @@ export function CellWeeklyTrendsChart({ chartData }) {
 export function DirectorDashboardCellWidgets({ userProfile }) {
   const [cellGroups, setCellGroups] = useState([])
   const [latestReports, setLatestCellReports] = useState([])
+  const [historyReports, setHistoryReports] = useState([])
   const [loading, setLoading] = useState(true)
   const [scrollToTable, setScrollToTable] = useState(false)
   const [remindingIds, setRemindingIds] = useState(new Set())
@@ -483,6 +477,16 @@ export function DirectorDashboardCellWidgets({ userProfile }) {
     setLoading(false)
   }), [])
 
+  // The weekly archive (cell_report_history) too — the Reports tab reads both, so a
+  // week it shows as Submitted from the archive is Submitted here as well.
+  useEffect(() => {
+    let alive = true
+    getCellReportHistory({ limitCount: 400 })
+      .then((h) => { if (alive) setHistoryReports((h || []).map((r) => ({ ...r, _archived: true }))) })
+      .catch(() => { if (alive) setHistoryReports([]) })
+    return () => { alive = false }
+  }, [])
+
   const isFounder = isFounderUser(userProfile) || userProfile?.role === ROLES.FOUNDER
 
   const visibleGroups = useMemo(
@@ -490,7 +494,14 @@ export function DirectorDashboardCellWidgets({ userProfile }) {
     [cellGroups, userProfile]
   )
 
-  const reportsByCellWeek = useMemo(() => buildReportsByCellWeek(latestReports), [latestReports])
+  // One report per cell per Sun–Sat week — the same rule as the Reports tab
+  // (utils/cellWeek buildCellWeekReportMap), for the banner, status table,
+  // 10-week badges and trend chart alike.
+  const reportsByCellWeek = useMemo(
+    () => buildCellWeekReportMap([...historyReports, ...latestReports], cellGroups),
+    [historyReports, latestReports, cellGroups]
+  )
+  const reportFor = useCallback((cell, wk) => reportsByCellWeek.get(cell.id)?.get(wk) || null, [reportsByCellWeek])
 
   const rows = useMemo(() => {
     return visibleGroups.map((cell) => {
@@ -499,7 +510,7 @@ export function DirectorDashboardCellWidgets({ userProfile }) {
       // 10-week badges and the chart, so a cell that met on a different day than its
       // configured meetingDay isn't shown as not-submitted. Doc ID first, then the
       // logical cellId for legacy reports.
-      const hit = pickCellWeekReport(reportsByCellWeek, cell, weekKey)
+      const hit = reportFor(cell, weekKey)
       const submitted = isRealCellReportSubmission(hit)
       const isDue = !submitted && !!expectedDate && expectedDate < todayISO
       const isMeetingToday = !submitted && !!expectedDate && expectedDate === todayISO
@@ -513,7 +524,7 @@ export function DirectorDashboardCellWidgets({ userProfile }) {
         isMeetingToday,
       }
     })
-  }, [visibleGroups, reportsByCellWeek, weekStartDate, weekKey, todayISO])
+  }, [visibleGroups, reportFor, weekStartDate, weekKey, todayISO])
 
   const dismissAlert = useCallback((cellId) => {
     setDismissedIds((prev) => {
@@ -548,12 +559,12 @@ export function DirectorDashboardCellWidgets({ userProfile }) {
     return weeks.map((ws) => {
       const wk = format(ws, 'yyyy-MM-dd')
       const total = visibleGroups.reduce((sum, cell) => {
-        const r = pickCellWeekReport(reportsByCellWeek, cell, wk)
+        const r = reportFor(cell, wk)
         return sum + totalAttendanceFromCellReport(r)
       }, 0)
       return { weekLabel: formatWeekRangeLabel(ws), weekLabelShort: formatWeekDayRangeShort(ws), weekStart: wk, total }
     })
-  }, [reportsByCellWeek, visibleGroups, weekStartDate])
+  }, [reportFor, visibleGroups, weekStartDate])
 
   // Compliance over the last 10 *completed* weeks — deliberately excludes the
   // current in-progress week (which MissingCellReportsTable above already covers
@@ -562,11 +573,15 @@ export function DirectorDashboardCellWidgets({ userProfile }) {
   const tenWeekRows = useMemo(() => {
     const tenWeeks = Array.from({ length: TEN_WEEK_COUNT }, (_, i) => subWeeks(weekStartDate, TEN_WEEK_COUNT - i))
     return visibleGroups.map((cell) => {
-      const weeks = tenWeeks.map((ws) => {
-        const wk = format(ws, 'yyyy-MM-dd')
-        const hit = pickCellWeekReport(reportsByCellWeek, cell, wk)
-        return { weekStart: wk, submitted: isRealCellReportSubmission(hit) }
-      })
+      // Only weeks the cell existed for (a week ending before it was created isn't "missing").
+      const created = toLocalDateISO(cell.createdAt)
+      const weeks = tenWeeks
+        .filter((ws) => !created || format(addDays(ws, 6), 'yyyy-MM-dd') >= created)
+        .map((ws) => {
+          const wk = format(ws, 'yyyy-MM-dd')
+          const hit = reportFor(cell, wk)
+          return { weekStart: wk, submitted: isRealCellReportSubmission(hit) }
+        })
       return {
         cellId: cell.id,
         cellName: cell.cellName || 'Unnamed',
@@ -575,7 +590,7 @@ export function DirectorDashboardCellWidgets({ userProfile }) {
         missingCount: weeks.filter((w) => !w.submitted).length,
       }
     })
-  }, [visibleGroups, reportsByCellWeek, weekStartDate])
+  }, [visibleGroups, reportFor, weekStartDate])
 
   const tenWeekByCellId = useMemo(
     () => new Map(tenWeekRows.map((r) => [r.cellId, r])),

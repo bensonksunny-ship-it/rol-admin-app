@@ -7243,6 +7243,8 @@ export async function getMemberProfile(visitorId) {
     baptismBatch:     d.baptismBatch     || '',
     baptismSerialNo:  d.baptismSerialNo  || '',
     baptismOfficiant: d.baptismOfficiant || '',
+    // Set when that Caring Events baptism was marked Completed (an in-house baptism).
+    baptismEventId:   d.baptismEventId   || '',
     maritalStatus:    d.maritalStatus    || '',
     marriageDate:     d.marriageDate     || '',
     spouseName:       d.spouseName       || '',

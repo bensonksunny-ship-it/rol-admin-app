@@ -12,7 +12,8 @@ import {
 import { marriageSides, marriageFieldValue } from '../../constants/marriageForm'
 import { serialLabel } from '../../constants/caringEvents'
 import MarriageChangeReview from './MarriageChangeReview'
-import { openCaringEventCertificates } from '../../utils/caringEventCertificates'
+import MarriageCertificatePreview from './MarriageCertificatePreview'
+import { marriageCertificateData } from '../../utils/marriageCertificate'
 import { imageFileToDataUrl } from '../../utils/imageDataUrl'
 import { CHURCH_MEMBER_LABEL, CHURCH_MEMBERSHIP_IN_PROCESS_LABEL, NOT_CHURCH_MEMBER_LABEL, MEMBERSHIP_NOT_REQUIRED_LABEL } from '../../utils/membershipPipeline'
 
@@ -150,6 +151,7 @@ function StageWindow({ stage, stages, app, events, rights, by, facts, cellGroup,
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [msg, setMsg] = useState('')
+  const [certPreview, setCertPreview] = useState(false)
   const rec = stage.rec || {}
   const [form, setForm] = useState(() => ({ ...initialForm(stage.key, app, rec) }))
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }))
@@ -160,14 +162,17 @@ function StageWindow({ stage, stages, app, events, rights, by, facts, cellGroup,
   const turnBlock = marriageStageBlock(stage, stages, rights)
   const roleBlock = marriageRoleBlock(stage, rights)
   const canEdit = isCur && !turnBlock
+  // Stage 4 is not held behind earlier stages: Caring can verify documents any time.
+  const canVerify = stage.key === 'verification' && !stage.finished && !roleBlock && app?.status !== 'rejected'
   const undoKey = undoableMarriageStage(stages)
   const canUndo = undoKey === stage.key && !roleBlock
 
   useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose() }
+    // Escape closes the certificate preview first, not this window.
+    const onKey = (e) => { if (e.key === 'Escape' && !certPreview) onClose() }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [onClose, certPreview])
 
   const run = async (fn, done = '') => {
     setBusy(true); setError(''); setMsg('')
@@ -177,7 +182,7 @@ function StageWindow({ stage, stages, app, events, rights, by, facts, cellGroup,
     }
     setBusy(false)
   }
-  const save = (value, extra) => run(() => setMarriageStage(app.id, stage.key, value, by, extra))
+  const save = (value, extra, done = '') => run(() => setMarriageStage(app.id, stage.key, value, by, extra), done)
   const undo = () => {
     if (!window.confirm(`Undo “${stage.label}”?`)) return
     if (stage.key === 'pastoralApproval') run(() => recordMarriagePastoralApproval(app, null, by))
@@ -242,62 +247,87 @@ function StageWindow({ stage, stages, app, events, rights, by, facts, cellGroup,
           <MarriageChangeReview app={app} canDecide={!!rights.canCaring} by={by} />
         </div>
       )
-      case 'verification': return (
+      case 'verification': {
+        // Editable at any time (documents can be brought to the office before the form
+        // is submitted); PCS records pre-fill what is already known. Partner-only
+        // baptism proof is not asked when that person is not from our church.
+        const bScope = stages[0]?.baptismScope || {}
+        const mScope = marriageMembershipScope(app, events, facts)
+        const auto = verificationDefaults(stages, facts, mScope)
+        const vf = { ...auto, ...form }
+        const baptismNeeded = (side) => (side === 'partner' ? bScope.partner : bScope.applicant) !== false
+        const notOursLabel = (side) => side === 'partner' ? 'Not required (partner not from our church)' : 'Not required (not from our church)'
+        const missing = [
+          ...sides.flatMap((s) => [
+            !vf[`${s.side}IdType`] || !vf[`${s.side}IdOk`] ? `${s.label}'s Legal ID` : '',
+            baptismNeeded(s.side) && (!vf[`${s.side}Baptism`] || !vf[`${s.side}BaptismOk`]) ? `${s.label}'s baptism proof` : '',
+          ]),
+          !vf.membershipProof || !vf.membershipOk ? 'Membership' : '',
+        ].filter(Boolean)
+        const record = () => ({
+          ...pick(vf, VERIFY_KEYS),
+          ...Object.fromEntries(sides.filter((s) => !baptismNeeded(s.side)).map((s) => [`${s.side}Baptism`, notOursLabel(s.side)])),
+        })
+        return (
         <div className="space-y-3">
           {sides.map((s) => (
             <div key={s.side} className="rounded-xl border border-slate-200 p-3 space-y-2">
               <p className="text-xs font-extrabold uppercase tracking-wider text-slate-600">{s.label} — {s.name}</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <Field label="Legal ID">
-                  <select disabled={!canEdit} value={form[`${s.side}IdType`]} onChange={(e) => set(`${s.side}IdType`, e.target.value)} className={inp}>
+                  <select disabled={!canVerify} value={vf[`${s.side}IdType`]} onChange={(e) => set(`${s.side}IdType`, e.target.value)} className={inp}>
                     <option value="">Select…</option>{LEGAL_ID_TYPES.map((t) => <option key={t}>{t}</option>)}
                   </select>
                 </Field>
-                <Field label="Baptism proof">
-                  <select disabled={!canEdit} value={form[`${s.side}Baptism`]} onChange={(e) => set(`${s.side}Baptism`, e.target.value)} className={inp}>
-                    <option value="">Select…</option>
-                    {['Baptism Certificate', 'Baptism Declaration', 'PCS baptism record', ...(stages[0].state === 'waived' ? ['Baptism Waiver (Stage 1)'] : [])].map((t) => <option key={t}>{t}</option>)}
-                  </select>
-                </Field>
+                {baptismNeeded(s.side) ? (
+                  <Field label="Baptism proof">
+                    <select disabled={!canVerify} value={vf[`${s.side}Baptism`]} onChange={(e) => set(`${s.side}Baptism`, e.target.value)} className={inp}>
+                      <option value="">Select…</option>
+                      {[...new Set([IN_HOUSE_BAPTISM_PROOF, 'Baptism Certificate', 'Baptism Declaration', 'PCS baptism record', ...(stages[0].state === 'waived' ? ['Baptism Waiver (Stage 1)'] : []), ...(vf[`${s.side}Baptism`] ? [vf[`${s.side}Baptism`]] : [])])].map((t) => <option key={t}>{t}</option>)}
+                    </select>
+                  </Field>
+                ) : (
+                  <Field label="Baptism proof"><p className="min-h-[40px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-500">{notOursLabel(s.side)}</p></Field>
+                )}
               </div>
-              <label className="flex items-center gap-2 text-sm text-slate-700">
-                <input type="checkbox" disabled={!canEdit} checked={!!form[`${s.side}IdOk`]} onChange={(e) => set(`${s.side}IdOk`, e.target.checked)} className="w-4 h-4 accent-indigo-600" />
+              <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+                <input type="checkbox" disabled={!canVerify} checked={!!vf[`${s.side}IdOk`]} onChange={(e) => set(`${s.side}IdOk`, e.target.checked)} className="w-4 h-4 accent-indigo-600" />
                 Legal ID seen &amp; verified
               </label>
-              <label className="flex items-center gap-2 text-sm text-slate-700">
-                <input type="checkbox" disabled={!canEdit} checked={!!form[`${s.side}BaptismOk`]} onChange={(e) => set(`${s.side}BaptismOk`, e.target.checked)} className="w-4 h-4 accent-indigo-600" />
-                Baptism proof verified
-              </label>
+              {baptismNeeded(s.side) && (
+                <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+                  <input type="checkbox" disabled={!canVerify} checked={!!vf[`${s.side}BaptismOk`]} onChange={(e) => set(`${s.side}BaptismOk`, e.target.checked)} className="w-4 h-4 accent-indigo-600" />
+                  Baptism proof verified
+                  {auto[`${s.side}BaptismOk`] && form[`${s.side}BaptismOk`] === undefined && <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">From PCS</span>}
+                </label>
+              )}
             </div>
           ))}
           <div className="rounded-xl border border-slate-200 p-3 space-y-2">
             <p className="text-xs font-extrabold uppercase tracking-wider text-slate-600">Membership Verification</p>
             <Field label="Checked against">
-              <select disabled={!canEdit} value={form.membershipProof} onChange={(e) => set('membershipProof', e.target.value)} className={inp}>
-                <option value="">Select…</option>{[...new Set([CHURCH_MEMBER_LABEL, CHURCH_MEMBERSHIP_IN_PROCESS_LABEL, 'Membership card', 'Membership verified at Stage 2', ...(form.membershipProof ? [form.membershipProof] : [])])].map((t) => <option key={t}>{t}</option>)}
+              <select disabled={!canVerify} value={vf.membershipProof} onChange={(e) => set('membershipProof', e.target.value)} className={inp}>
+                <option value="">Select…</option>{[...new Set([CHURCH_MEMBER_LABEL, CHURCH_MEMBERSHIP_IN_PROCESS_LABEL, 'Membership card', 'Membership verified at Stage 2', ...(vf.membershipProof ? [vf.membershipProof] : [])])].map((t) => <option key={t}>{t}</option>)}
               </select>
             </Field>
-            <label className="flex items-center gap-2 text-sm text-slate-700">
-              <input type="checkbox" disabled={!canEdit} checked={!!form.membershipOk} onChange={(e) => set('membershipOk', e.target.checked)} className="w-4 h-4 accent-indigo-600" />
+            <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+              <input type="checkbox" disabled={!canVerify} checked={!!vf.membershipOk} onChange={(e) => set('membershipOk', e.target.checked)} className="w-4 h-4 accent-indigo-600" />
               Membership verified
+              {auto.membershipOk && form.membershipOk === undefined && <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">From PCS</span>}
             </label>
           </div>
           <Attachments app={app} sides={sides} />
-          {canEdit && (() => {
-            const missing = [
-              ...sides.flatMap((s) => [
-                !form[`${s.side}IdType`] || !form[`${s.side}IdOk`] ? `${s.label}'s Legal ID` : '',
-                !form[`${s.side}Baptism`] || !form[`${s.side}BaptismOk`] ? `${s.label}'s baptism proof` : '',
-              ]),
-              !form.membershipProof || !form.membershipOk ? 'Membership' : '',
-            ].filter(Boolean)
-            return <>
-              {missing.length > 0 && <p className="text-[11px] text-amber-700">Still to verify: {missing.join(', ')}</p>}
-              <button type="button" disabled={busy || missing.length > 0} onClick={() => save({ ...pick(form, VERIFY_KEYS) })} className={PRIMARY}>Mark Verified</button>
-            </>
-          })()}
+          {canVerify && <>
+            {missing.length > 0 && <p className="text-[11px] text-amber-700">Still to verify: {missing.join(', ')}</p>}
+            {!isCur && <p className="text-[11px] text-slate-500">Earlier stages are still open — you can verify the documents now; the pipeline moves on to Stage 5 once they are done.</p>}
+            <div className="flex flex-wrap gap-2">
+              <button type="button" disabled={busy} onClick={() => save({ ...record(), status: 'scheduled' }, undefined, 'Progress saved.')} className={SECONDARY}>Save progress</button>
+              <button type="button" disabled={busy || missing.length > 0} onClick={() => save(record())} className={PRIMARY}>Mark Verified</button>
+            </div>
+          </>}
         </div>
-      )
+        )
+      }
       case 'directorMeeting': return (
         <div className="space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -458,9 +488,11 @@ function StageWindow({ stage, stages, app, events, rights, by, facts, cellGroup,
             <Facts rows={[['Couple (Official Names)', sides.map((s) => s.name).filter(Boolean).join(' & ')],
               ['Solemnized', [fmt(ev?.date), ev?.venue].filter(Boolean).join(' · ') || '—'], ['Officiating pastor', ev?.officiant || '—'],
               ['Event / serial', [ev?.batchCode, row?.serialNo ? serialLabel(row.serialNo) : ''].filter(Boolean).join(' · ') || '—']]} />
-            <button type="button" disabled={!ev || !row} onClick={() => openCaringEventCertificates(ev, [row])} className={SECONDARY}>
-              Generate Marriage Certificate (print / PDF)
+            <button type="button" disabled={!ev} onClick={() => setCertPreview(true)} className={SECONDARY}>
+              Preview Certificate
             </button>
+            {!ev && <p className="text-[11px] text-slate-400">Add the couple to a Marriage event to fill the date, venue and minister.</p>}
+            {certPreview && <MarriageCertificatePreview certificates={marriageCertificateData(app, ev)} onClose={() => setCertPreview(false)} />}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <Field label="Certificate No."><input disabled={!canEdit} value={form.certificateNo} placeholder={certNo} onChange={(e) => set('certificateNo', e.target.value)} className={inp} /></Field>
               <Field label="Issue date"><input type="date" disabled={!canEdit} value={form.issuedAt} onChange={(e) => set('issuedAt', e.target.value)} className={inp} /></Field>
@@ -488,7 +520,7 @@ function StageWindow({ stage, stages, app, events, rights, by, facts, cellGroup,
         <div className="p-5 space-y-3">
           <p className="text-xs text-slate-500">{stage.detail}</p>
           {body}
-          {!isCur && !stage.finished && <p className="text-[11px] text-slate-400">{turnBlock}</p>}
+          {!isCur && !stage.finished && !canVerify && <p className="text-[11px] text-slate-400">{turnBlock}</p>}
           {isCur && turnBlock && <p className="text-[11px] text-slate-400">{turnBlock}</p>}
           {msg && <p className="text-xs font-semibold text-emerald-700">{msg}</p>}
           {error && <p className="text-xs font-semibold text-red-600">{error}</p>}
@@ -501,6 +533,28 @@ function StageWindow({ stage, stages, app, events, rights, by, facts, cellGroup,
 }
 
 const VERIFY_KEYS = ['applicantIdType', 'applicantIdOk', 'applicantBaptism', 'applicantBaptismOk', 'partnerIdType', 'partnerIdOk', 'partnerBaptism', 'partnerBaptismOk', 'membershipProof', 'membershipOk']
+const IN_HOUSE_BAPTISM_PROOF = 'Baptised at River of Life Christian Church (PCS)'
+
+/**
+ * Stage 4 pre-fill from what PCS already shows: baptism (ours → no certificate needed;
+ * elsewhere but recorded on PCS → PCS baptism record) and Church Membership (member or
+ * in process, for whoever Stage 2 requires). Staff can change any of it.
+ */
+function verificationDefaults(stages, facts = {}, mScope = {}) {
+  const d = {}
+  const baptism = (side, baptised, inHouse) => {
+    if (inHouse) { d[`${side}Baptism`] = IN_HOUSE_BAPTISM_PROOF; d[`${side}BaptismOk`] = true }
+    else if (baptised) { d[`${side}Baptism`] = 'PCS baptism record'; d[`${side}BaptismOk`] = true }
+  }
+  baptism('applicant', !!facts.baptised, !!facts.baptisedInHouse)
+  if (facts.partnerInPcs) baptism('partner', !!facts.partnerBaptised, !!facts.partnerBaptisedInHouse)
+  const want = [mScope.applicant && [facts.member, facts.membershipInProcess], mScope.partner && [facts.partnerInPcs && facts.partnerMember, facts.partnerInPcs && facts.partnerMembershipInProcess]].filter(Boolean)
+  const stage2 = stages.find((s) => s.key === 'membership')
+  if (want.length && want.every(([m]) => m)) { d.membershipProof = CHURCH_MEMBER_LABEL; d.membershipOk = true }
+  else if (want.length && want.every(([m, p]) => m || p)) { d.membershipProof = CHURCH_MEMBERSHIP_IN_PROCESS_LABEL; d.membershipOk = true }
+  else if (stage2?.rec?.status === 'completed') { d.membershipProof = 'Membership verified at Stage 2'; d.membershipOk = true }
+  return d
+}
 const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k] ?? '']))
 
 function initialForm(key, app, rec) {
@@ -508,7 +562,8 @@ function initialForm(key, app, rec) {
   switch (key) {
     case 'baptism': return { reason: rec.reason || '' }
     case 'membership': return { note: rec.note || '' }
-    case 'verification': return Object.fromEntries(VERIFY_KEYS.map((k) => [k, rec[k] ?? (k.endsWith('Ok') ? false : '')]))
+    // Only what was saved; blanks fall back to the PCS defaults (verificationDefaults).
+    case 'verification': return Object.fromEntries(VERIFY_KEYS.filter((k) => rec[k] !== undefined && rec[k] !== '').map((k) => [k, rec[k]]))
     case 'directorMeeting': return {
       date: rec.date || '', director: rec.director || '', notes: rec.notes || '',
       counsellorName: rec.counsellorName || ans('counsellorName') || '', counsellingCentre: rec.counsellingCentre || ans('counsellingCentre') || '',

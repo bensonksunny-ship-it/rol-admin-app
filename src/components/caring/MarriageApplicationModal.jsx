@@ -9,6 +9,7 @@ import {
   getMemberProfile, getDelightVisitorById, subscribeCaringEvents,
   subscribeBaptismApplicationsForEntry, subscribeMembershipApplicationsForEntry,
 } from '../../services/firestore'
+import { inHouseBaptism } from '../../utils/baptismCertificate'
 import { isBaptismInProcess, isChurchMember, isChurchMembershipInProcess, isMembershipApplicationInitiated } from '../../utils/membershipPipeline'
 import { openMarriageFormPrint, marriageDocumentLabel } from '../../utils/marriageFormPrint'
 import MarriagePipelineTracker from './MarriagePipelineTracker'
@@ -68,6 +69,7 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
       if (live) setPartnerLoaded({
         id: partnerPcsId, details: partnerPrefillFromPcs(partnerPcs, profile, visitor),
         baptised: String(profile?.baptised || '').toLowerCase() === 'yes' || !!(profile?.baptismDate || profile?.baptismChurch),
+        baptisedInHouse: inHouseBaptism({ profile }),
         // Church Membership status on the partner's PCS profile (Stage 2).
         membership: { membershipNumber: profile?.membershipNumber || '', membershipStatus: profile?.membershipStatus || '' },
       })
@@ -235,6 +237,9 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
     // Stored (never shown) so My Workspace can match the partner's Baptism Application.
     partnerPcsEntryId: partnerPcsId || '',
     partnerBaptised: partnerPcsId ? !!partnerLoaded.baptised : null,
+    // Baptised at our church (PCS) → Stage 4 pre-fills baptism proof, no certificate needed.
+    baptisedInHouse: !!facts.baptisedInHouse,
+    partnerBaptisedInHouse: partnerPcsId ? !!partnerLoaded.baptisedInHouse : null,
     // Church Membership (Stage 2) — a member, or the Church Membership in process.
     // Pipeline on PCS, "Membership – In Progress" on PCS, or an initiated / submitted
     // Membership Application all count as "Membership is in process".

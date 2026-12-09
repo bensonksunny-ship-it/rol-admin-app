@@ -7,6 +7,7 @@ import { findPcsCellMember } from '../../utils/pcsEngagement'
 import { auth } from '../../lib/firebase'
 import MembershipApplicationPreview from './MembershipApplicationPreview'
 import BaptismProofStatus from './BaptismProofStatus'
+import { inHouseBaptism } from '../../utils/baptismCertificate'
 import IdProofAttachment from './IdProofAttachment'
 import ConductInterviewModal from '../workspace/ConductInterviewModal'
 import { VERIFICATION_CHECKLIST, revisionItem, flaggedItemsText, membershipRevisionLink } from '../../constants/membershipRevision'
@@ -366,7 +367,21 @@ export default function MembershipStageModal({
   const photoUrl = application?.photoDataUrl || application?.attachments?.photoUrl || application?.photoUrl || ''
   const hasPhoto = typeof photoUrl === 'string' && /^(data:image\/|https?:\/\/)/.test(photoUrl)
   const photoReverify = resubmitted.includes('ITEM_5')
-  const isChecked = (key) => (key === 'photo' && checks.photo === undefined ? hasPhoto && !photoReverify : !!checks[key])
+  // Item 3: baptised at our church (PCS / Caring Events baptism, or ROLCC named on
+  // the application) → no certificate or self-declaration needed; it ticks itself
+  // like the photo (the office can still untick it).
+  const [baptismProfile, setBaptismProfile] = useState(undefined) // undefined = loading
+  useEffect(() => {
+    if (stage.key !== 'verification') return
+    let live = true
+    ;(entry.visitorId ? getMemberProfile(entry.visitorId).catch(() => null) : Promise.resolve(null))
+      .then((p) => { if (live) setBaptismProfile(p) })
+    return () => { live = false }
+  }, [stage.key, entry.visitorId])
+  const baptisedInHouse = baptismProfile !== undefined && inHouseBaptism({ profile: baptismProfile, application })
+  const isChecked = (key) => (key === 'photo' && checks.photo === undefined ? hasPhoto && !photoReverify
+    : key === 'baptismProof' && checks.baptismProof === undefined ? baptisedInHouse
+    : !!checks[key])
   const returnForRevision = async () => {
     if (!application?.id || !flaggedCodes.length) return
     if (!window.confirm(`Return the application to ${getMemberDisplayName(entry)} for revisions?\n\n${flaggedItemsText(flaggedCodes)}\n\nThe pipeline goes back to Stage 3 until they resubmit.`)) return
@@ -533,6 +548,7 @@ export default function MembershipStageModal({
                         application={application}
                         requestedBy={by}
                         canRequest={canCaring || canPastor || canFirstLady}
+                        inHouse={baptisedInHouse}
                         onDeclared={() => setChecks((s) => ({ ...s, baptismProof: true }))}
                       />
                     )}
@@ -544,6 +560,8 @@ export default function MembershipStageModal({
                 verifierUid: auth?.currentUser?.uid || '',
                 verifiedAt: new Date().toISOString(),
                 checklist: Object.fromEntries(VERIFICATION_CHECKLIST.map((c) => [c.key, true])),
+                // Item 3 passed without a certificate: baptised at ROLCC.
+                ...(baptisedInHouse ? { baptismInHouse: true } : {}),
                 deposit: Object.fromEntries(Object.entries(deposit).map(([k, v]) => [k, String(v || '').trim()])),
               })} className={btn}>
                 Mark Verification Complete

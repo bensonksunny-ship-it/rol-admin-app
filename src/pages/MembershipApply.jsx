@@ -25,6 +25,7 @@ import { AdditionalQuestionsSection, InlineQuestion } from '../components/applic
 import { missingCustomAnswers, customAnswersPayload, customAnswersMap, customAnswersFileChars } from '../constants/applicationFormQuestions'
 import { applyFieldLayout, sectionItems, questionsInSection, EXTRA_SECTION } from '../constants/applicationFormLayout'
 import useApplicationFormConfig from '../hooks/useApplicationFormConfig'
+import { isRolccChurch } from '../utils/baptismCertificate'
 
 const fmtDate = (d) => {
   if (!d) return ''
@@ -162,7 +163,10 @@ export default function MembershipApply() {
   const knownFields = allFields.filter((f) => locked(f.key))
   const missingRequired = askFields.filter((f) => f.required && !hasValue(answers[f.key]))
   const CERT_KEY = 'hasSubmittedPhysicalBaptismCertificate'
-  const docsAsked = MEMBERSHIP_DOCUMENTS.filter((d) => d.key !== CERT_KEY || hasCert === 'yes')
+  // Baptised at River of Life Christian Church (PCS or their answer): the church holds
+  // the record, so no certificate or self-declaration is asked for.
+  const inHouseBaptism = baptized === 'yes' && isRolccChurch(answers.baptismChurch || app?.prefill?.baptismChurch)
+  const docsAsked = MEMBERSHIP_DOCUMENTS.filter((d) => d.key !== CERT_KEY || (hasCert === 'yes' && !inHouseBaptism))
   const missingDocs = docsAsked.filter((d) => !handover[d.key])
   const addressMissing = addressProblems(address)
   const fullName = legalFullName(legal)
@@ -183,8 +187,8 @@ export default function MembershipApply() {
     if (!photo) return 'Please add a recent photograph.'
     if (!skipBaptism) {
       if (baptized !== 'yes') return 'Water baptism is required for church membership. Please speak to the church office about being baptised.'
-      if (!hasCert) return 'Please say whether you have a physical baptism certificate.'
-      if (hasCert === 'no' && !declared) return 'Please tick the Baptism Self-Declaration, since you do not have a certificate.'
+      if (!inHouseBaptism && !hasCert) return 'Please say whether you have a physical baptism certificate.'
+      if (!inHouseBaptism && hasCert === 'no' && !declared) return 'Please tick the Baptism Self-Declaration, since you do not have a certificate.'
     }
     if (missingDocs.length) return `Please confirm you have handed over: ${missingDocs.map((d) => d.label).join(', ')}`
     if (!signature) return 'Please sign, or upload a signature image.'
@@ -199,8 +203,10 @@ export default function MembershipApply() {
     const addr = addressPayload(address)
     applicant.address = addr
     applicant.currentAddress = addr.fullFormattedAddress // one-line copy for staff view / print
-    for (const d of MEMBERSHIP_DOCUMENTS) applicant[d.key] = d.key === CERT_KEY ? hasCert === 'yes' : true
-    applicant.waterBaptism = keepBaptism && app?.applicant?.waterBaptism ? app.applicant.waterBaptism : {
+    for (const d of MEMBERSHIP_DOCUMENTS) applicant[d.key] = d.key === CERT_KEY ? hasCert === 'yes' && !inHouseBaptism : true
+    applicant.waterBaptism = keepBaptism && app?.applicant?.waterBaptism ? app.applicant.waterBaptism : inHouseBaptism ? {
+      isBaptized: true, inHouse: true, hasCertificate: false, selfDeclarationSigned: false, signedAt: '',
+    } : {
       isBaptized: true,
       hasCertificate: hasCert === 'yes',
       selfDeclarationSigned: hasCert === 'no' && declared,
@@ -453,7 +459,12 @@ export default function MembershipApply() {
               {baptized === 'no' && (
                 <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">Baptism is required for membership. Please speak to the church office.</p>
               )}
-              {baptized === 'yes' && (
+              {baptized === 'yes' && inHouseBaptism && (
+                <p className="text-sm font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+                  ✓ Baptised at River of Life Christian Church — no baptism certificate or declaration needed.
+                </p>
+              )}
+              {baptized === 'yes' && !inHouseBaptism && (
                 <fieldset>
                   <legend className="text-sm font-semibold text-slate-800 mb-2">Have a baptism certificate?</legend>
                   <div className="flex gap-2">
@@ -464,7 +475,7 @@ export default function MembershipApply() {
                   </div>
                 </fieldset>
               )}
-              {baptized === 'yes' && hasCert === 'no' && (
+              {baptized === 'yes' && !inHouseBaptism && hasCert === 'no' && (
                 <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-4 text-amber-950">
                   <label className="flex items-start gap-3 cursor-pointer">
                     <input type="checkbox" checked={declared} onChange={(e) => setDeclared(e.target.checked)} className="mt-1 w-5 h-5 accent-amber-700 flex-shrink-0" />

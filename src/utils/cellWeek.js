@@ -66,14 +66,119 @@ export const CELL_REPORT_SUBMIT_STAMP_SINCE = '2026-10-25'
 export function isRealCellReportSubmission(r) {
   if (!r) return false
   if (r.submittedAt || r.meetingFinalizedAt) return true
-  const date = String(r.reportDate || r.meetingDateISO || '').slice(0, 10)
-  if (!date || date >= CELL_REPORT_SUBMIT_STAMP_SINCE) return false
-  if (totalAttendanceFromCellReport(r) > 0) return true
+  const date = cellReportDateISO(r)
+  if (!date) return false
+  // Archived weekly rows (cell_report_history, `_archived`) written before the archive
+  // job copied submittedAt carry no such key — they keep the content rule.
+  const stampKnown = !r._archived || 'submittedAt' in r
+  if (stampKnown && date >= CELL_REPORT_SUBMIT_STAMP_SINCE) return false
+  if (totalAttendanceFromCellReport(r) > 0 || Number(r.totalAttendance) > 0) return true
   if (r.startTime && r.endTime) {
     const m = computeDurationMinutes(r.startTime, r.endTime)
     if (m != null && m > 0) return true
   }
-  return false
+  return Number(r.meetingDurationMinutes) > 0
+}
+
+/**
+ * Any stored date → local YYYY-MM-DD: "2026-12-02", "02/12/2026", a Firestore
+ * Timestamp, a Date, or an ISO time ("2026-12-01T18:30:00Z" → the local day,
+ * 2026-12-02 in IST — never the UTC day before).
+ */
+export function toLocalDateISO(v) {
+  if (!v) return ''
+  const d = typeof v?.toDate === 'function' ? v.toDate() : v instanceof Date ? v : null
+  if (d) return Number.isNaN(d.getTime()) ? '' : format(d, 'yyyy-MM-dd')
+  const s = String(v).trim()
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s
+  const m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/)
+  if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`
+  if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
+    // Date + time: a zone (Z / ±hh:mm) means an instant → its local day; otherwise the written day.
+    if (/(Z|[+-]\d{2}:?\d{2})$/.test(s)) { const t = new Date(s); return Number.isNaN(t.getTime()) ? s.slice(0, 10) : format(t, 'yyyy-MM-dd') }
+    return s.slice(0, 10)
+  }
+  return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : ''
+}
+
+/** The report holds recorded data (attendance or a meeting duration), submitted or not. */
+export function cellReportHasContent(r) {
+  if (!r) return false
+  if (totalAttendanceFromCellReport(r) > 0 || Number(r.totalAttendance) > 0) return true
+  if (r.startTime && r.endTime) {
+    const m = computeDurationMinutes(r.startTime, r.endTime)
+    if (m != null && m > 0) return true
+  }
+  return Number(r.meetingDurationMinutes) > 0
+}
+
+/** Meeting date (local YYYY-MM-DD) of a live cell_reports row or an archived history row. */
+export function cellReportDateISO(r) {
+  return toLocalDateISO(r?.reportDate) || toLocalDateISO(r?.meetingDateISO)
+}
+
+/** Cell names compared trimmed, case- and space-insensitive. */
+export const normCellName = (n) => String(n || '').trim().replace(/\s+/g, ' ').toLowerCase()
+
+/**
+ * The cell group a report belongs to: its doc id, else the legacy logical cellId,
+ * else the cell's name — so a report filed under an old id still lands on its cell.
+ * Returns the group's doc id, or '' when no active group matches.
+ */
+export function resolveReportCellGroupId(r, groups) {
+  const id = String(r?.cellId || '').trim()
+  const list = groups || []
+  const active = list.filter((g) => g.status !== 'inactive')
+  const byName = (n) => { const k = normCellName(n); return k ? active.find((g) => normCellName(g.cellName) === k) : null }
+  if (id) {
+    const hit = list.find((g) => g.id === id) || list.find((g) => g.cellId && String(g.cellId).trim() === id)
+    // A report filed under an old (since deactivated) copy of the cell belongs to the
+    // active cell of the same name, which is the one the Hub lists.
+    if (hit && hit.status === 'inactive') return (byName(hit.cellName) || byName(r?.cellName) || hit).id
+    if (hit) return hit.id
+  }
+  return byName(r?.cellName)?.id || ''
+}
+
+/**
+ * THE week-bucket rule for every Cell report view (Hub status, 10-week badges, trend
+ * chart, Reports tab): each report — live cell_reports and archived
+ * cell_report_history rows (mark those `_archived: true`) — goes to its cell group
+ * and the Sunday–Saturday week its own meeting date falls in; one report per cell
+ * per week. A real submission beats a draft / blank doc; between two of the same
+ * kind the live doc (fresher than the Saturday-night archive copy) wins, then the
+ * later meeting date. Reports matching no group are keyed by their own cellId / name.
+ * → Map<groupId, Map<weekKey, report>> (report gets `groupId`).
+ */
+export function buildCellWeekReportMap(reports, groups) {
+  const m = new Map()
+  // Submitted first; then any recorded content (attendance / duration) over a blank
+  // auto-created doc — a blank card must never hide a report that holds data; then
+  // the live doc over the archive copy; then the later date.
+  const rank = (r) => [isRealCellReportSubmission(r) ? 1 : 0, cellReportHasContent(r) ? 1 : 0, r._archived ? 0 : 1, cellReportDateISO(r)]
+  const better = (a, b) => {
+    const [x, y] = [rank(a), rank(b)]
+    for (let i = 0; i < x.length; i++) { if (x[i] !== y[i]) return x[i] > y[i] }
+    return false
+  }
+  for (const r of reports || []) {
+    const date = cellReportDateISO(r)
+    if (!date) continue
+    const groupId = resolveReportCellGroupId(r, groups) || String(r.cellId || '').trim() || `name:${normCellName(r.cellName)}`
+    const wk = weekStartKey(date)
+    if (!m.has(groupId)) m.set(groupId, new Map())
+    const byWeek = m.get(groupId)
+    const prev = byWeek.get(wk)
+    if (!prev) { byWeek.set(wk, { ...r, meetingDateISO: date, groupId }); continue }
+    if (better(r, prev)) {
+      // Keep what only the archive knows (segment duration, programme list).
+      const keep = prev._archived && !r._archived && cellReportDateISO(prev) === date
+        ? { meetingDurationMinutes: r.meetingDurationMinutes ?? prev.meetingDurationMinutes, programList: r.programList?.length ? r.programList : prev.programList }
+        : {}
+      byWeek.set(wk, { ...r, ...keep, meetingDateISO: date, groupId })
+    }
+  }
+  return m
 }
 
 /**

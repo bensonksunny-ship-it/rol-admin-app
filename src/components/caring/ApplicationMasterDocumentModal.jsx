@@ -180,6 +180,7 @@ export default function ApplicationMasterDocumentModal({ entry, application, cel
                   return (
                     <li key={k} className={ok ? 'text-emerald-800 font-medium' : 'text-slate-500'}>
                       {ok ? '✔' : '○'} {label}{k === 'securityDeposit' ? ` (${amountText})` : ''}
+                      {k === 'baptismProof' && (ver?.baptismInHouse || wb.inHouse) && <span className="font-normal"> (baptised at ROLCC, not required)</span>}
                     </li>
                   )
                 })}

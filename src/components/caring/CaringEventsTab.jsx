@@ -10,13 +10,16 @@ import {
   getMemberProfile, subscribeDelightVisitors, updateCaringEventParticipants, subscribeApplicationsByStatus,
 } from '../../services/firestore'
 import { renameEventParticipants, liveNameLookup } from '../../utils/caringEventNames'
-import { downloadBaptismCertificates, printBaptismCertificates, baptismRegNo, parentsLine } from '../../utils/baptismCertificate'
+import { printOrDownloadBaptismCertificates, baptismRegNo, parentsLine } from '../../utils/baptismCertificate'
+import BaptismCertificatePreview from './BaptismCertificatePreview'
 import { dedicationFieldValue } from '../../constants/dedicationForm'
 import {
   CARING_EVENT_TYPES, caringEventType, suggestBatchCode, serialLabel, participantTitle, CARING_EVENT_DEFAULT_VENUE,
   numberBaptismBatch, baptismSerialRenumbering, isCoupleEvent, CHURCH_ROLES, churchRoleOf, CHURCH_SIDES, churchSideOf,
 } from '../../constants/caringEvents'
 import { openCaringEventCertificates } from '../../utils/caringEventCertificates'
+import { marriageCertificatesForEvent } from '../../utils/marriageCertificate'
+import MarriageCertificatePreview from './MarriageCertificatePreview'
 import { linkEventParticipants } from '../../utils/marriageCouple'
 import { formatShortDate } from '../../utils/date'
 import DateInput from '../DateInput'
@@ -534,6 +537,8 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
   const [dedicationApps, setDedicationApps] = useState([])
   const [revealedNames, setRevealedNames] = useState({}) // participant key → name (this viewer only)
   const [certBusy, setCertBusy] = useState('') // event id or participant key being generated
+  const [certPreview, setCertPreview] = useState(null) // { certs, filename } — Preview Certificate
+  const [marriageCerts, setMarriageCerts] = useState(null) // Certificate Of Marriage pages for one event
   // Application Form Progression on each expanded event card (live).
   const navigate = useNavigate()
   const [eventApps, setEventApps] = useState({ baptism: [], dedication: [], marriage: [] })
@@ -572,8 +577,9 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
     setCertBusy(busyKey)
     try {
       const certs = await baptismCerts(ev, list)
-      if (action === 'print') await printBaptismCertificates(certs)
-      else await downloadBaptismCertificates(certs, list.length > 1 ? `${ev.batchCode || 'Baptism'}_Baptism_Certificates.pdf` : undefined)
+      const filename = list.length > 1 ? `${ev.batchCode || 'Baptism'}_Baptism_Certificates.pdf` : undefined
+      if (action === 'preview') setCertPreview({ certs, filename })
+      else await printOrDownloadBaptismCertificates(certs, filename)
     } catch (e) {
       console.error('Baptism certificates', e)
       alert('Could not create the certificate. Please try again.')
@@ -869,11 +875,11 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
                     </td>
                     {ev.type === 'baptism' && (
                       <td className="py-2 pl-3 whitespace-nowrap">
-                        <button type="button" disabled={!!certBusy} onClick={() => runCerts(p.key, ev, [p], 'download')}
-                          className="text-xs font-bold text-[#1e3a5f] hover:underline disabled:opacity-50">{certBusy === p.key ? '…' : 'Download PDF'}</button>
+                        <button type="button" disabled={!!certBusy} onClick={() => runCerts(p.key, ev, [p], 'preview')}
+                          className="text-xs font-bold text-[#1e3a5f] hover:underline disabled:opacity-50">{certBusy === p.key ? '…' : 'Preview Certificate'}</button>
                         <span className="text-slate-300 mx-1.5">|</span>
                         <button type="button" disabled={!!certBusy} onClick={() => runCerts(p.key, ev, [p], 'print')}
-                          className="text-xs font-bold text-[#1e3a5f] hover:underline disabled:opacity-50">Print</button>
+                          className="text-xs font-bold text-[#1e3a5f] hover:underline disabled:opacity-50">Print / Download PDF</button>
                       </td>
                     )}
                   </tr>
@@ -890,20 +896,32 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
             {ev.type === 'baptism' && (ev.participants || []).length > 0 ? (
               <>
                 {/* Official Certificate of Baptism template — one page per participant */}
-                <button type="button" disabled={!!certBusy} onClick={() => runCerts(ev.id, ev, ev.participants, 'download')}
+                <button type="button" disabled={!!certBusy} onClick={() => runCerts(ev.id, ev, ev.participants, 'preview')}
                   className="px-2.5 py-1 text-xs rounded-lg font-bold bg-[#1e3a5f] text-white hover:bg-[#16304f] disabled:opacity-60">
-                  {certBusy === ev.id ? 'Preparing…' : 'Download Baptism Certificates (PDF)'}
+                  {certBusy === ev.id ? 'Preparing…' : 'Preview Certificates'}
                 </button>
                 <button type="button" disabled={!!certBusy} onClick={() => runCerts(ev.id, ev, ev.participants, 'print')}
                   className="px-2.5 py-1 text-xs rounded-lg font-bold border border-[#1e3a5f] text-[#1e3a5f] hover:bg-slate-50 disabled:opacity-60">
-                  Print Certificates
+                  Print / Download PDF
                 </button>
               </>
             ) : churchRoleOf(ev) === 'participating' ? (
               <span className="text-xs text-slate-500">Officiated elsewhere: no church certificate.</span>
             ) : (
-              <button type="button" onClick={() => openCaringEventCertificates(ev, withOfficialNames(ev.participants))} className="px-2.5 py-1 text-xs rounded-lg font-bold bg-[#92400e] text-white hover:bg-[#7c3510]">
-                Print Event Certificates
+              <button type="button" onClick={() => {
+                if (ev.type !== 'marriage') { openCaringEventCertificates(ev, withOfficialNames(ev.participants)); return }
+                // Certificate Of Marriage: fathers' names and bride / groom come from each couple's application.
+                const apps = eventApps.marriage || []
+                const appsById = Object.fromEntries(apps.map((a) => [a.id, a]))
+                const rows = withOfficialNames(ev.participants).map((p) => {
+                  if (p.applicationId && appsById[p.applicationId]) return p
+                  const found = apps.find((a) => a.linkedEventId === ev.id && a.pcsEntryId && (a.pcsEntryId === p.pcsEntryId || a.pcsEntryId === p.spouse?.pcsEntryId))
+                  return found ? { ...p, applicationId: found.id } : p
+                })
+                const certs = marriageCertificatesForEvent(ev, rows, appsById)
+                if (certs.length) setMarriageCerts(certs)
+              }} className="px-2.5 py-1 text-xs rounded-lg font-bold bg-[#92400e] text-white hover:bg-[#7c3510]">
+                {ev.type === 'marriage' ? 'Preview Certificate' : 'Print Event Certificates'}
               </button>
             )}
             {canEdit && (
@@ -1072,6 +1090,10 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
           onClose={() => setEditing(null)}
         />
       )}
+      {certPreview && (
+        <BaptismCertificatePreview certs={certPreview.certs} filename={certPreview.filename} onClose={() => setCertPreview(null)} />
+      )}
+      {marriageCerts && <MarriageCertificatePreview certificates={marriageCerts} onClose={() => setMarriageCerts(null)} />}
     </div>
   )
 }

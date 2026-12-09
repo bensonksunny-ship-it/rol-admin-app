@@ -76,7 +76,8 @@ import { findMarriageEventFor, coupleForApplication, personPrefillFromPcs } from
 import { Pencil, Download, CheckCircle2, Trash2, ChevronLeft, ChevronDown } from 'lucide-react'
 import { downloadPastoralClosureLetter } from '../../utils/pastoralClosureLetter'
 import DeaconOfficeCard from './DeaconOfficeCard'
-import { baptismCertificateEligibility, parentsLine, baptismRegNo, downloadBaptismCertificates, printBaptismCertificates } from '../../utils/baptismCertificate'
+import { baptismCertificateEligibility, inHouseBaptism, parentsLine, baptismRegNo, printOrDownloadBaptismCertificates } from '../../utils/baptismCertificate'
+import BaptismCertificatePreview from './BaptismCertificatePreview'
 import BaptismEntryProgress from './BaptismEntryProgress'
 import { MarriageInProcessCard, BaptismInProcessCard, MembershipInProcessCard } from './InProcessApplications'
 import { hasMembershipPipeline, resolveMembershipStages, isMembershipWithheld, membershipHoldRights, isBaptismInProcess, BAPTISM_IN_PROCESS_LABEL, baptismOnRecord, isChurchMember, isChurchMembershipInProcess } from '../../utils/membershipPipeline'
@@ -224,6 +225,8 @@ export default function PcsTab({
   const caringEvents = useCaringEvents()
   const [pcsClosureLetterBusy, setPcsClosureLetterBusy] = useState(false)
   const [pcsCertBusy, setPcsCertBusy] = useState(false)
+  // Certificate of Baptism preview (the filled official template).
+  const [pcsCertPreview, setPcsCertPreview] = useState(null)
   // Spiritual → green "Baptised" badge: the PCS entry id whose baptism details are open.
   const [pcsBaptismOpenId, setPcsBaptismOpenId] = useState(null)
   const [pcsAppViewing, setPcsAppViewing] = useState(null) // { type, app }
@@ -1450,6 +1453,9 @@ export default function PcsTab({
               />
             )
           })()}
+          {pcsCertPreview?.entryId === entry.id && (
+            <BaptismCertificatePreview certs={pcsCertPreview.certs} onClose={() => setPcsCertPreview(null)} />
+          )}
           {pcsMarriageOpenFor === entry.id && hasActiveCellGroup && marriageCouple && (() => {
             // Pre-fill the applicant from PCS; the partner and wedding details are asked.
             // Application fields use the Official Name (Display Name only when blank).
@@ -1460,7 +1466,10 @@ export default function PcsTab({
                 entry={entry}
                 officialName={officialName}
                 couple={marriageCouple}
-                facts={{ baptised: baptismRecorded, member: isChurchMember(entry, f), membershipInProcess: isChurchMembershipInProcess(entry, f) }}
+                facts={{ baptised: baptismRecorded,
+                  // Baptised at our church → Stage 4 needs no certificate (pre-filled).
+                  baptisedInHouse: !!baptismRecorded && (myBaptismEvents.some(ev => ev.status === 'completed') || inHouseBaptism({ profile: { ...f, baptismEventId: pcsExpandedProfile?.baptismEventId } })),
+                  member: isChurchMember(entry, f), membershipInProcess: isChurchMembershipInProcess(entry, f) }}
                 cellGroup={_cg ? { id: _cg.id, cellId: _cg.cellId || '', cellName: _cg.cellName || '', leader: _cg.leader || '', leaderPersonId: _cg.leaderPersonId || '' } : null}
                 userEmail={userProfile?.email || ''}
                 focusProgress={pcsMarriageTrack}
@@ -1784,13 +1793,13 @@ export default function PcsTab({
                               }
                               return (
                                 <div className="pt-1 flex gap-2">
-                                  <button type="button" disabled={pcsCertBusy} onClick={() => run(downloadBaptismCertificates)}
+                                  <button type="button" disabled={pcsCertBusy} onClick={() => setPcsCertPreview({ entryId: entry.id, certs: cert() })}
                                     className="flex-1 min-h-[40px] rounded-xl bg-[#1e3a5f] text-white text-sm font-bold hover:bg-[#16304f] disabled:opacity-60">
-                                    {pcsCertBusy ? 'Preparing…' : 'Download Baptism Certificate'}
+                                    Preview Certificate
                                   </button>
-                                  <button type="button" disabled={pcsCertBusy} onClick={() => run(printBaptismCertificates)}
+                                  <button type="button" disabled={pcsCertBusy} onClick={() => run(printOrDownloadBaptismCertificates)}
                                     className="min-h-[40px] px-4 rounded-xl border-2 border-[#1e3a5f] text-[#1e3a5f] text-sm font-bold hover:bg-slate-50 disabled:opacity-60">
-                                    Print
+                                    {pcsCertBusy ? 'Preparing…' : 'Print / Download PDF'}
                                   </button>
                                 </div>
                               )
