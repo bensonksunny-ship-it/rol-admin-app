@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
-import { ClipboardList, Folder, Home, Menu, Moon, Sun, UserCog, Users } from 'lucide-react'
+import { Building2, ClipboardList, Folder, Home, Menu, Moon, Sun, UserCog, Users } from 'lucide-react'
+import { subscribeBuildingSettings } from '../../services/firestore'
 import { useAuth } from '../../context/AuthContext'
 import RailTooltip from '../RailTooltip'
 import ProfileDrawer from '../ProfileDrawer'
@@ -114,6 +115,15 @@ export default function Sidebar({ notifications, onNotifAction, onDismissNotific
   const [drawerOpen, setDrawerOpen] = useState(false)
 
   useEffect(() => { setDrawerOpen(false) }, [pathname])
+
+  // Building Project link: Founder, or someone the Founder added to its access list.
+  // Non-members are denied the settings doc by the rules, which reads as null here.
+  const [buildingMember, setBuildingMember] = useState(false)
+  useEffect(() => {
+    if (!user?.uid || isFounder) return undefined
+    return subscribeBuildingSettings((s) => setBuildingMember(!!s && (s.memberUids || []).includes(user.uid)))
+  }, [user?.uid, isFounder])
+  const showBuilding = isFounder || buildingMember
 
   const [theme, setTheme] = useState(() => {
     const saved = typeof window !== 'undefined' ? window.localStorage.getItem('rol-theme') : null
@@ -345,6 +355,20 @@ export default function Sidebar({ notifications, onNotifAction, onDismissNotific
             </NavLink>
           )}
 
+          {showBuilding && (
+            <NavLink
+              to="/building-project"
+              title="Building Project"
+              aria-label="Building Project"
+              onClick={() => setDrawerOpen(false)}
+              className={({ isActive }) =>
+                `${mobileRailBtnClass} w-12 h-12 ${isActive ? navLinkActive : navLinkInactive}`
+              }
+            >
+              <Building2 size={22} strokeWidth={1.75} />
+            </NavLink>
+          )}
+
           <div className="flex-1" />
 
           <button
@@ -433,6 +457,22 @@ export default function Sidebar({ notifications, onNotifAction, onDismissNotific
 
       {isFounder && (
         <WorklistFlyout pathname={pathname} navLinkActive={navLinkActive} navLinkInactive={navLinkInactive} />
+      )}
+
+      {showBuilding && (
+        <RailTooltip label="Building Project">
+          <NavLink
+            to="/building-project"
+            aria-label="Building Project"
+            className={({ isActive }) =>
+              `relative w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0 transition-all ${
+                isActive ? navLinkActive : navLinkInactive
+              }`
+            }
+          >
+            <Building2 size={20} strokeWidth={1.75} />
+          </NavLink>
+        </RailTooltip>
       )}
 
       <div className="flex-1" />

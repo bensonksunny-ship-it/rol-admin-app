@@ -12497,3 +12497,111 @@ export async function getTempAccessLog(max = 30) {
   const snap = await getDocs(query(collection(db, TEMP_ACCESS_LOG_COLLECTION), orderBy('at', 'desc'), limit(max)))
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }))
 }
+
+// ── Building Project ──────────────────────────────────────────────────────────
+// A standalone project (not a department) for the church building: its own
+// expenses, donations and pledges, kept apart from the regular Accounts
+// (finance_income / finance_expense never see these). Access: the Founder plus
+// the people the Founder lists in building_project/settings.memberUids
+// (mirrored by isBuildingMember() in firestore.rules).
+
+const BUILDING_SETTINGS_REF = () => doc(db, 'building_project', 'settings')
+
+/** Live settings doc ({ name, budget, memberUids, members }); null if unset or not allowed. */
+export function subscribeBuildingSettings(onData, onError) {
+  if (!db) { onData(null); return () => {} }
+  return onSnapshot(
+    BUILDING_SETTINGS_REF(),
+    (snap) => onData(snap.exists() ? snap.data() : {}),
+    (err) => { onData(null); onError?.(err) },
+  )
+}
+
+export async function saveBuildingSettings(patch) {
+  if (!db) throw new Error('Database unavailable')
+  await setDoc(BUILDING_SETTINGS_REF(), {
+    ...patch,
+    updatedAt: serverTimestamp(),
+    updatedBy: auth?.currentUser?.uid || '',
+  }, { merge: true })
+}
+
+const BUILDING_COLLECTIONS = {
+  expense: 'building_expenses',
+  donation: 'building_donations',
+  pledge: 'building_pledges',
+}
+
+function buildingCol(kind) {
+  const name = BUILDING_COLLECTIONS[kind]
+  if (!name) throw new Error(`Unknown building entry kind: ${kind}`)
+  return collection(db, name)
+}
+
+/** Live list of one kind ('expense' | 'donation' | 'pledge'), newest date first. */
+export function subscribeBuildingEntries(kind, onData, onError) {
+  if (!db) { onData([]); return () => {} }
+  return onSnapshot(
+    buildingCol(kind),
+    (snap) => {
+      const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+      rows.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
+      onData(rows)
+    },
+    (err) => onError?.(err),
+  )
+}
+
+function cleanBuildingEntry(data) {
+  const out = {}
+  Object.entries(data || {}).forEach(([k, v]) => {
+    if (v === undefined) return
+    out[k] = typeof v === 'string' ? v.trim() : v
+  })
+  if ('amount' in out) out.amount = Number(out.amount) || 0
+  return out
+}
+
+export async function addBuildingEntry(kind, data, byName = '') {
+  if (!db) throw new Error('Database unavailable')
+  const ref = await addDoc(buildingCol(kind), {
+    ...cleanBuildingEntry(data),
+    createdAt: serverTimestamp(),
+    createdBy: auth?.currentUser?.uid || '',
+    createdByName: byName,
+  })
+  return ref.id
+}
+
+export async function updateBuildingEntry(kind, id, data, byName = '') {
+  if (!db) throw new Error('Database unavailable')
+  await updateDoc(doc(buildingCol(kind), id), {
+    ...cleanBuildingEntry(data),
+    updatedAt: serverTimestamp(),
+    updatedBy: auth?.currentUser?.uid || '',
+    updatedByName: byName,
+  })
+}
+
+export async function deleteBuildingEntry(kind, id, billPath) {
+  if (!db) throw new Error('Database unavailable')
+  await deleteDoc(doc(buildingCol(kind), id))
+  if (billPath) await deleteBuildingBillFile(billPath)
+}
+
+/** Upload a bill photo (already compressed Blob) or PDF File; returns { url, path, name, type }. */
+export async function uploadBuildingBill(fileOrBlob, originalName = '') {
+  if (!storage) throw new Error('Storage unavailable')
+  const isPdf = (fileOrBlob.type || '') === 'application/pdf'
+  const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+  const path = `building_bills/${id}.${isPdf ? 'pdf' : 'jpg'}`
+  const contentType = isPdf ? 'application/pdf' : 'image/jpeg'
+  const snap = await uploadBytes(ref(storage, path), fileOrBlob, { contentType })
+  const url = await getDownloadURL(snap.ref)
+  return { url, path, name: originalName || (isPdf ? 'bill.pdf' : 'bill.jpg'), type: contentType }
+}
+
+export async function deleteBuildingBillFile(path) {
+  if (!storage || !path) return
+  try { await deleteObject(ref(storage, path)) } catch { /* already gone */ }
+}

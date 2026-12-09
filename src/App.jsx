@@ -46,6 +46,7 @@ import WorshipLiveControl from './pages/WorshipLiveControl'
 import RFFHub from './pages/rff/RFFHub'
 import RFFProgramPage from './pages/rff/RFFProgramPage'
 import FileManager from './pages/FileManager'
+import BuildingProject from './pages/BuildingProject'
 import OfflineBanner from './components/OfflineBanner'
 
 function App() {
@@ -107,6 +108,7 @@ function App() {
               <Route path="rff" element={<RFFHub />} />
               <Route path="rff/:programId" element={<RFFProgramPage />} />
               <Route path="files" element={<FileManager />} />
+              <Route path="building-project" element={<BuildingProject />} />
               <Route path="cell/users" element={<CellUserManagement />} />
               <Route path="department/worship" element={<DepartmentWorship />} />
               <Route path="department/worship/applications" element={<Navigate to="/department/worship?tab=theTeam&panel=applications" replace />} />

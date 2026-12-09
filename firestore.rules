@@ -1689,6 +1689,28 @@ service cloud.firestore {
       allow read, write: if isFullAccess();
     }
 
+    // Building Project (pages/BuildingProject.jsx) — a standalone project, not a
+    // department, with its own books. The Founder plus the people the Founder lists
+    // in building_project/settings.memberUids can read and enter; only the Founder
+    // edits the settings (name, budget, who has access).
+    function isBuildingMember() {
+      return isSignedIn() && request.auth.uid in
+        get(/databases/$(database)/documents/building_project/settings).data.get('memberUids', []);
+    }
+    match /building_project/{docId} {
+      allow read: if isFullAccess() || isBuildingMember();
+      allow write: if isFullAccess();
+    }
+    match /building_expenses/{docId} {
+      allow read, write: if isFullAccess() || isBuildingMember();
+    }
+    match /building_donations/{docId} {
+      allow read, write: if isFullAccess() || isBuildingMember();
+    }
+    match /building_pledges/{docId} {
+      allow read, write: if isFullAccess() || isBuildingMember();
+    }
+
     // Collection-group query support: allows collectionGroup(db, 'members') used by
     // getAllCellGroupMembers(), which every "search the People's Directory" picker
     // depends on via getMergedPeopleDirectory().

@@ -38,6 +38,19 @@ service firebase.storage {
         && request.resource.size < 8 * 1024 * 1024
         && request.resource.contentType.matches('image/.*');
     }
+    // Building Project: one bill photo (compressed JPEG) or PDF per expense.
+    // Only the Founder or a Building Project member (building_project/settings).
+    match /building_bills/{fileName} {
+      allow read, delete: if request.auth != null && buildingAllowed();
+      allow create: if request.auth != null && buildingAllowed()
+        && request.resource.size < 10 * 1024 * 1024
+        && (request.resource.contentType.matches('image/.*')
+            || request.resource.contentType == 'application/pdf');
+    }
+    function buildingAllowed() {
+      return request.auth.token.globalRole == 'FOUNDER'
+        || request.auth.uid in firestore.get(/databases/(default)/documents/building_project/settings).data.get('memberUids', []);
+    }
     function missionLinkOpen(tripId) {
       return firestore.get(/databases/(default)/documents/mission_trips/$(tripId)).data.get('linkActive', false) == true;
     }
