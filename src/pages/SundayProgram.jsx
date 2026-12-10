@@ -2018,7 +2018,7 @@ export default function SundayProgram({ embedded = false }) {
 
   return (
     <div>
-      <div className="space-y-2 p-4 max-w-3xl">
+      <div className="space-y-2 py-4 w-full">
         {!embedded && <h1 className="text-xl font-semibold text-slate-800">Program</h1>}
         <SubTabBar active={subTab} onChange={setSubTab} />
         {subTab === 'default' && <DefaultProgramTab canEdit={canEdit} userProfile={userProfile} navigate={navigate} />}

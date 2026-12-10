@@ -108,7 +108,7 @@ export default function MediaDesign({ canEdit }) {
   const doneCount = program.filter((p) => p.status === 'done').length
 
   return (
-    <div className="space-y-4 p-4 max-w-3xl">
+    <div className="space-y-4 py-4 w-full">
 
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">

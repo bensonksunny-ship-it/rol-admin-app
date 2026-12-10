@@ -237,7 +237,7 @@ export default function ShepherdView({ embedded = false, pendingFillInvitations 
 
   return (
     <div className={embedded ? undefined : 'min-h-screen bg-slate-50'}>
-      <div className={`max-w-5xl mx-auto space-y-5 ${embedded ? 'py-4' : 'px-4 py-6'}`}>
+      <div className={`w-full space-y-5 ${embedded ? 'py-4' : 'px-4 py-6'}`}>
         {/* Page Header */}
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-800">Shepherd's Hub</h1>

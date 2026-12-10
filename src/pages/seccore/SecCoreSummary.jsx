@@ -813,7 +813,7 @@ export function DirectorBoardTab({ canEdit, userProfile, onOpenMeetingAgenda, on
   }
 
   return (
-    <div className="flex flex-col space-y-4 max-w-4xl mx-auto">
+    <div className="flex flex-col space-y-4 w-full">
 
       {/* Page header */}
       <div className="flex items-center justify-between gap-3">

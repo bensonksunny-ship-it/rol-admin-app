@@ -2593,7 +2593,7 @@ export default function SundayReport({ embedded = false }) {
         userEmail={userProfile?.email || 'unknown'}
       />
       <div className="p-4">
-        <div className="max-w-5xl mx-auto space-y-4">
+        <div className="w-full space-y-4">
         {/* Date nav + actions */}
         <div className="flex items-center gap-2 flex-wrap">
           <button

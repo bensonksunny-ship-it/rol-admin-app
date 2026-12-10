@@ -953,7 +953,7 @@ export default function SundayCrew() {
 
   return (
     <div>
-      <div className="space-y-2 p-4 max-w-3xl">
+      <div className="space-y-2 py-4 w-full">
         <h1 className="text-xl font-semibold text-slate-800">Assign</h1>
         {tabs.length > 1 && <SubTabBar active={activeTab} onChange={setSubTab} tabs={tabs} />}
         {activeTab === 'preService' && (

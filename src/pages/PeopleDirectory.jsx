@@ -732,7 +732,7 @@ export default function PeopleDirectory() {
 
       {/* Header */}
       <div className="bg-white border-b border-slate-200 px-4 py-4 sticky top-0 z-10">
-        <div className="max-w-3xl mx-auto">
+        <div className="w-full">
           <div className="flex items-center justify-between mb-3">
             <div>
               <h1 className="text-xl font-black text-slate-800 tracking-tight">People Directory</h1>
@@ -801,7 +801,7 @@ export default function PeopleDirectory() {
       </div>
 
       {/* List */}
-      <div className="max-w-3xl mx-auto px-4 py-3">
+      <div className="w-full px-4 py-3">
         {searchOnly && !hasSearch && (
           <div className="text-center py-16 text-slate-400">
             <p className="text-2xl mb-2">🔎</p>

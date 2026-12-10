@@ -544,7 +544,7 @@ export default function UpcomingSunday({ slug }) {
   // ── Render ────────────────────────────────────────────────────────────────
 
   return (
-    <div className="space-y-4 max-w-2xl">
+    <div className="space-y-4 w-full">
 
       {/* Header */}
       <div className="rounded-2xl overflow-hidden shadow-sm border border-indigo-100">

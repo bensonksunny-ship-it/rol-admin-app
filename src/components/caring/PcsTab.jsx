@@ -1489,7 +1489,7 @@ export default function PcsTab({
             )
           })()}
           {/* overflow-visible (not hidden): the status header below must be able to stick. */}
-          <div className="@container w-full max-w-4xl mx-auto bg-white rounded-2xl shadow-sm">
+          <div className="@container w-full bg-white rounded-2xl shadow-sm">
 
             {/* ── Member status header — first in the card, sticky while scrolling.
                 top offset = whatever bar is pinned above it: none in the phone
