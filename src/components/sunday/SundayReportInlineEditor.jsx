@@ -22,12 +22,13 @@ import DirectoryPersonSearch from './DirectoryPersonSearch'
 const nk = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ')
 const cleanList = (arr) => (Array.isArray(arr) ? arr.map((n) => String(n || '').trim()).filter(Boolean) : [])
 
+// Primary sections first; Others and 2nd Week last.
 const SECTIONS = [
-  { key: 'others', statKey: 'othersCount', label: 'Others', picker: 'typed', hint: 'Names nobody could identify — headcount only' },
   { key: 'nonCell', statKey: 'nonCellCount', label: 'Non Cell', picker: 'directory', hint: 'Pick from the People Directory' },
   { key: 'riverKids', statKey: 'riverKidsCount', label: 'River Kids', picker: 'kids', hint: 'Pick from the River Kids register' },
-  { key: 'secondWeekAttendeesNames', statKey: 'secondWeekAttendees', label: '2nd Week', picker: 'directory', hint: 'Pick from the People Directory' },
   { key: 'newComers', statKey: 'newcomers', label: 'New Comers', picker: 'visitors', hint: 'Pick from D-Light visitors' },
+  { key: 'others', statKey: 'othersCount', label: 'Others', picker: 'typed', hint: 'Names nobody could identify — headcount only' },
+  { key: 'secondWeekAttendeesNames', statKey: 'secondWeekAttendees', label: '2nd Week', picker: 'directory', hint: 'Pick from the People Directory' },
 ]
 
 // Small searchable picker over a fixed list of names (visitors, River Kids).
