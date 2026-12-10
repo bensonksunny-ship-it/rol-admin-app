@@ -666,6 +666,22 @@ export default function SundayReportsHistory() {
 
   useEffect(() => { loadRows() }, [])
 
+  // The selected Sunday opens as a pop-up: Escape closes it (unless the full report
+  // view is open on top — that one handles its own close), and the page behind
+  // doesn't scroll while it's up.
+  const closeDetail = () => { setExpanded(null); setExpandedCell(null) }
+  useEffect(() => {
+    if (!expandedDate || printRow) return undefined
+    const onKey = (e) => { if (e.key === 'Escape') { setExpanded(null); setExpandedCell(null) } }
+    document.addEventListener('keydown', onKey)
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.body.style.overflow = prevOverflow
+    }
+  }, [expandedDate, printRow])
+
   const handleDelete = async (date) => {
     if (!window.confirm(`Delete the report for ${formatDisplayDate(date)}? This cannot be undone.`)) return
     setDeleting(date)
@@ -715,7 +731,7 @@ export default function SundayReportsHistory() {
         ) : (
           <div className="space-y-3">
             {/* Compact 5-per-row tiles */}
-            <div className="grid grid-cols-5 gap-1.5">
+            <div className="grid grid-cols-5 sm:grid-cols-7 lg:grid-cols-10 gap-1.5">
               {rows.map((row) => {
                 const isSelected = expandedDate === row.date
                 const d = parseISO(row.date)
@@ -741,15 +757,20 @@ export default function SundayReportsHistory() {
               })}
             </div>
 
-            {/* Expanded detail panel */}
-            {expandedDate && (() => {
+            {/* Selected Sunday — centred pop-up. Hidden (not closed) while the full
+                report view is open on top, so closing that returns here. */}
+            {expandedDate && !printRow && (() => {
               const row = rows.find((r) => r.date === expandedDate)
               if (!row) return null
               const sca = row.sundayCellAttendance || {}
               const hasTimings = row.programTimings?.length > 0
               return (
-                <div className="bg-white rounded-xl border border-indigo-200 shadow-sm overflow-hidden">
-                  <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 bg-indigo-50/60">
+                <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-[2px] sm:p-4"
+                  onClick={closeDetail}>
+                <div role="dialog" aria-modal="true" aria-label={`Sunday report ${formatDisplayDate(row.date)}`}
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full sm:max-w-xl max-h-[90vh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl border border-indigo-100 shadow-2xl">
+                  <div className="sticky top-0 z-10 flex items-center justify-between px-4 py-3 border-b border-slate-100 bg-indigo-50/95 backdrop-blur">
                     <div>
                       <span className="font-semibold text-slate-800 text-sm">{formatDisplayDate(row.date)}</span>
                       <div className="flex items-baseline gap-1.5 mt-0.5">
@@ -775,7 +796,8 @@ export default function SundayReportsHistory() {
                       />
                       <button
                         type="button"
-                        onClick={() => setExpanded(null)}
+                        onClick={closeDetail}
+                        aria-label="Close"
                         className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition"
                       >
                         <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -877,6 +899,7 @@ export default function SundayReportsHistory() {
                       </div>
                     )}
                   </div>
+                </div>
                 </div>
               )
             })()}
