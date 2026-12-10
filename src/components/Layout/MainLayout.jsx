@@ -26,6 +26,10 @@ import PageAccessBar from '../access/PageAccessBar'
 // from My Workspace's greeting row) and to the routed page via Outlet context (My
 // Workspace's own desktop-only header row still renders them) — one subscription
 // instead of each consumer re-subscribing independently.
+// Pages that render <PageAccessBar inline /> in their own compact header row, so the
+// layout doesn't add it as a separate line above them.
+const INLINE_ACCESS_BAR_ROUTES = ['/department/sunday-ministry/sunday']
+
 export default function MainLayout() {
   const { user, userProfile, isFounder } = useAuth()
   const { pathname } = useLocation()
@@ -47,8 +51,8 @@ export default function MainLayout() {
         {/* pt- clears MobileHeader's fixed top bar, pb- clears DepartmentDock's floating
             button — both lg:hidden now, so both offsets zero out at lg: too. */}
         <div className="flex-1 pt-[calc(3rem_+_env(safe-area-inset-top,24px))] lg:pt-0 pb-[calc(7rem_+_env(safe-area-inset-bottom,0px))] lg:pb-0">
-          <div className={`w-full px-4 sm:px-6 py-6 ${isAccountsFullWidth ? '' : 'max-w-6xl mx-auto'}`}>
-            <PageAccessBar />
+          <div className={`w-full px-4 sm:px-6 pt-4 lg:pt-2 pb-6 ${isAccountsFullWidth ? '' : 'max-w-6xl mx-auto'}`}>
+            {!INLINE_ACCESS_BAR_ROUTES.includes(pathname) && <PageAccessBar />}
             <Outlet context={{ notifications, pendingApprovals, handleNotifAction, dismissNotification, addNotificationToTodo }} />
           </div>
         </div>

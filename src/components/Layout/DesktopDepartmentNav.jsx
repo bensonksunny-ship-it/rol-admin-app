@@ -143,7 +143,7 @@ export default function DesktopDepartmentNav() {
 
   return (
     <div
-      className="hidden lg:flex flex-col items-center sticky top-0 z-30 pt-3 px-4 pointer-events-none"
+      className="hidden lg:flex flex-col items-center sticky top-0 z-30 pt-2 px-4 pointer-events-none"
       style={{ rowGap: growRoom(base), paddingBottom: hasTabs ? 8 : growRoom(base) }}
     >
       {/* z-40 > the tabs row's z-30: grown icons and their name labels always

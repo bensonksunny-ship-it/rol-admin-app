@@ -25,20 +25,21 @@ const levelLabel = (lvl) => TEMP_ACCESS_LEVELS.find((l) => l.value === lvl)?.lab
 
 /**
  * Per-page time-bounded access for the SP Office secretary (utils/tempAccess.js).
- * Rendered once in MainLayout above every page:
+ * Rendered once in MainLayout above every page — or, with `inline`, by a page that
+ * puts it in its own header row (see INLINE_ACCESS_BAR_ROUTES in MainLayout):
  *  - Founder, on a department page: who holds access to this page and until when,
  *    with Give / Extend / Revoke, plus every live grant and the recent history.
  *  - The secretary, on a page lent to him: a banner with the time left; on his home
  *    pages: the list of pages currently lent to him.
  */
-export default function PageAccessBar() {
+export default function PageAccessBar({ inline = false }) {
   const { isFounder } = useAuth()
-  return isFounder ? <FounderAccessControl /> : <GranteeAccessBanner />
+  return isFounder ? <FounderAccessControl inline={inline} /> : <GranteeAccessBanner inline={inline} />
 }
 
 // ─── Founder ─────────────────────────────────────────────────────────────────
 
-function FounderAccessControl() {
+function FounderAccessControl({ inline = false }) {
   const { user, userProfile } = useAuth()
   const { pathname } = useLocation()
   const department = departmentForPath(pathname)
@@ -60,7 +61,7 @@ function FounderAccessControl() {
   if (!grantable && !open) return null
 
   return (
-    <div className="mb-4">
+    <div className={inline ? 'relative' : 'mb-4'}>
       <div className="flex flex-wrap items-center gap-2">
         {here.map((g) => (
           <span key={g.grantee.uid} className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800 ring-1 ring-inset ring-amber-200">
@@ -81,6 +82,9 @@ function FounderAccessControl() {
       </div>
 
       {open && (
+        // Inline (in a page's header row): drop the panel down over the page instead
+        // of pushing the header row apart.
+        <div className={inline ? 'absolute right-0 top-full z-40 w-[min(34rem,calc(100vw-2rem))]' : ''}>
         <FounderAccessPanel
           department={grantable ? department : null}
           allActive={allActive}
@@ -89,6 +93,7 @@ function FounderAccessControl() {
           loadError={loadError}
           onClose={() => setOpen(false)}
         />
+        </div>
       )}
     </div>
   )
@@ -279,7 +284,7 @@ function FounderAccessPanel({ department, allActive, now, actor, loadError, onCl
 
 // ─── Secretary ───────────────────────────────────────────────────────────────
 
-function GranteeAccessBanner() {
+function GranteeAccessBanner({ inline = false }) {
   const { tempAccessGrants } = useAuth()
   const { pathname } = useLocation()
   const now = useNow()
@@ -293,7 +298,7 @@ function GranteeAccessBanner() {
   if (here) {
     const soon = here.expiresAtMs - now < 60 * 60 * 1000
     return (
-      <div className={`mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl px-3 py-2 text-xs font-medium ring-1 ring-inset ${soon ? 'bg-rose-50 text-rose-700 ring-rose-200' : 'bg-amber-50 text-amber-800 ring-amber-200'}`}>
+      <div className={`${inline ? '' : 'mb-4 '}flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl px-3 py-2 text-xs font-medium ring-1 ring-inset ${soon ? 'bg-rose-50 text-rose-700 ring-rose-200' : 'bg-amber-50 text-amber-800 ring-amber-200'}`}>
         <KeyRound size={14} className="shrink-0" />
         <span>Temporary {levelLabel(here.level).toLowerCase()} access to {displayDeptName(here.department)}</span>
         <span className="font-normal">· ends {formatExpiry(here.expiresAtMs)} ({formatTimeLeft(here.expiresAtMs, now)})</span>
@@ -303,7 +308,7 @@ function GranteeAccessBanner() {
 
   if (!isHome) return null
   return (
-    <div className="mb-4 rounded-xl bg-amber-50 px-3 py-2 ring-1 ring-inset ring-amber-200">
+    <div className={`${inline ? '' : 'mb-4 '}rounded-xl bg-amber-50 px-3 py-2 ring-1 ring-inset ring-amber-200`}>
       <p className="flex items-center gap-1.5 text-xs font-bold text-amber-800"><KeyRound size={14} /> Pages lent to you</p>
       <div className="mt-1.5 flex flex-wrap gap-1.5">
         {grants.map((g) => (

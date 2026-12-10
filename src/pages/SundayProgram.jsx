@@ -1222,7 +1222,7 @@ function SubTabBar({ active, onChange }) {
     { id: 'design', label: 'Design Program' },
   ]
   return (
-    <div className="inline-flex gap-0.5 p-0.5 mb-3 rounded-xl bg-white/70 backdrop-blur border border-slate-200 shadow-sm">
+    <div className="inline-flex gap-0.5 p-0.5 mb-2 rounded-xl bg-white/70 backdrop-blur border border-slate-200 shadow-sm">
       {tabs.map((t) => (
         <button
           key={t.id}
@@ -2041,7 +2041,7 @@ export default function SundayProgram({ embedded = false }) {
 
   return (
     <div>
-      <div className="space-y-2 py-4 w-full">
+      <div className={`space-y-2 w-full ${embedded ? 'pt-1' : 'py-4'}`}>
         {!embedded && <h1 className="text-xl font-semibold text-slate-800">Program</h1>}
         <SubTabBar active={subTab} onChange={setSubTab} />
         {subTab === 'default' && <DefaultProgramTab canEdit={canEdit} userProfile={userProfile} navigate={navigate} />}

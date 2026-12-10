@@ -2592,7 +2592,7 @@ export default function SundayReport({ embedded = false }) {
         rkKidsNorms={rkKidsNorms}
         userEmail={userProfile?.email || 'unknown'}
       />
-      <div className="p-4">
+      <div className={embedded ? "pt-1" : "p-4"}>
         <div className="w-full space-y-4">
         {/* Date nav + actions */}
         <div className="flex items-center gap-2 flex-wrap">
