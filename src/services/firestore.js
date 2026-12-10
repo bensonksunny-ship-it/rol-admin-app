@@ -5472,6 +5472,13 @@ export function summarizeSundayReportDoc(id, data = {}) {
     totalAdults,
     totalAttendance,
     programTimings: Array.isArray(data.programTimings) ? data.programTimings : [],
+    // The order of service pushed to Live Control (names + optional planned time).
+    programList: Array.isArray(data.programList)
+      ? data.programList
+        .filter((p) => p && String(p.programName || '').trim())
+        .map((p, i) => ({ programName: String(p.programName).trim(), plannedTime: p.plannedTime || '', order: typeof p.order === 'number' ? p.order : i }))
+        .sort((x, y) => x.order - y.order)
+      : [],
     serviceNotes: typeof data.serviceNotes === 'string' ? data.serviceNotes : '',
   }
 }
