@@ -5433,6 +5433,49 @@ export async function getRecentSundayReports(numWeeks = 8) {
     })
 }
 
+/**
+ * One sunday_reports doc → the counts Sunday Reports shows (tiles, pop-up). Every
+ * count comes from its names array when there is one, falling back to the stored
+ * summary for older / bulk-imported reports. Exported so the Reports pop-up's inline
+ * editor recalculates with exactly the same arithmetic as the saved view.
+ */
+export function summarizeSundayReportDoc(id, data = {}) {
+  const s   = data.summary && typeof data.summary === 'object' ? data.summary : {}
+  const sca = data.sundayCellAttendance && typeof data.sundayCellAttendance === 'object' ? data.sundayCellAttendance : {}
+
+  const othersCount         = Array.isArray(data.others)                    ? data.others.filter(Boolean).length                    : Number(s.othersCount) || 0
+  const nonCellCount        = Array.isArray(data.nonCell)                   ? data.nonCell.filter(Boolean).length                   : Number(s.nonCellCount) || 0
+  const secondWeekAttendees = Array.isArray(data.secondWeekAttendeesNames)  ? data.secondWeekAttendeesNames.filter(Boolean).length  : Number(s.secondWeekAttendees) || 0
+  const pastoralCount       = Array.isArray(data.pastoralAttendees)         ? data.pastoralAttendees.filter(Boolean).length         : 0
+  const riverKidsCount      = Array.isArray(data.riverKids)                 ? data.riverKids.filter(Boolean).length                 : Number(s.riverKids) || 0
+  // Live Control now confirms New Comers into a real names array (report.newComers),
+  // same as every other attendance section. Older reports saved before that fix — and
+  // bulk Excel imports, which only ever wrote the summary count — still only have
+  // summary.newcomers, so keep preferring whichever source is actually non-zero.
+  const newcomersFromArray  = Array.isArray(data.newComers) ? data.newComers.filter(Boolean).length : 0
+  const newcomers           = newcomersFromArray > 0 ? newcomersFromArray : (Number(s.newcomers) || 0)
+  const sundaySchool        = Number(s.sundaySchool) || 0
+  const cellAttendance      = Object.values(sca).reduce((sum, arr) => sum + (Array.isArray(arr) ? arr.filter(Boolean).length : 0), 0)
+  const totalAdults         = cellAttendance + othersCount + nonCellCount + newcomers + secondWeekAttendees + pastoralCount
+  const totalAttendance     = totalAdults + sundaySchool + riverKidsCount
+
+  return {
+    date: id,
+    sundayCellAttendance: sca,
+    othersCount,
+    nonCellCount,
+    newcomers,
+    secondWeekAttendees,
+    sundaySchool,
+    pastoralCount,
+    riverKidsCount,
+    totalAdults,
+    totalAttendance,
+    programTimings: Array.isArray(data.programTimings) ? data.programTimings : [],
+    serviceNotes: typeof data.serviceNotes === 'string' ? data.serviceNotes : '',
+  }
+}
+
 // numWeeks caps how many of the most recent reports to fetch — omit it (as the Sunday
 // Reports history page does) to load the full archive. Weekly reports for one church
 // stay a small collection for many years, so an unbounded query here is still cheap;
@@ -5444,42 +5487,90 @@ export async function getSundayReportSummaries(numWeeks = null) {
   if (numWeeks) clauses.push(limit(numWeeks))
   const q = query(...clauses)
   const snap = await getDocs(q)
-  return snap.docs.map((docSnap) => {
-    const data = docSnap.data()
-    const s   = data.summary && typeof data.summary === 'object' ? data.summary : {}
-    const sca = data.sundayCellAttendance && typeof data.sundayCellAttendance === 'object' ? data.sundayCellAttendance : {}
+  return snap.docs.map((docSnap) => summarizeSundayReportDoc(docSnap.id, docSnap.data()))
+}
 
-    const othersCount         = Array.isArray(data.others)                    ? data.others.filter(Boolean).length                    : Number(s.othersCount) || 0
-    const nonCellCount        = Array.isArray(data.nonCell)                   ? data.nonCell.filter(Boolean).length                   : Number(s.nonCellCount) || 0
-    const secondWeekAttendees = Array.isArray(data.secondWeekAttendeesNames)  ? data.secondWeekAttendeesNames.filter(Boolean).length  : Number(s.secondWeekAttendees) || 0
-    const pastoralCount       = Array.isArray(data.pastoralAttendees)         ? data.pastoralAttendees.filter(Boolean).length         : 0
-    const riverKidsCount      = Array.isArray(data.riverKids)                 ? data.riverKids.filter(Boolean).length                 : Number(s.riverKids) || 0
-    // Live Control now confirms New Comers into a real names array (report.newComers),
-    // same as every other attendance section. Older reports saved before that fix — and
-    // bulk Excel imports, which only ever wrote the summary count — still only have
-    // summary.newcomers, so keep preferring whichever source is actually non-zero.
-    const newcomersFromArray  = Array.isArray(data.newComers) ? data.newComers.filter(Boolean).length : 0
-    const newcomers           = newcomersFromArray > 0 ? newcomersFromArray : (Number(s.newcomers) || 0)
-    const sundaySchool        = Number(s.sundaySchool) || 0
-    const cellAttendance      = Object.values(sca).reduce((sum, arr) => sum + (Array.isArray(arr) ? arr.filter(Boolean).length : 0), 0)
-    const totalAdults         = cellAttendance + othersCount + nonCellCount + newcomers + secondWeekAttendees + pastoralCount
-    const totalAttendance     = totalAdults + sundaySchool + riverKidsCount
+/** The stored sunday_reports doc as-is (no normalising) — for the Reports pop-up's inline editor. */
+export async function getSundayReportRaw(dateStr) {
+  if (!db || !dateStr) return null
+  const snap = await getDoc(doc(db, SUNDAY_REPORTS_COLLECTION, String(dateStr).slice(0, 10)))
+  return snap.exists() ? snap.data() : null
+}
 
-    return {
-      date: docSnap.id,
-      sundayCellAttendance: sca,
-      othersCount,
-      nonCellCount,
-      newcomers,
-      secondWeekAttendees,
-      sundaySchool,
-      pastoralCount,
-      riverKidsCount,
-      totalAdults,
-      totalAttendance,
-      programTimings: Array.isArray(data.programTimings) ? data.programTimings : [],
-    }
+/** One Sunday's summary (same shape as getSundayReportSummaries rows), read fresh. */
+export async function getSundayReportSummary(dateStr) {
+  const data = await getSundayReportRaw(dateStr)
+  return data ? summarizeSundayReportDoc(String(dateStr).slice(0, 10), data) : null
+}
+
+const SUNDAY_REPORT_EDITABLE_LISTS = ['others', 'nonCell', 'riverKids', 'secondWeekAttendeesNames', 'newComers']
+
+/**
+ * Sunday Reports pop-up → Edit → Save Changes. Writes ONLY the attendance name
+ * lists, cell attendance (+ Away marks), and service notes — never the rest of the
+ * report Live Control owns (programme, timings, pastoral, team…), so it can't wipe
+ * anything — then refreshes the stored summary counts to match, the same way a
+ * Live Control save does. `cellNames` (cellId → name) rebuilds cellBreakdown.
+ */
+export async function updateSundayReportAttendance(dateStr, edits, updatedBy, cellNames = {}) {
+  if (!db || !dateStr) throw new Error('Missing date')
+  const id = String(dateStr).slice(0, 10)
+  const ref = doc(db, SUNDAY_REPORTS_COLLECTION, id)
+  const snap = await getDoc(ref)
+  if (!snap.exists()) throw new Error('This report no longer exists.')
+  const current = snap.data()
+  const clean = (arr) => (Array.isArray(arr) ? arr.map((n) => String(n || '').trim()).filter(Boolean) : [])
+
+  const patch = {}
+  SUNDAY_REPORT_EDITABLE_LISTS.forEach((k) => { if (k in edits) patch[k] = clean(edits[k]) })
+  if (edits.sundayCellAttendance) {
+    patch.sundayCellAttendance = Object.fromEntries(
+      Object.entries(edits.sundayCellAttendance).map(([cellId, names]) => [cellId, clean(names)])
+    )
+  }
+  if (edits.sundayCellAway) {
+    patch.sundayCellAway = Object.fromEntries(
+      Object.entries(edits.sundayCellAway).map(([cellId, names]) => [cellId, clean(names)])
+    )
+  }
+  if (typeof edits.serviceNotes === 'string') patch.serviceNotes = edits.serviceNotes.trim()
+
+  const merged = { ...current, ...patch }
+  // A report that already had New Comers names isn't a legacy count-only one: emptying
+  // its list must give 0, not fall back to the old summary.newcomers number.
+  if ('newComers' in patch && clean(current.newComers).length > 0) {
+    merged.summary = { ...(current.summary || {}), newcomers: patch.newComers.length }
+  }
+  const next = summarizeSundayReportDoc(id, merged)
+  const thirdWeek = clean(current.thirdWeekAttendeesNames).length
+  const fourthWeek = clean(current.fourthWeekAttendeesNames).length
+  const cellCounts = Object.entries(next.sundayCellAttendance || {})
+  const summary = {
+    ...(current.summary && typeof current.summary === 'object' ? current.summary : {}),
+    cellAttendance: cellCounts.reduce((t, [, names]) => t + (Array.isArray(names) ? names.filter(Boolean).length : 0), 0),
+    othersCount: next.othersCount,
+    nonCellCount: next.nonCellCount,
+    newcomers: next.newcomers,
+    secondWeekAttendees: next.secondWeekAttendees,
+    riverKids: next.riverKidsCount,
+    // Same totals a Live Control save writes (it also counts 3rd/4th-week comers).
+    totalAdults: next.totalAdults + thirdWeek + fourthWeek,
+    totalAttendance: next.totalAttendance + thirdWeek + fourthWeek,
+  }
+  const cellBreakdown = Object.fromEntries(
+    cellCounts
+      .filter(([cellId]) => cellNames[cellId])
+      .map(([cellId, names]) => [cellNames[cellId], Array.isArray(names) ? names.filter(Boolean).length : 0])
+  )
+
+  await updateDoc(ref, {
+    ...patch,
+    summary,
+    ...(Object.keys(cellBreakdown).length ? { cellBreakdown: { ...(current.cellBreakdown || {}), ...cellBreakdown } } : {}),
+    updatedBy: updatedBy || 'unknown',
+    updatedAt: Timestamp.now(),
   })
+  return summarizeSundayReportDoc(id, { ...current, ...patch, summary })
 }
 
 export async function setSundayReport(dateStr, payload, updatedBy) {

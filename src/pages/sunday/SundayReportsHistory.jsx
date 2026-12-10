@@ -1,11 +1,12 @@
 import { useEffect, useState, useMemo, useRef } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { format, parseISO } from 'date-fns'
 import * as XLSX from 'xlsx'
 import { getSundayReportSummaries, deleteSundayReport, getCellGroups, bulkImportSundayReports } from '../../services/firestore'
 import { formatDisplayDate, isoToDMY } from '../../utils/date'
 import { useAuth } from '../../context/AuthContext'
 import SundayReportPrintView from './SundayReportPrintView'
+import SundayReportInlineEditor from '../../components/sunday/SundayReportInlineEditor'
 import BackButton from '../../components/BackButton'
 
 const FIXED_COLS = [
@@ -657,7 +658,6 @@ function KebabMenu({ onEdit, onDelete, onDownload, canEdit, canDelete, deleting 
 
 export default function SundayReportsHistory() {
   const { isFounder, isSundayMinistryDirector, userProfile } = useAuth()
-  const navigate = useNavigate()
 
   const canEdit   = isSundayMinistryDirector
   const canDelete = isFounder
@@ -670,6 +670,9 @@ export default function SundayReportsHistory() {
   const [deletingDate, setDeleting] = useState(null)
   const [showImport, setShowImport] = useState(false)
   const [printRow, setPrintRow] = useState(null)
+  // ⋮ → Edit edits the open Sunday right inside the pop-up (SundayReportInlineEditor).
+  const [editingDate, setEditingDate] = useState(null)
+  const [editDirty, setEditDirty] = useState(false)
 
   useEffect(() => {
     getCellGroups('Cell')
@@ -690,10 +693,17 @@ export default function SundayReportsHistory() {
   // The selected Sunday opens as a pop-up: Escape closes it (unless the full report
   // view is open on top — that one handles its own close), and the page behind
   // doesn't scroll while it's up.
-  const closeDetail = () => { setExpanded(null); setExpandedCell(null) }
+  // Leaving with unsaved edits asks first (×, Escape, backdrop and Cancel all come here).
+  const confirmDiscard = () => !editingDate || !editDirty || window.confirm('Discard your unsaved changes to this report?')
+  const stopEditing = () => { if (!confirmDiscard()) return false; setEditingDate(null); setEditDirty(false); return true }
+  const closeDetail = () => { if (!stopEditing()) return; setExpanded(null); setExpandedCell(null) }
   useEffect(() => {
     if (!expandedDate || printRow) return undefined
-    const onKey = (e) => { if (e.key === 'Escape') { setExpanded(null); setExpandedCell(null) } }
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return
+      if (editingDate && editDirty && !window.confirm('Discard your unsaved changes to this report?')) return
+      setEditingDate(null); setEditDirty(false); setExpanded(null); setExpandedCell(null)
+    }
     document.addEventListener('keydown', onKey)
     const prevOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
@@ -701,7 +711,7 @@ export default function SundayReportsHistory() {
       document.removeEventListener('keydown', onKey)
       document.body.style.overflow = prevOverflow
     }
-  }, [expandedDate, printRow])
+  }, [expandedDate, printRow, editingDate, editDirty])
 
   const handleDelete = async (date) => {
     if (!window.confirm(`Delete the report for ${formatDisplayDate(date)}? This cannot be undone.`)) return
@@ -791,6 +801,23 @@ export default function SundayReportsHistory() {
                 <div role="dialog" aria-modal="true" aria-label={`Sunday report ${formatDisplayDate(row.date)}`}
                   onClick={(e) => e.stopPropagation()}
                   className="w-full sm:max-w-5xl max-h-[94vh] sm:max-h-[90vh] sm:min-h-[70vh] overflow-y-auto bg-gradient-to-b from-indigo-50/70 via-white to-white rounded-t-3xl sm:rounded-3xl shadow-2xl ring-1 ring-indigo-200/60">
+                  {editingDate === row.date ? (
+                    <SundayReportInlineEditor
+                      date={row.date}
+                      cellCols={cellCols}
+                      statTones={STAT_TONES}
+                      cellTones={CELL_TONES}
+                      userEmail={userProfile?.email || 'unknown'}
+                      onDirtyChange={setEditDirty}
+                      onCancel={stopEditing}
+                      onSaved={(updated) => {
+                        // Tile count, pop-up view and totals update in place — no reload.
+                        if (updated) setRows((prev) => prev.map((r) => (r.date === updated.date ? { ...r, ...updated } : r)))
+                        setEditDirty(false)
+                        setEditingDate(null)
+                      }}
+                    />
+                  ) : (<>
                   {/* Colourful header — date, total, actions */}
                   <div className="sticky top-0 z-10 bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 text-white px-5 sm:px-7 py-4 sm:py-5 shadow-lg shadow-violet-600/20">
                     <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
@@ -814,7 +841,7 @@ export default function SundayReportsHistory() {
                             canEdit={canEdit}
                             canDelete={canDelete}
                             deleting={deletingDate === row.date}
-                            onEdit={() => navigate(`/department/sunday-ministry/sunday-report?date=${row.date}`)}
+                            onEdit={() => { setExpandedCell(null); setEditingDate(row.date) }}
                             onDelete={() => handleDelete(row.date)}
                             onDownload={() => downloadSingleReport(row, cellCols)}
                           />
@@ -953,7 +980,15 @@ export default function SundayReportsHistory() {
                         </div>
                       </section>
                     )}
+
+                    {row.serviceNotes && (
+                      <section>
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Service notes</h3>
+                        <p className="whitespace-pre-wrap rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-sm text-slate-700">{row.serviceNotes}</p>
+                      </section>
+                    )}
                   </div>
+                  </>)}
                 </div>
                 </div>
               )
