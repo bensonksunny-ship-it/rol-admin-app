@@ -18,6 +18,27 @@ const FIXED_COLS = [
   { key: 'totalAttendance',     label: 'Total'        },
 ]
 
+// Colours for the Sunday pop-up: one per attendance group, and a rotating set for
+// cell groups / programme rows.
+const STAT_TONES = {
+  othersCount:         { accent: '#0284c7', dark: '#075985', light: '#e0f2fe', emoji: '🙋' },
+  nonCellCount:        { accent: '#d97706', dark: '#92400e', light: '#fef3c7', emoji: '🧭' },
+  riverKidsCount:      { accent: '#db2777', dark: '#9d174d', light: '#fce7f3', emoji: '🧒' },
+  secondWeekAttendees: { accent: '#7c3aed', dark: '#5b21b6', light: '#ede9fe', emoji: '🔁' },
+  newcomers:           { accent: '#059669', dark: '#065f46', light: '#d1fae5', emoji: '✨' },
+  totalAdults:         { accent: '#4f46e5', dark: '#3730a3', light: '#e0e7ff', emoji: '👥' },
+}
+const CELL_TONES = [
+  { accent: '#6366f1', light: '#eef2ff' },
+  { accent: '#ec4899', light: '#fdf2f8' },
+  { accent: '#f59e0b', light: '#fffbeb' },
+  { accent: '#0ea5e9', light: '#f0f9ff' },
+  { accent: '#10b981', light: '#ecfdf5' },
+  { accent: '#8b5cf6', light: '#f5f3ff' },
+  { accent: '#f43f5e', light: '#fff1f2' },
+  { accent: '#14b8a6', light: '#f0fdfa' },
+]
+
 // ─── Import helpers ───────────────────────────────────────────────────────────
 
 function normHeader(h) {
@@ -765,109 +786,149 @@ export default function SundayReportsHistory() {
               const sca = row.sundayCellAttendance || {}
               const hasTimings = row.programTimings?.length > 0
               return (
-                <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-[2px] sm:p-4"
+                <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-slate-900/55 backdrop-blur-sm sm:p-6"
                   onClick={closeDetail}>
                 <div role="dialog" aria-modal="true" aria-label={`Sunday report ${formatDisplayDate(row.date)}`}
                   onClick={(e) => e.stopPropagation()}
-                  className="w-full sm:max-w-xl max-h-[90vh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl border border-indigo-100 shadow-2xl">
-                  <div className="sticky top-0 z-10 flex items-center justify-between px-4 py-3 border-b border-slate-100 bg-indigo-50/95 backdrop-blur">
-                    <div>
-                      <span className="font-semibold text-slate-800 text-sm">{formatDisplayDate(row.date)}</span>
-                      <div className="flex items-baseline gap-1.5 mt-0.5">
-                        <span className="text-xl font-bold text-indigo-600 tabular-nums">{row.totalAttendance || 0}</span>
-                        <span className="text-xs text-slate-400">total attendance</span>
+                  className="w-full sm:max-w-5xl max-h-[94vh] sm:max-h-[90vh] sm:min-h-[70vh] overflow-y-auto bg-gradient-to-b from-indigo-50/70 via-white to-white rounded-t-3xl sm:rounded-3xl shadow-2xl ring-1 ring-indigo-200/60">
+                  {/* Colourful header — date, total, actions */}
+                  <div className="sticky top-0 z-10 bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 text-white px-5 sm:px-7 py-4 sm:py-5 shadow-lg shadow-violet-600/20">
+                    <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-14 h-14 rounded-2xl bg-white/15 ring-1 ring-white/30 flex flex-col items-center justify-center leading-none flex-shrink-0">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-white/80">{format(parseISO(row.date), 'MMM')}</span>
+                          <span className="text-2xl font-black">{format(parseISO(row.date), 'd')}</span>
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold uppercase tracking-wider text-white/75">{format(parseISO(row.date), 'EEEE')} service</p>
+                          <p className="text-xl sm:text-2xl font-black tracking-tight">{formatDisplayDate(row.date)}</p>
+                        </div>
                       </div>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setPrintRow(row)}
-                        className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 transition-colors whitespace-nowrap"
-                      >
-                        📄 View Report
-                      </button>
-                      <KebabMenu
-                        canEdit={canEdit}
-                        canDelete={canDelete}
-                        deleting={deletingDate === row.date}
-                        onEdit={() => navigate(`/department/sunday-ministry/sunday-report?date=${row.date}`)}
-                        onDelete={() => handleDelete(row.date)}
-                        onDownload={() => downloadSingleReport(row, cellCols)}
-                      />
-                      <button
-                        type="button"
-                        onClick={closeDetail}
-                        aria-label="Close"
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition"
-                      >
-                        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                          <path d="M2 2l10 10M12 2L2 12"/>
-                        </svg>
-                      </button>
+                      <div className="flex items-baseline gap-2 rounded-2xl bg-white/15 ring-1 ring-white/25 px-4 py-2">
+                        <span className="text-3xl sm:text-4xl font-black tabular-nums leading-none">{row.totalAttendance || 0}</span>
+                        <span className="text-xs font-semibold text-white/80">total attendance</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 ml-auto">
+                        <button
+                          type="button"
+                          onClick={() => setPrintRow(row)}
+                          className="px-4 py-2 rounded-xl bg-white text-indigo-700 text-sm font-bold shadow-md hover:bg-indigo-50 active:scale-[0.98] transition whitespace-nowrap"
+                        >
+                          📄 View Report
+                        </button>
+                        <span className="rounded-xl bg-white/90 text-slate-700">
+                          <KebabMenu
+                            canEdit={canEdit}
+                            canDelete={canDelete}
+                            deleting={deletingDate === row.date}
+                            onEdit={() => navigate(`/department/sunday-ministry/sunday-report?date=${row.date}`)}
+                            onDelete={() => handleDelete(row.date)}
+                            onDownload={() => downloadSingleReport(row, cellCols)}
+                          />
+                        </span>
+                        <button
+                          type="button"
+                          onClick={closeDetail}
+                          aria-label="Close"
+                          className="w-9 h-9 rounded-xl flex items-center justify-center bg-white/15 hover:bg-white/30 ring-1 ring-white/30 transition"
+                        >
+                          <svg width="16" height="16" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+                            <path d="M2 2l10 10M12 2L2 12"/>
+                          </svg>
+                        </button>
+                      </div>
                     </div>
                   </div>
 
-                  <div className="px-4 py-3 space-y-3">
-                    {/* Fixed stats grid */}
-                    <div className="grid grid-cols-3 gap-2">
-                      {FIXED_COLS.filter((c) => c.key !== 'totalAttendance').map((c) => (
-                        <div key={c.key} className="bg-slate-50 rounded-lg px-2 py-1.5 text-center">
-                          <p className="text-xs text-slate-400 leading-none mb-0.5 truncate">{c.label}</p>
-                          <p className="text-sm font-semibold text-slate-700 tabular-nums">{row[c.key] || 0}</p>
-                        </div>
-                      ))}
-                    </div>
+                  <div className="px-4 sm:px-7 py-5 sm:py-6 space-y-6">
+                    {/* Attendance breakdown — one colour per group, with its share of the total */}
+                    <section>
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">Attendance breakdown</h3>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                        {FIXED_COLS.filter((c) => c.key !== 'totalAttendance').map((c) => {
+                          const tone = STAT_TONES[c.key] || STAT_TONES.othersCount
+                          const val = Number(row[c.key]) || 0
+                          const total = Number(row.totalAttendance) || 0
+                          const pct = total > 0 ? Math.min(100, Math.round((val / total) * 100)) : 0
+                          return (
+                            <div key={c.key} className="rounded-2xl p-3.5 border shadow-sm"
+                              style={{ background: `linear-gradient(135deg, ${tone.light}, #ffffff)`, borderColor: `${tone.accent}33` }}>
+                              <div className="flex items-center gap-1.5 mb-1">
+                                <span className="text-base leading-none">{tone.emoji}</span>
+                                <p className="text-[11px] font-bold uppercase tracking-wide truncate" style={{ color: tone.accent }}>{c.label}</p>
+                              </div>
+                              <p className="text-3xl font-black tabular-nums leading-tight" style={{ color: tone.dark }}>{val}</p>
+                              {c.key !== 'totalAdults' && total > 0 && (
+                                <>
+                                  <div className="mt-2 h-1.5 rounded-full bg-white/80 overflow-hidden">
+                                    <div className="h-full rounded-full" style={{ width: `${pct}%`, background: tone.accent }} />
+                                  </div>
+                                  <p className="mt-1 text-[10px] font-semibold text-slate-500">{pct}% of total</p>
+                                </>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </section>
 
                     {/* Cell attendance — tap a cell to reveal member names */}
-                    {cellCols.length > 0 && (
-                      <div className="space-y-1">
-                        <p className="text-xs font-medium text-slate-400 uppercase tracking-wide">
-                          Cell Groups <span className="normal-case font-normal text-slate-300">· tap to see names</span>
-                        </p>
-                        <div className="grid grid-cols-2 gap-1">
-                          {cellCols.map((c) => {
+                    {cellCols.length > 0 && (() => {
+                      const counts = cellCols.map((c) => (sca[c.id] || []).filter(Boolean).length)
+                      const maxCount = Math.max(1, ...counts)
+                      const cellTotal = counts.reduce((a, b) => a + b, 0)
+                      return (
+                      <section>
+                        <div className="flex items-baseline justify-between gap-2 mb-2.5">
+                          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                            Cell groups <span className="normal-case font-medium text-slate-400">· tap a cell to see names</span>
+                          </h3>
+                          <span className="text-xs font-bold text-violet-700 bg-violet-100 rounded-full px-2.5 py-0.5 tabular-nums">{cellTotal} from cells</span>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+                          {cellCols.map((c, i) => {
                             const names = (sca[c.id] || []).filter(Boolean)
                             const count = names.length
                             const isOpen = expandedCell === c.id
+                            const tone = CELL_TONES[i % CELL_TONES.length]
                             return (
                               <button
                                 key={c.id}
                                 type="button"
                                 disabled={count === 0}
                                 onClick={() => setExpandedCell(isOpen ? null : c.id)}
-                                className={`flex items-center justify-between px-2 py-1 rounded-md text-left transition ${
-                                  isOpen ? 'bg-indigo-100 ring-1 ring-indigo-300' : 'bg-indigo-50/60'
-                                } ${count === 0 ? 'opacity-50 cursor-default' : 'hover:bg-indigo-100 active:scale-95'}`}
+                                className={`text-left rounded-2xl px-3 py-2.5 border transition-all ${count === 0 ? 'opacity-50 cursor-default' : 'cursor-pointer hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98]'}`}
+                                style={{
+                                  background: isOpen ? tone.light : '#fff',
+                                  borderColor: isOpen ? tone.accent : `${tone.accent}40`,
+                                  borderLeft: `4px solid ${tone.accent}`,
+                                  boxShadow: isOpen ? `0 0 0 3px ${tone.accent}30` : undefined,
+                                }}
                               >
-                                <span className="text-xs text-slate-600 truncate mr-1 flex items-center gap-1 min-w-0">
-                                  {count > 0 && (
-                                    <svg
-                                      width="7" height="7" viewBox="0 0 10 10" fill="currentColor"
-                                      className={`flex-shrink-0 text-indigo-400 transition-transform ${isOpen ? 'rotate-90' : ''}`}
-                                    >
-                                      <path d="M3 1l4 4-4 4z" />
-                                    </svg>
-                                  )}
-                                  <span className="truncate">{c.name}</span>
-                                </span>
-                                <span className="text-xs font-semibold text-indigo-700 tabular-nums flex-shrink-0">{count || 0}</span>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-sm font-semibold text-slate-700 truncate">{c.name}</span>
+                                  <span className="text-lg font-black tabular-nums flex-shrink-0" style={{ color: tone.accent }}>{count}</span>
+                                </div>
+                                <div className="mt-1.5 h-1.5 rounded-full overflow-hidden" style={{ background: `${tone.accent}1a` }}>
+                                  <div className="h-full rounded-full" style={{ width: `${Math.round((count / maxCount) * 100)}%`, background: tone.accent }} />
+                                </div>
                               </button>
                             )
                           })}
                         </div>
                         {expandedCell && (() => {
-                          const c = cellCols.find((x) => x.id === expandedCell)
+                          const idx = cellCols.findIndex((x) => x.id === expandedCell)
+                          const c = cellCols[idx]
                           const names = (sca[expandedCell] || []).filter(Boolean)
                           if (!c || names.length === 0) return null
+                          const tone = CELL_TONES[idx % CELL_TONES.length]
                           return (
-                            <div className="mt-1 rounded-md border border-indigo-100 bg-white px-2.5 py-2">
-                              <p className="text-[11px] font-semibold text-indigo-700 mb-1.5">{c.name} · {names.length}</p>
-                              <ul className="flex flex-wrap gap-1">
+                            <div className="mt-3 rounded-2xl border px-4 py-3" style={{ background: tone.light, borderColor: `${tone.accent}40` }}>
+                              <p className="text-sm font-bold mb-2" style={{ color: tone.accent }}>{c.name} · {names.length} present</p>
+                              <ul className="flex flex-wrap gap-1.5">
                                 {names.map((n, i) => (
-                                  <li
-                                    key={i}
-                                    className="inline-flex items-center border border-slate-200 bg-slate-50 text-[11px] text-slate-600 px-2 py-0.5 rounded-full"
-                                  >
+                                  <li key={i} className="inline-flex items-center bg-white text-xs font-medium text-slate-700 px-2.5 py-1 rounded-full border"
+                                    style={{ borderColor: `${tone.accent}40` }}>
                                     {n}
                                   </li>
                                 ))}
@@ -875,28 +936,34 @@ export default function SundayReportsHistory() {
                             </div>
                           )
                         })()}
-                      </div>
-                    )}
+                      </section>
+                      )
+                    })()}
 
-                    {/* Program timings */}
+                    {/* Program timings — coloured timeline */}
                     {hasTimings && (
-                      <div className="border-t border-slate-100 pt-2 space-y-1">
-                        <p className="text-xs font-medium text-slate-400 uppercase tracking-wide mb-1">Program</p>
-                        {row.programTimings.map((t, i) => {
-                          const duration = formatDuration(t.startTime, row.programTimings[i + 1]?.startTime)
-                          return (
-                            <div key={i} className="flex items-center gap-2 text-xs">
-                              <span className="text-slate-700 font-medium flex-1 min-w-0 truncate">{t.programName}</span>
-                              <span className="text-slate-400 tabular-nums flex-shrink-0">{formatTime(t.startTime)}</span>
-                              {duration && (
-                                <span className="flex-shrink-0 px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-500 tabular-nums font-medium">
-                                  {duration}
-                                </span>
-                              )}
-                            </div>
-                          )
-                        })}
-                      </div>
+                      <section>
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">Programme timings</h3>
+                        <div className="grid sm:grid-cols-2 gap-x-6 gap-y-1.5">
+                          {row.programTimings.map((t, i) => {
+                            const duration = formatDuration(t.startTime, row.programTimings[i + 1]?.startTime)
+                            const tone = CELL_TONES[i % CELL_TONES.length]
+                            return (
+                              <div key={i} className="flex items-center gap-2.5 rounded-xl px-3 py-2 bg-white border border-slate-100 shadow-sm">
+                                <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ background: tone.accent, boxShadow: `0 0 0 3px ${tone.accent}26` }} />
+                                <span className="text-sm text-slate-800 font-semibold flex-1 min-w-0 truncate">{t.programName}</span>
+                                <span className="text-xs font-bold tabular-nums flex-shrink-0" style={{ color: tone.accent }}>{formatTime(t.startTime)}</span>
+                                {duration && (
+                                  <span className="flex-shrink-0 px-2 py-0.5 rounded-full text-[11px] tabular-nums font-semibold"
+                                    style={{ background: tone.light, color: tone.accent }}>
+                                    {duration}
+                                  </span>
+                                )}
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </section>
                     )}
                   </div>
                 </div>
