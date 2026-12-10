@@ -1,4 +1,5 @@
 import { isoToDMY } from '../utils/date'
+import { CheckCircle2, ChevronDown, Clock, Users } from 'lucide-react'
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { Link, useSearchParams, useNavigate } from 'react-router-dom'
 import { format, addWeeks, subWeeks } from 'date-fns'
@@ -3187,15 +3188,17 @@ export default function SundayReport({ embedded = false }) {
 
 /** Fixed accent per category so the same section always reads the same color across reports. */
 const ACCENT_THEME = {
-  indigo:  { bg: 'bg-indigo-50/70',  border: 'border-indigo-100',  dot: 'bg-indigo-500',  badge: 'bg-indigo-600 text-white' },
-  violet:  { bg: 'bg-violet-50/70',  border: 'border-violet-100',  dot: 'bg-violet-500',  badge: 'bg-violet-600 text-white' },
-  sky:     { bg: 'bg-sky-50/70',     border: 'border-sky-100',     dot: 'bg-sky-500',     badge: 'bg-sky-600 text-white' },
-  amber:   { bg: 'bg-amber-50/70',   border: 'border-amber-100',   dot: 'bg-amber-500',   badge: 'bg-amber-600 text-white' },
-  emerald: { bg: 'bg-emerald-50/70', border: 'border-emerald-100', dot: 'bg-emerald-500', badge: 'bg-emerald-600 text-white' },
-  rose:    { bg: 'bg-rose-50/70',    border: 'border-rose-100',    dot: 'bg-rose-500',    badge: 'bg-rose-600 text-white' },
-  teal:    { bg: 'bg-teal-50/70',    border: 'border-teal-100',    dot: 'bg-teal-500',    badge: 'bg-teal-600 text-white' },
+  indigo:  { bg: 'bg-gradient-to-r from-indigo-50 to-white',  border: 'border-indigo-200',  dot: 'bg-indigo-500',  badge: 'bg-indigo-600 text-white',  chip: 'bg-white border-indigo-200 text-indigo-800' },
+  violet:  { bg: 'bg-gradient-to-r from-violet-50 to-white',  border: 'border-violet-200',  dot: 'bg-violet-500',  badge: 'bg-violet-600 text-white',  chip: 'bg-white border-violet-200 text-violet-800' },
+  sky:     { bg: 'bg-gradient-to-r from-sky-50 to-white',     border: 'border-sky-200',     dot: 'bg-sky-500',     badge: 'bg-sky-600 text-white',     chip: 'bg-white border-sky-200 text-sky-800' },
+  amber:   { bg: 'bg-gradient-to-r from-amber-50 to-white',   border: 'border-amber-200',   dot: 'bg-amber-500',   badge: 'bg-amber-600 text-white',   chip: 'bg-white border-amber-200 text-amber-800' },
+  emerald: { bg: 'bg-gradient-to-r from-emerald-50 to-white', border: 'border-emerald-200', dot: 'bg-emerald-500', badge: 'bg-emerald-600 text-white', chip: 'bg-white border-emerald-200 text-emerald-800' },
+  rose:    { bg: 'bg-gradient-to-r from-rose-50 to-white',    border: 'border-rose-200',    dot: 'bg-rose-500',    badge: 'bg-rose-600 text-white',    chip: 'bg-white border-rose-200 text-rose-800' },
+  teal:    { bg: 'bg-gradient-to-r from-teal-50 to-white',    border: 'border-teal-200',    dot: 'bg-teal-500',    badge: 'bg-teal-600 text-white',    chip: 'bg-white border-teal-200 text-teal-800' },
+  fuchsia: { bg: 'bg-gradient-to-r from-fuchsia-50 to-white', border: 'border-fuchsia-200', dot: 'bg-fuchsia-500', badge: 'bg-fuchsia-600 text-white', chip: 'bg-white border-fuchsia-200 text-fuchsia-800' },
+  orange:  { bg: 'bg-gradient-to-r from-orange-50 to-white',  border: 'border-orange-200',  dot: 'bg-orange-500',  badge: 'bg-orange-600 text-white',  chip: 'bg-white border-orange-200 text-orange-800' },
 }
-const CELL_ACCENT_CYCLE = ['indigo', 'sky', 'teal', 'violet']
+const CELL_ACCENT_CYCLE = ['indigo', 'sky', 'teal', 'violet', 'fuchsia', 'orange']
 
 function FiledSummaryView({ selectedDate, sortedProgram, programLogs, summaryComputed, onEdit }) {
   const {
@@ -3211,15 +3214,21 @@ function FiledSummaryView({ selectedDate, sortedProgram, programLogs, summaryCom
   }
   const logForItem = (item) => logByName[String(item?.programName || '').trim().toLowerCase()] || null
 
+  // Program Timings and Attendance Summary are one accordion: opening one closes the
+  // other, and tapping the open one closes it. Attendance starts open.
+  const [openSection, setOpenSection] = useState('attendance')
+  const toggleSection = (key) => setOpenSection((cur) => (cur === key ? null : key))
+  const timedCount = sortedProgram.filter((item) => logForItem(item)?.startTime).length
+
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden font-sans">
+    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden font-sans antialiased">
       {/* Header */}
-      <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3 bg-gradient-to-r from-emerald-50 to-white">
+      <div className="px-5 py-4 border-b border-emerald-100 flex items-center justify-between gap-3 bg-gradient-to-r from-emerald-50 via-teal-50/60 to-white">
         <div>
-          <p className="text-[11px] font-bold uppercase tracking-[0.15em] text-emerald-600 flex items-center gap-1">
-            <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500" /> Filed
-          </p>
-          <h2 className="text-xl font-extrabold text-slate-900 tracking-tight mt-0.5">
+          <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-[0.14em] text-white shadow-sm shadow-emerald-500/30">
+            <CheckCircle2 size={12} strokeWidth={2.6} /> Filed
+          </span>
+          <h2 className="text-xl font-extrabold text-slate-900 tracking-tight mt-1.5">
             {format(new Date(selectedDate + 'T00:00:00'), 'EEEE, dd/MM/yyyy')}
           </h2>
           <p className="text-slate-500 text-xs mt-1">This report has been saved. Tap Edit to make changes.</p>
@@ -3227,7 +3236,7 @@ function FiledSummaryView({ selectedDate, sortedProgram, programLogs, summaryCom
         <button
           type="button"
           onClick={onEdit}
-          className="px-4 min-h-[44px] py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 active:bg-slate-100 transition-colors flex-shrink-0"
+          className="px-4 min-h-[44px] py-2 rounded-xl border border-emerald-200 bg-white text-emerald-800 text-sm font-semibold hover:bg-emerald-50 active:bg-emerald-100 transition-colors flex-shrink-0"
         >
           ✎ Edit
         </button>
@@ -3235,86 +3244,121 @@ function FiledSummaryView({ selectedDate, sortedProgram, programLogs, summaryCom
 
       {/* Hero totals */}
       <div className="px-5 pt-5 grid grid-cols-3 gap-2.5">
-        <div className="bg-indigo-600 text-white rounded-2xl p-3.5 text-center shadow-sm shadow-indigo-200">
-          <p className="text-3xl font-extrabold tabular-nums tracking-tight">{total}</p>
-          <p className="text-[10px] text-indigo-200 font-bold uppercase tracking-wider mt-0.5">Total</p>
+        <div className="rounded-2xl p-3.5 text-center text-white bg-gradient-to-br from-indigo-600 to-violet-600 shadow-md shadow-indigo-500/25">
+          <p className="text-3xl font-extrabold tabular-nums tracking-tight leading-none">{total}</p>
+          <p className="text-[10px] text-indigo-100 font-bold uppercase tracking-[0.14em] mt-1.5">Total</p>
         </div>
-        <div className="bg-slate-50 border border-slate-100 rounded-2xl p-3.5 text-center">
-          <p className="text-3xl font-extrabold tabular-nums tracking-tight text-slate-800">{totalAdults}</p>
-          <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mt-0.5">Adults</p>
+        <div className="rounded-2xl p-3.5 text-center bg-gradient-to-br from-emerald-50 to-white border border-emerald-200">
+          <p className="text-3xl font-extrabold tabular-nums tracking-tight leading-none text-emerald-700">{totalAdults}</p>
+          <p className="text-[10px] text-emerald-600 font-bold uppercase tracking-[0.14em] mt-1.5">Adults</p>
         </div>
-        <div className="bg-slate-50 border border-slate-100 rounded-2xl p-3.5 text-center">
-          <p className="text-3xl font-extrabold tabular-nums tracking-tight text-slate-800">{riverKidsCount}</p>
-          <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mt-0.5">Kids</p>
+        <div className="rounded-2xl p-3.5 text-center bg-gradient-to-br from-pink-50 to-white border border-pink-200">
+          <p className="text-3xl font-extrabold tabular-nums tracking-tight leading-none text-pink-700">{riverKidsCount}</p>
+          <p className="text-[10px] text-pink-600 font-bold uppercase tracking-[0.14em] mt-1.5">Kids</p>
         </div>
       </div>
 
-      <div className="p-5 space-y-6">
+      <div className="p-5 space-y-3">
         {/* Program timings */}
         {sortedProgram.length > 0 && (
-          <div className="space-y-2.5">
-            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-[0.15em]">⏱ Program Timings</p>
-            <div className="space-y-1.5">
-              {sortedProgram.map((item, idx) => {
-                const log = logForItem(item)
-                const t = log?.startTime instanceof Date ? log.startTime : (log?.startTime ? new Date(log.startTime) : null)
-                const logTime = t ? format(t, 'HH:mm') : null
-                const delta = plannedDeltaMinutes(item.plannedTime, logTime)
-                const deltaLabel = delta === null ? null : delta === 0 ? 'On time' : delta > 0 ? `+${delta}m late` : `${-delta}m early`
-                const deltaCls = delta === 0 ? 'bg-emerald-100 text-emerald-700' : delta > 0 ? 'bg-red-100 text-red-700' : 'bg-sky-100 text-sky-700'
-                return (
-                  <div key={idx} className="flex items-center justify-between px-4 py-3 rounded-xl bg-slate-50 border border-slate-100">
-                    <span className="font-semibold text-slate-700 text-sm">{item.programName}</span>
-                    <div className="flex items-center gap-2">
-                      {item.plannedTime && (
-                        <span className="text-indigo-500 text-xs font-medium tabular-nums bg-indigo-50 px-1.5 py-0.5 rounded" title="Planned time">
-                          📋{item.plannedTime}
-                        </span>
-                      )}
-                      <span className="text-slate-500 text-sm font-medium tabular-nums" title="Actual time">
-                        {t ? format(t, 'h:mm a') : '—'}
+          <div className={`rounded-2xl border overflow-hidden transition-colors ${openSection === 'timings' ? 'border-amber-200 shadow-sm' : 'border-slate-200'}`}>
+            <button
+              type="button"
+              onClick={() => toggleSection('timings')}
+              aria-expanded={openSection === 'timings'}
+              className={`w-full flex items-center gap-3 px-4 py-3 text-left transition-colors ${openSection === 'timings' ? 'bg-gradient-to-r from-amber-100 via-orange-50 to-white' : 'bg-gradient-to-r from-amber-50/70 to-white hover:from-amber-100/70'}`}
+            >
+              <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-amber-500 to-orange-500 text-white flex items-center justify-center shadow-sm shadow-amber-500/30 flex-shrink-0">
+                <Clock size={16} strokeWidth={2.4} />
+              </span>
+              <span className="flex-1 min-w-0">
+                <span className="block text-[11px] font-extrabold uppercase tracking-[0.14em] text-amber-800">Program Timings</span>
+                <span className="block text-xs text-slate-500 tabular-nums">{timedCount} of {sortedProgram.length} items timed</span>
+              </span>
+              <ChevronDown size={18} className={`text-amber-700 transition-transform duration-200 ${openSection === 'timings' ? 'rotate-180' : ''}`} />
+            </button>
+            {openSection === 'timings' && (
+              <div className="p-3 space-y-1.5 bg-white">
+                {sortedProgram.map((item, idx) => {
+                  const log = logForItem(item)
+                  const t = log?.startTime instanceof Date ? log.startTime : (log?.startTime ? new Date(log.startTime) : null)
+                  const logTime = t ? format(t, 'HH:mm') : null
+                  const delta = plannedDeltaMinutes(item.plannedTime, logTime)
+                  const deltaLabel = delta === null ? null : delta === 0 ? 'On time' : delta > 0 ? `+${delta}m late` : `${-delta}m early`
+                  const deltaCls = delta === 0 ? 'bg-emerald-100 text-emerald-700' : delta > 0 ? 'bg-red-100 text-red-700' : 'bg-sky-100 text-sky-700'
+                  return (
+                    <div key={idx} className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-100">
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span className="w-6 h-6 rounded-lg bg-amber-100 text-amber-800 text-[11px] font-bold tabular-nums flex items-center justify-center flex-shrink-0">{idx + 1}</span>
+                        <span className="font-semibold text-slate-800 text-sm tracking-tight truncate">{item.programName}</span>
                       </span>
-                      {deltaLabel && (
-                        <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full whitespace-nowrap ${deltaCls}`}>{deltaLabel}</span>
-                      )}
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        {item.plannedTime && (
+                          <span className="text-indigo-600 text-xs font-semibold tabular-nums bg-indigo-50 px-1.5 py-0.5 rounded" title="Planned time">
+                            📋{item.plannedTime}
+                          </span>
+                        )}
+                        <span className={`text-sm font-bold tabular-nums ${t ? 'text-slate-900' : 'text-slate-400'}`} title="Actual time">
+                          {t ? format(t, 'h:mm a') : '—'}
+                        </span>
+                        {deltaLabel && (
+                          <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full whitespace-nowrap ${deltaCls}`}>{deltaLabel}</span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                )
-              })}
-            </div>
+                  )
+                })}
+              </div>
+            )}
           </div>
         )}
 
         {/* Attendance summary */}
-        <div className="space-y-2.5">
-          <p className="text-[11px] font-bold text-slate-400 uppercase tracking-[0.15em]">👥 Attendance Summary</p>
-          <div className="space-y-2">
-            {cellRows.map((r, i) => (
-              <AttendanceRow key={r.id} label={r.name} count={r.count} names={r.names} accent={CELL_ACCENT_CYCLE[i % CELL_ACCENT_CYCLE.length]} />
-            ))}
-            <AttendanceRow label="Pastoral" count={pastoralCount} names={pastoralNames} accent="violet" />
-            <AttendanceRow label="Non Cell" count={nonCellCount} names={nonCellNames} accent="amber" />
-            <AttendanceRow label="Others" count={othersCount} names={othersNames} accent="sky" />
-            {(secondWeekCount + thirdWeekCount + fourthWeekCount) > 0 && (
-              <AttendanceRow
-                label="First Month Comers"
-                count={secondWeekCount + thirdWeekCount + fourthWeekCount}
-                names={[...secondWeekNames, ...thirdWeekNames, ...fourthWeekNames]}
-                accent="rose"
-              />
-            )}
-            <AttendanceRow label="New Comers" count={newcomersCount} names={newcomersNames} accent="emerald" />
-            <AttendanceRow label="River Kids" count={riverKidsCount} names={riverKidsNames} accent="teal" />
+        <div className={`rounded-2xl border overflow-hidden transition-colors ${openSection === 'attendance' ? 'border-indigo-200 shadow-sm' : 'border-slate-200'}`}>
+          <button
+            type="button"
+            onClick={() => toggleSection('attendance')}
+            aria-expanded={openSection === 'attendance'}
+            className={`w-full flex items-center gap-3 px-4 py-3 text-left transition-colors ${openSection === 'attendance' ? 'bg-gradient-to-r from-indigo-100 via-violet-50 to-white' : 'bg-gradient-to-r from-indigo-50/70 to-white hover:from-indigo-100/70'}`}
+          >
+            <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-500 text-white flex items-center justify-center shadow-sm shadow-indigo-500/30 flex-shrink-0">
+              <Users size={16} strokeWidth={2.4} />
+            </span>
+            <span className="flex-1 min-w-0">
+              <span className="block text-[11px] font-extrabold uppercase tracking-[0.14em] text-indigo-800">Attendance Summary</span>
+              <span className="block text-xs text-slate-500 tabular-nums">{total} total · {totalAdults} adults · {riverKidsCount} kids</span>
+            </span>
+            <ChevronDown size={18} className={`text-indigo-700 transition-transform duration-200 ${openSection === 'attendance' ? 'rotate-180' : ''}`} />
+          </button>
+          {openSection === 'attendance' && (
+            <div className="p-3 space-y-2 bg-white">
+              {cellRows.map((r, i) => (
+                <AttendanceRow key={r.id} label={r.name} count={r.count} names={r.names} accent={CELL_ACCENT_CYCLE[i % CELL_ACCENT_CYCLE.length]} />
+              ))}
+              <AttendanceRow label="Pastoral" count={pastoralCount} names={pastoralNames} accent="violet" />
+              <AttendanceRow label="Non Cell" count={nonCellCount} names={nonCellNames} accent="amber" />
+              <AttendanceRow label="Others" count={othersCount} names={othersNames} accent="sky" />
+              {(secondWeekCount + thirdWeekCount + fourthWeekCount) > 0 && (
+                <AttendanceRow
+                  label="First Month Comers"
+                  count={secondWeekCount + thirdWeekCount + fourthWeekCount}
+                  names={[...secondWeekNames, ...thirdWeekNames, ...fourthWeekNames]}
+                  accent="rose"
+                />
+              )}
+              <AttendanceRow label="New Comers" count={newcomersCount} names={newcomersNames} accent="emerald" />
+              <AttendanceRow label="River Kids" count={riverKidsCount} names={riverKidsNames} accent="teal" />
 
-            <div className="flex justify-between px-4 py-3.5 rounded-xl bg-indigo-50 border border-indigo-100 text-sm font-bold mt-1">
-              <span className="text-indigo-900">Total Adults</span>
-              <span className="tabular-nums text-indigo-900">{totalAdults}</span>
+              <div className="flex justify-between px-4 py-3.5 rounded-xl bg-gradient-to-r from-indigo-50 to-violet-50 border border-indigo-200 text-sm font-bold mt-1">
+                <span className="text-indigo-900">Total Adults</span>
+                <span className="tabular-nums text-indigo-900">{totalAdults}</span>
+              </div>
+              <div className="flex justify-between px-4 py-3.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 text-sm font-bold shadow-md shadow-indigo-500/25">
+                <span className="text-white">Total Attendance</span>
+                <span className="tabular-nums text-white">{total}</span>
+              </div>
             </div>
-            <div className="flex justify-between px-4 py-3.5 rounded-xl bg-indigo-600 text-sm font-bold shadow-sm shadow-indigo-200">
-              <span className="text-white">Total Attendance</span>
-              <span className="tabular-nums text-white">{total}</span>
-            </div>
-          </div>
+          )}
         </div>
       </div>
     </div>
@@ -3334,7 +3378,7 @@ function AttendanceRow({ label, count, names, accent = 'indigo' }) {
           <span className={`w-2 h-2 rounded-full flex-shrink-0 ${theme.dot}`} />
           <span className="text-sm font-semibold text-slate-700 tracking-tight truncate">{label}</span>
         </div>
-        <span className={`text-xs font-bold tabular-nums px-2.5 py-1 rounded-full flex-shrink-0 ${theme.badge}`}>{count}</span>
+        <span className={`text-xs font-bold tabular-nums min-w-[2rem] text-center px-2.5 py-1 rounded-full flex-shrink-0 shadow-sm ${theme.badge}`}>{count}</span>
       </div>
       {names?.length > 0 && (
         <ul className="flex flex-wrap gap-1.5 mt-2.5">
@@ -3347,7 +3391,7 @@ function AttendanceRow({ label, count, names, accent = 'indigo' }) {
                 className={`inline-flex items-center gap-1 border text-xs font-medium px-2.5 py-1 rounded-full shadow-sm ${
                   isSeniorPastor
                     ? 'bg-amber-100 border-amber-300 text-amber-800 font-bold'
-                    : 'bg-white border-slate-200 text-slate-600'
+                    : theme.chip
                 }`}
               >
                 {n}
