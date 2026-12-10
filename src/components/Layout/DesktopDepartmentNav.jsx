@@ -171,7 +171,7 @@ export default function DesktopDepartmentNav() {
       {hasTabs && (
         <nav
           aria-label={`${activeItem.label} tabs`}
-          className="relative z-30 pointer-events-auto max-w-full h-9 px-1.5 flex items-center gap-1 overflow-x-auto scrollbar-hide rounded-full bg-white/70 backdrop-blur-xl border border-white/70 shadow-md shadow-slate-900/5 ring-1 ring-slate-900/5"
+          className="relative z-30 pointer-events-auto max-w-full h-8 px-1 flex items-center gap-0.5 overflow-x-auto scrollbar-hide rounded-full bg-white/70 backdrop-blur-xl border border-white/70 shadow-md shadow-slate-900/5 ring-1 ring-slate-900/5"
         >
           {activeItem.subpages.map((sp) => {
             const active = sp.key === activeSubpageKey
@@ -180,8 +180,8 @@ export default function DesktopDepartmentNav() {
                 key={sp.key}
                 to={sp.to}
                 aria-current={active ? 'page' : undefined}
-                className={`flex-shrink-0 px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
-                  active ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-200/70'
+                className={`flex-shrink-0 px-2.5 py-0.5 rounded-full text-[11px] leading-5 font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                  active ? 'bg-indigo-600 text-white font-semibold shadow-sm' : 'text-slate-600 hover:bg-slate-200/70'
                 }`}
               >
                 {sp.label}

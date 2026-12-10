@@ -1222,13 +1222,13 @@ function SubTabBar({ active, onChange }) {
     { id: 'design', label: 'Design Program' },
   ]
   return (
-    <div className="inline-flex gap-1 p-1 mb-4 rounded-2xl bg-white/70 backdrop-blur border border-slate-200 shadow-sm">
+    <div className="inline-flex gap-0.5 p-0.5 mb-3 rounded-xl bg-white/70 backdrop-blur border border-slate-200 shadow-sm">
       {tabs.map((t) => (
         <button
           key={t.id}
           type="button"
           onClick={() => onChange(t.id)}
-          className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all ${
+          className={`px-3 py-1 rounded-lg text-xs sm:text-[13px] font-semibold transition-all ${
             active === t.id
               ? 'bg-gradient-to-r from-violet-500 to-fuchsia-500 text-white shadow-md shadow-violet-500/30'
               : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'

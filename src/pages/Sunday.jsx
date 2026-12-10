@@ -11,20 +11,20 @@ function SubTabBar({ active, onChange }) {
     { id: 'program', label: 'Program', Icon: ListOrdered },
   ]
   return (
-    <div className="px-4 pt-3">
-      <div className="inline-flex gap-1 p-1 rounded-2xl bg-white/80 backdrop-blur border border-indigo-100 shadow-sm">
+    <div className="px-4 pt-2">
+      <div className="inline-flex gap-0.5 p-0.5 rounded-xl bg-white/80 backdrop-blur border border-indigo-100 shadow-sm">
         {tabs.map((t) => (
           <button
             key={t.id}
             type="button"
             onClick={() => onChange(t.id)}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold transition-all ${
+            className={`flex items-center gap-1 px-3 py-1 rounded-lg text-xs sm:text-[13px] font-semibold transition-all ${
               active === t.id
                 ? 'bg-gradient-to-r from-indigo-600 to-blue-500 text-white shadow-md shadow-indigo-500/30'
                 : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
             }`}
           >
-            <t.Icon size={15} strokeWidth={2.2} />
+            <t.Icon size={13} strokeWidth={2.2} />
             {t.label}
           </button>
         ))}
