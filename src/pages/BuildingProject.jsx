@@ -420,7 +420,7 @@ export default function BuildingProject() {
   useEffect(() => {
     if (!modal || modal.kind === 'expense' || people.length) return
     getMergedPeopleDirectory()
-      .then((list) => {
+      .then(({ people: list = [] } = {}) => {
         const seen = new Set()
         setPeople(list.filter((p) => p.name && !seen.has(nameKey(p.name)) && seen.add(nameKey(p.name)))
           .map((p, i) => ({ id: p.id || String(i), name: String(p.name).trim() })))
