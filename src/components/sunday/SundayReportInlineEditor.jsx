@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { format, parseISO } from 'date-fns'
 import { Check, Loader2, Plus, X } from 'lucide-react'
 import {
@@ -93,6 +94,121 @@ function TypedAdder({ exclude, onAdd }) {
   )
 }
 
+// Nested pop-up over the report pop-up: one cell's roster as a checklist. Ticks land
+// in the editor's draft straight away (the cell card's count updates live); Done /
+// Close / Escape / backdrop only close this window — the report pop-up stays open,
+// and nothing is saved until Save Changes.
+function CellChecklistModal({ cellName, tone, roster, loading, stored, isPresent, onToggle, onSetAll, onRemoveExtra, onClose }) {
+  const [q, setQ] = useState('')
+  useEffect(() => {
+    // Capture phase on window runs before the report pop-up's document listener, so
+    // Escape closes only this window.
+    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [onClose])
+
+  const rosterKeys = new Set(roster.flatMap((m) => [nk(m.name), nk(m.alt)]).filter(Boolean))
+  const extras = stored.filter((n) => !rosterKeys.has(nk(n)))
+  const query = nk(q)
+  const shown = query ? roster.filter((m) => nk(m.label).includes(query) || nk(m.name).includes(query)) : roster
+  const presentCount = stored.length
+
+  return createPortal(
+    <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-slate-900/40 sm:p-6"
+      onClick={(e) => { e.stopPropagation(); onClose() }}>
+      <div role="dialog" aria-modal="true" aria-label={`${cellName} attendance`}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full sm:max-w-lg max-h-[85vh] flex flex-col bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden">
+        <div className="px-5 py-4 flex items-center gap-3 text-white" style={{ background: `linear-gradient(135deg, ${tone.accent}, ${tone.accent}cc)` }}>
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-white/80">Tick who came</p>
+            <p className="text-lg font-black truncate">{cellName}</p>
+          </div>
+          <span className="rounded-2xl bg-white/20 ring-1 ring-white/30 px-3 py-1.5 text-center leading-none">
+            <span className="block text-2xl font-black tabular-nums">{presentCount}</span>
+            <span className="block text-[10px] font-semibold text-white/85 mt-0.5">present</span>
+          </span>
+          <button type="button" onClick={onClose} aria-label="Close"
+            className="w-9 h-9 rounded-xl flex items-center justify-center bg-white/15 hover:bg-white/30 ring-1 ring-white/30">
+            <X size={16} strokeWidth={2.4} />
+          </button>
+        </div>
+
+        {roster.length > 0 && (
+          <div className="px-4 pt-3 pb-2 space-y-2 border-b border-slate-100">
+            {roster.length > 10 && (
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search members"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300" />
+            )}
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-slate-500 tabular-nums">{roster.filter(isPresent).length} of {roster.length} members</span>
+              <span className="flex-1" />
+              <button type="button" onClick={() => onSetAll(true)} className="font-semibold hover:underline" style={{ color: tone.accent }}>Tick all</button>
+              <span className="text-slate-300">·</span>
+              <button type="button" onClick={() => onSetAll(false)} className="font-semibold text-slate-500 hover:underline">Clear</button>
+            </div>
+          </div>
+        )}
+
+        <div className="flex-1 overflow-y-auto px-2 py-2">
+          {loading ? (
+            <p className="flex items-center gap-2 px-3 py-4 text-sm text-slate-500"><Loader2 size={16} className="animate-spin" /> Loading members…</p>
+          ) : roster.length === 0 && extras.length === 0 ? (
+            <p className="px-3 py-4 text-sm text-slate-500">No active members on this cell's roster.</p>
+          ) : (
+            <>
+              {shown.map((m) => {
+                const on = isPresent(m)
+                return (
+                  <label key={m.name}
+                    className="flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer select-none transition-colors hover:bg-slate-50"
+                    style={on ? { background: tone.light } : undefined}>
+                    <input type="checkbox" checked={on} onChange={() => onToggle(m)} className="sr-only" />
+                    <span className="w-5 h-5 rounded-md border-2 flex items-center justify-center flex-shrink-0 transition-colors"
+                      style={on ? { background: tone.accent, borderColor: tone.accent, color: '#fff' } : { borderColor: '#cbd5e1' }}>
+                      {on && <Check size={13} strokeWidth={3} />}
+                    </span>
+                    <span className={`text-sm ${on ? 'font-semibold text-slate-900' : 'text-slate-700'}`}>{m.label}</span>
+                  </label>
+                )
+              })}
+              {shown.length === 0 && <p className="px-3 py-4 text-sm text-slate-500">No member matches “{q}”.</p>}
+              {extras.length > 0 && (
+                <div className="mt-2 px-3 pt-3 border-t border-slate-100">
+                  <p className="text-[11px] font-semibold text-slate-500 mb-1.5">Marked present but not on the current roster</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {extras.map((n) => (
+                      <span key={`x-${n}`} className="inline-flex items-center gap-1 rounded-full border border-dashed pl-2.5 pr-1 py-1 text-xs font-semibold bg-white text-slate-600"
+                        style={{ borderColor: tone.accent }}>
+                        {n}
+                        <button type="button" onClick={() => onRemoveExtra(n)} aria-label={`Remove ${n}`}
+                          className="w-5 h-5 rounded-full flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50">
+                          <X size={12} strokeWidth={2.6} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        <div className="px-4 py-3 border-t border-slate-100 flex items-center justify-between gap-2 bg-slate-50/80">
+          <p className="text-[11px] text-slate-500">Changes are kept — use Save Changes on the report to store them.</p>
+          <button type="button" onClick={onClose}
+            className="px-5 py-2 rounded-xl text-white text-sm font-bold shadow-md active:scale-[0.98] transition flex-shrink-0"
+            style={{ background: tone.accent }}>
+            Done
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  )
+}
+
 export default function SundayReportInlineEditor({ date, cellCols, statTones, cellTones, userEmail, onCancel, onSaved, onDirtyChange }) {
   const [raw, setRaw] = useState(null)
   const [draft, setDraft] = useState(null)
@@ -181,6 +297,22 @@ export default function SundayReportInlineEditor({ date, cellCols, statTones, ce
       }
     })
   }
+  const setAllMembers = (cellId, roster, on) => setDraft((d) => {
+    const keysOf = (m) => [nk(m.name), nk(m.alt)].filter(Boolean)
+    const allKeys = new Set(roster.flatMap(keysOf))
+    const list = d.sundayCellAttendance[cellId] || []
+    const away = d.sundayCellAway[cellId] || []
+    if (!on) {
+      return { ...d, sundayCellAttendance: { ...d.sundayCellAttendance, [cellId]: list.filter((x) => !allKeys.has(nk(x))) } }
+    }
+    const have = new Set(list.map(nk))
+    const add = roster.filter((m) => !keysOf(m).some((k) => have.has(k))).map((m) => m.name)
+    return {
+      ...d,
+      sundayCellAttendance: { ...d.sundayCellAttendance, [cellId]: [...list, ...add] },
+      sundayCellAway: { ...d.sundayCellAway, [cellId]: away.filter((x) => !allKeys.has(nk(x))) },
+    }
+  })
   const removeCellName = (cellId, name) => setDraft((d) => ({
     ...d,
     sundayCellAttendance: { ...d.sundayCellAttendance, [cellId]: (d.sundayCellAttendance[cellId] || []).filter((x) => nk(x) !== nk(name)) },
@@ -245,6 +377,61 @@ export default function SundayReportInlineEditor({ date, cellCols, statTones, ce
 
         {draft && live && (
           <>
+            {/* Cell attendance — first; tapping a cell opens its checklist pop-up */}
+            {cellCols.length > 0 && (() => {
+              const counts = cellCols.map((c) => (draft.sundayCellAttendance[c.id] || []).length)
+              const maxCount = Math.max(1, ...counts)
+              const cellTotal = counts.reduce((a, b) => a + b, 0)
+              return (
+                <section>
+                  <div className="flex items-baseline justify-between gap-2 mb-2.5">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Cell groups <span className="normal-case font-medium text-slate-400">· tap a cell to tick who came</span>
+                    </h3>
+                    <span className="text-xs font-bold text-violet-700 bg-violet-100 rounded-full px-2.5 py-0.5 tabular-nums">{cellTotal} from cells</span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+                    {cellCols.map((c, i) => {
+                      const count = counts[i]
+                      const tone = cellTones[i % cellTones.length]
+                      return (
+                        <button key={c.id} type="button" onClick={() => setOpenCell(c.id)}
+                          className="text-left rounded-xl px-3 py-2.5 border bg-white cursor-pointer hover:shadow-md hover:border-slate-300 active:scale-[0.98] transition-all"
+                          style={{ borderColor: '#e2e8f0' }}>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-semibold text-slate-700 truncate">{c.name}</span>
+                            <span className="text-lg font-black tabular-nums flex-shrink-0" style={{ color: tone.accent }}>{count}</span>
+                          </div>
+                          <div className="mt-1.5 h-1.5 rounded-full overflow-hidden" style={{ background: `${tone.accent}1a` }}>
+                            <div className="h-full rounded-full transition-all duration-300" style={{ width: `${Math.round((count / maxCount) * 100)}%`, background: tone.accent }} />
+                          </div>
+                        </button>
+                      )
+                    })}
+                  </div>
+                  {openCell && (() => {
+                    const idx = cellCols.findIndex((x) => x.id === openCell)
+                    const c = cellCols[idx]
+                    if (!c) return null
+                    return (
+                      <CellChecklistModal
+                        cellName={c.name}
+                        tone={cellTones[idx % cellTones.length]}
+                        roster={members?.[c.id] || []}
+                        loading={!members}
+                        stored={draft.sundayCellAttendance[c.id] || []}
+                        isPresent={(m) => isPresent(c.id, m)}
+                        onToggle={(m) => toggleMember(c.id, m)}
+                        onSetAll={(on) => setAllMembers(c.id, members?.[c.id] || [], on)}
+                        onRemoveExtra={(n) => removeCellName(c.id, n)}
+                        onClose={() => setOpenCell(null)}
+                      />
+                    )
+                  })()}
+                </section>
+              )
+            })()}
+
             {/* Attendance lists */}
             <section>
               <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2.5">
@@ -299,93 +486,6 @@ export default function SundayReportInlineEditor({ date, cellCols, statTones, ce
                 })}
               </div>
             </section>
-
-            {/* Cell attendance — member checkboxes */}
-            {cellCols.length > 0 && (() => {
-              const counts = cellCols.map((c) => (draft.sundayCellAttendance[c.id] || []).length)
-              const maxCount = Math.max(1, ...counts)
-              const cellTotal = counts.reduce((a, b) => a + b, 0)
-              return (
-                <section>
-                  <div className="flex items-baseline justify-between gap-2 mb-2.5">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                      Cell groups <span className="normal-case font-medium text-slate-400">· tap a cell to tick who came</span>
-                    </h3>
-                    <span className="text-xs font-bold text-violet-700 bg-violet-100 rounded-full px-2.5 py-0.5 tabular-nums">{cellTotal} from cells</span>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
-                    {cellCols.map((c, i) => {
-                      const count = counts[i]
-                      const isOpen = openCell === c.id
-                      const tone = cellTones[i % cellTones.length]
-                      return (
-                        <button key={c.id} type="button" onClick={() => setOpenCell(isOpen ? null : c.id)}
-                          className="text-left rounded-xl px-3 py-2.5 border bg-white cursor-pointer hover:shadow-md active:scale-[0.98] transition-all"
-                          style={{ background: isOpen ? tone.light : '#fff', borderColor: isOpen ? tone.accent : '#e2e8f0' }}>
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-sm font-semibold text-slate-700 truncate">{c.name}</span>
-                            <span className="text-lg font-black tabular-nums flex-shrink-0" style={{ color: tone.accent }}>{count}</span>
-                          </div>
-                          <div className="mt-1.5 h-1.5 rounded-full overflow-hidden" style={{ background: `${tone.accent}1a` }}>
-                            <div className="h-full rounded-full" style={{ width: `${Math.round((count / maxCount) * 100)}%`, background: tone.accent }} />
-                          </div>
-                        </button>
-                      )
-                    })}
-                  </div>
-                  {openCell && (() => {
-                    const idx = cellCols.findIndex((x) => x.id === openCell)
-                    const c = cellCols[idx]
-                    if (!c) return null
-                    const tone = cellTones[idx % cellTones.length]
-                    const roster = members?.[c.id] || []
-                    const stored = draft.sundayCellAttendance[c.id] || []
-                    const rosterKeys = new Set(roster.flatMap((m) => [nk(m.name), nk(m.alt)]).filter(Boolean))
-                    const extras = stored.filter((n) => !rosterKeys.has(nk(n)))
-                    return (
-                      <div className="mt-3 rounded-2xl border px-4 py-3" style={{ background: tone.light, borderColor: `${tone.accent}40` }}>
-                        <p className="text-sm font-bold mb-2" style={{ color: tone.accent }}>{c.name} · {stored.length} present</p>
-                        {!members ? (
-                          <p className="flex items-center gap-2 text-xs text-slate-500"><Loader2 size={14} className="animate-spin" /> Loading members…</p>
-                        ) : roster.length === 0 && extras.length === 0 ? (
-                          <p className="text-xs text-slate-500">No active members on this cell's roster.</p>
-                        ) : (
-                          <div className="flex flex-wrap gap-1.5">
-                            {roster.map((m) => {
-                              const on = isPresent(c.id, m)
-                              return (
-                                <button key={m.name} type="button" onClick={() => toggleMember(c.id, m)} aria-pressed={on}
-                                  className="inline-flex items-center gap-1.5 rounded-full border pl-1.5 pr-3 py-1 text-xs font-semibold cursor-pointer active:scale-[0.97] transition"
-                                  style={on
-                                    ? { background: tone.accent, borderColor: tone.accent, color: '#fff' }
-                                    : { background: '#fff', borderColor: `${tone.accent}40`, color: '#475569' }}>
-                                  <span className="w-4 h-4 rounded-full flex items-center justify-center"
-                                    style={{ background: on ? 'rgba(255,255,255,0.25)' : `${tone.accent}1a` }}>
-                                    {on && <Check size={11} strokeWidth={3} />}
-                                  </span>
-                                  {m.label}
-                                </button>
-                              )
-                            })}
-                            {extras.map((n) => (
-                              <span key={`x-${n}`} title="Marked present, but not on this cell's current roster"
-                                className="inline-flex items-center gap-1 rounded-full border border-dashed pl-2.5 pr-1 py-1 text-xs font-semibold bg-white text-slate-600"
-                                style={{ borderColor: tone.accent }}>
-                                {n}
-                                <button type="button" onClick={() => removeCellName(c.id, n)} aria-label={`Remove ${n}`}
-                                  className="w-5 h-5 rounded-full flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50">
-                                  <X size={12} strokeWidth={2.6} />
-                                </button>
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })()}
-                </section>
-              )
-            })()}
 
             {/* Service notes */}
             <section>
