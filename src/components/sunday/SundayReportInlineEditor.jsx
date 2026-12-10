@@ -94,6 +94,94 @@ function TypedAdder({ exclude, onAdd }) {
   )
 }
 
+// Attendee names as plain text. Clicking a name highlights it (rounded tinted box)
+// with Edit / Remove beside it; clicking anywhere else deselects. Edit follows the
+// visitor-first rule: Others is renamed in a text box, every other section swaps the
+// person by picking from its own list (directory / D-Light visitors / River Kids).
+function NameList({ names, tone, picker, visitors, kids, onRemove, onReplace }) {
+  const [sel, setSel] = useState(null)     // index of the highlighted name
+  const [editing, setEditing] = useState(false)
+  const [draftName, setDraftName] = useState('')
+  const ref = useRef(null)
+
+  useEffect(() => {
+    if (sel === null) return undefined
+    const onDown = (e) => { if (ref.current && !ref.current.contains(e.target)) { setSel(null); setEditing(false) } }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [sel])
+
+  if (!names.length) return null
+  const others = (i) => names.filter((_, j) => j !== i)
+  const finish = () => { setSel(null); setEditing(false) }
+  const replace = (i, n) => {
+    const name = String(n || '').trim()
+    if (!name) return
+    if (others(i).some((x) => nk(x) === nk(name))) { finish(); return } // already listed
+    onReplace(i, name); finish()
+  }
+
+  return (
+    <div ref={ref} className="space-y-2">
+      <p className="text-sm leading-7 text-slate-700">
+        {names.map((n, i) => {
+          const active = sel === i
+          return (
+            <span key={`${n}-${i}`} className="inline-flex items-center align-middle mr-1">
+              <button type="button"
+                onClick={() => { setSel(active ? null : i); setEditing(false) }}
+                aria-pressed={active}
+                className={`px-1.5 rounded-full transition-colors cursor-pointer ${active ? 'font-semibold' : 'hover:bg-white/80'}`}
+                style={active ? { background: tone.light, boxShadow: `0 0 0 1.5px ${tone.accent}`, color: tone.dark || tone.accent } : undefined}>
+                {n}
+              </button>
+              {active && !editing && (
+                <span className="inline-flex items-center gap-1 ml-1">
+                  <button type="button" onClick={() => { setEditing(true); setDraftName(n) }}
+                    className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50">
+                    Edit
+                  </button>
+                  <button type="button" onClick={() => { onRemove(i); finish() }}
+                    className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100">
+                    Remove
+                  </button>
+                </span>
+              )}
+              {!active && i < names.length - 1 && <span className="text-slate-300 ml-1">·</span>}
+            </span>
+          )
+        })}
+      </p>
+      {sel !== null && editing && (
+        <div className="rounded-xl border bg-white p-2.5 space-y-1.5" style={{ borderColor: `${tone.accent}55` }}>
+          <p className="text-[11px] font-semibold text-slate-500">
+            {picker === 'typed' ? <>Rename <b className="text-slate-700">{names[sel]}</b></> : <>Swap <b className="text-slate-700">{names[sel]}</b> for…</>}
+          </p>
+          {picker === 'typed' ? (
+            <div className="flex gap-1.5">
+              <input autoFocus value={draftName} onChange={(e) => setDraftName(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); replace(sel, draftName) } if (e.key === 'Escape') { e.stopPropagation(); finish() } }}
+                className="flex-1 min-w-0 px-3 py-1.5 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300" />
+              <button type="button" onClick={() => replace(sel, draftName)} disabled={!draftName.trim()}
+                className="px-3 rounded-lg text-white text-xs font-bold disabled:opacity-40" style={{ background: tone.accent }}>Save</button>
+              <button type="button" onClick={finish} className="px-2.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100">Cancel</button>
+            </div>
+          ) : (
+            <div className="flex gap-1.5 items-start">
+              <div className="flex-1 min-w-0">
+                {picker === 'directory' && <DirectoryPersonSearch compact exclude={names} placeholder="Search people directory…" onPick={(n) => replace(sel, n)} />}
+                {picker === 'visitors' && <NamePicker options={visitors || []} loading={!visitors} exclude={names} placeholder="Search D-Light visitors…" onPick={(n) => replace(sel, n)} />}
+                {picker === 'kids' && <NamePicker options={kids || []} loading={!kids} exclude={names} placeholder="Search River Kids…" onPick={(n) => replace(sel, n)} />}
+              </div>
+              <button type="button" onClick={finish} className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100">Cancel</button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // Nested pop-up over the report pop-up: one cell's roster as a checklist. Ticks land
 // in the editor's draft straight away (the cell card's count updates live); Done /
 // Close / Escape / backdrop only close this window — the report pop-up stays open,
@@ -457,20 +545,9 @@ export default function SundayReportInlineEditor({ date, cellCols, statTones, ce
                       {legacyOnly && (
                         <p className="text-[11px] text-amber-700 bg-amber-50 rounded-lg px-2 py-1">Older report: {count} counted without names. Adding names replaces that count.</p>
                       )}
-                      {list.length > 0 && (
-                        <ul className="flex flex-wrap gap-1.5">
-                          {list.map((n, i) => (
-                            <li key={`${n}-${i}`} className="inline-flex items-center gap-1 bg-white text-xs font-medium text-slate-700 pl-2.5 pr-1 py-0.5 rounded-full border"
-                              style={{ borderColor: `${tone.accent}40` }}>
-                              {n}
-                              <button type="button" onClick={() => removeFrom(sec.key, i)} aria-label={`Remove ${n}`}
-                                className="w-5 h-5 rounded-full flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50">
-                                <X size={12} strokeWidth={2.6} />
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
+                      <NameList names={list} tone={tone} picker={sec.picker} visitors={visitors} kids={kids}
+                        onRemove={(i) => removeFrom(sec.key, i)}
+                        onReplace={(i, n) => setList(sec.key, list.map((x, j) => (j === i ? n : x)))} />
                       {sec.picker === 'typed' && <TypedAdder exclude={list} onAdd={(n) => addTo(sec.key, n)} />}
                       {sec.picker === 'directory' && (
                         <DirectoryPersonSearch compact exclude={list} placeholder="Search people directory…" onPick={(n) => addTo(sec.key, n)} />
