@@ -21,12 +21,12 @@ const FIXED_COLS = [
 // Colours for the Sunday pop-up: one per attendance group, and a rotating set for
 // cell groups / programme rows.
 const STAT_TONES = {
-  othersCount:         { accent: '#0284c7', dark: '#075985', light: '#e0f2fe', emoji: '🙋' },
-  nonCellCount:        { accent: '#d97706', dark: '#92400e', light: '#fef3c7', emoji: '🧭' },
-  riverKidsCount:      { accent: '#db2777', dark: '#9d174d', light: '#fce7f3', emoji: '🧒' },
-  secondWeekAttendees: { accent: '#7c3aed', dark: '#5b21b6', light: '#ede9fe', emoji: '🔁' },
-  newcomers:           { accent: '#059669', dark: '#065f46', light: '#d1fae5', emoji: '✨' },
-  totalAdults:         { accent: '#4f46e5', dark: '#3730a3', light: '#e0e7ff', emoji: '👥' },
+  othersCount:         { accent: '#0284c7', dark: '#075985', light: '#e0f2fe' },
+  nonCellCount:        { accent: '#d97706', dark: '#92400e', light: '#fef3c7' },
+  riverKidsCount:      { accent: '#db2777', dark: '#9d174d', light: '#fce7f3' },
+  secondWeekAttendees: { accent: '#7c3aed', dark: '#5b21b6', light: '#ede9fe' },
+  newcomers:           { accent: '#059669', dark: '#065f46', light: '#d1fae5' },
+  totalAdults:         { accent: '#4f46e5', dark: '#3730a3', light: '#e0e7ff' },
 }
 const CELL_TONES = [
   { accent: '#6366f1', light: '#eef2ff' },
@@ -809,13 +809,6 @@ export default function SundayReportsHistory() {
                         <span className="text-xs font-semibold text-white/80">total attendance</span>
                       </div>
                       <div className="flex items-center gap-1.5 ml-auto">
-                        <button
-                          type="button"
-                          onClick={() => setPrintRow(row)}
-                          className="px-4 py-2 rounded-xl bg-white text-indigo-700 text-sm font-bold shadow-md hover:bg-indigo-50 active:scale-[0.98] transition whitespace-nowrap"
-                        >
-                          📄 View Report
-                        </button>
                         <span className="rounded-xl bg-white/90 text-slate-700">
                           <KebabMenu
                             canEdit={canEdit}
@@ -853,10 +846,7 @@ export default function SundayReportsHistory() {
                           return (
                             <div key={c.key} className="rounded-2xl p-3.5 border shadow-sm"
                               style={{ background: `linear-gradient(135deg, ${tone.light}, #ffffff)`, borderColor: `${tone.accent}33` }}>
-                              <div className="flex items-center gap-1.5 mb-1">
-                                <span className="text-base leading-none">{tone.emoji}</span>
-                                <p className="text-[11px] font-bold uppercase tracking-wide truncate" style={{ color: tone.accent }}>{c.label}</p>
-                              </div>
+                              <p className="mb-1 text-[11px] font-bold uppercase tracking-wide truncate" style={{ color: tone.accent }}>{c.label}</p>
                               <p className="text-3xl font-black tabular-nums leading-tight" style={{ color: tone.dark }}>{val}</p>
                               {c.key !== 'totalAdults' && total > 0 && (
                                 <>
@@ -897,12 +887,10 @@ export default function SundayReportsHistory() {
                                 type="button"
                                 disabled={count === 0}
                                 onClick={() => setExpandedCell(isOpen ? null : c.id)}
-                                className={`text-left rounded-2xl px-3 py-2.5 border transition-all ${count === 0 ? 'opacity-50 cursor-default' : 'cursor-pointer hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98]'}`}
+                                className={`text-left rounded-xl px-3 py-2.5 border bg-white transition-all ${count === 0 ? 'opacity-50 cursor-default' : 'cursor-pointer hover:shadow-md active:scale-[0.98]'}`}
                                 style={{
                                   background: isOpen ? tone.light : '#fff',
-                                  borderColor: isOpen ? tone.accent : `${tone.accent}40`,
-                                  borderLeft: `4px solid ${tone.accent}`,
-                                  boxShadow: isOpen ? `0 0 0 3px ${tone.accent}30` : undefined,
+                                  borderColor: isOpen ? tone.accent : '#e2e8f0',
                                 }}
                               >
                                 <div className="flex items-center justify-between gap-2">
