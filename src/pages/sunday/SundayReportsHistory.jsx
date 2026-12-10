@@ -673,7 +673,7 @@ export default function SundayReportsHistory() {
   // ⋮ → Edit edits the open Sunday right inside the pop-up (SundayReportInlineEditor).
   const [editingDate, setEditingDate] = useState(null)
   const [editDirty, setEditDirty] = useState(false)
-  // Program / Timing bars in the pop-up — both collapsed each time a Sunday opens.
+  // Program Timings bar in the pop-up — collapsed each time a Sunday opens.
   const [openSecs, setOpenSecs] = useState({})
 
   useEffect(() => {
@@ -862,6 +862,76 @@ export default function SundayReportsHistory() {
                   </div>
 
                   <div className="px-4 sm:px-7 py-5 sm:py-6 space-y-6">
+                    {/* Program Timings — order of service + recorded start times in one
+                        collapsed bar at the top. Items are matched by name; anything
+                        timed but not on the pushed programme is listed after it. */}
+                    {(() => {
+                      const program = row.programList || []
+                      const timings = row.programTimings || []
+                      const key = (n) => String(n || '').trim().toLowerCase()
+                      const timingIdx = new Map()
+                      timings.forEach((t, i) => { if (!timingIdx.has(key(t.programName))) timingIdx.set(key(t.programName), i) })
+                      const used = new Set()
+                      const items = program.map((p) => {
+                        const i = timingIdx.get(key(p.programName))
+                        if (i !== undefined) used.add(i)
+                        return { name: p.programName, planned: p.plannedTime || '', timingIndex: i }
+                      })
+                      timings.forEach((t, i) => { if (!used.has(i)) items.push({ name: t.programName, planned: '', timingIndex: i }) })
+                      const open = !!openSecs.programTimings
+                      const timedCount = items.filter((it) => it.timingIndex !== undefined).length
+                      const subtitle = items.length === 0
+                        ? 'No programme or timings saved for this Sunday'
+                        : `${items.length} items · ${timedCount} timed${timings.length ? ` · started ${formatTime(timings[0].startTime)}` : ''}`
+                      return (
+                        <div className={`rounded-2xl border overflow-hidden ${open ? 'border-violet-200 shadow-sm' : 'border-slate-200'}`}>
+                          <button type="button" aria-expanded={open}
+                            onClick={() => setOpenSecs((s) => ({ ...s, programTimings: !s.programTimings }))}
+                            className={`w-full flex items-center gap-3 px-4 py-3 text-left transition-colors ${open ? 'bg-gradient-to-r from-violet-50 via-amber-50/60 to-white' : 'bg-white hover:bg-slate-50'}`}>
+                            <span className="w-2.5 h-8 rounded-full flex-shrink-0 bg-gradient-to-b from-violet-500 to-amber-500" />
+                            <span className="flex-1 min-w-0">
+                              <span className="block text-xs font-bold uppercase tracking-wider text-violet-700">Program Timings</span>
+                              <span className="block text-xs text-slate-500 tabular-nums">{subtitle}</span>
+                            </span>
+                            <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"
+                              className={`text-slate-400 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}>
+                              <path d="M5 8l5 5 5-5" />
+                            </svg>
+                          </button>
+                          {open && (
+                            <div className="px-3 pb-3 pt-1 bg-white">
+                              {items.length === 0 ? (
+                                <p className="px-1 py-2 text-sm text-slate-500">Nothing was pushed to or timed in Live Control for this Sunday.</p>
+                              ) : (
+                                <ol className="grid sm:grid-cols-2 gap-x-6 gap-y-1.5">
+                                  {items.map((it, i) => {
+                                    const t = it.timingIndex !== undefined ? timings[it.timingIndex] : null
+                                    const duration = t ? formatDuration(t.startTime, timings[it.timingIndex + 1]?.startTime) : null
+                                    const tone = CELL_TONES[i % CELL_TONES.length]
+                                    return (
+                                      <li key={`${it.name}-${i}`} className="flex items-center gap-2.5 rounded-xl px-3 py-2 bg-white border border-slate-100 shadow-sm">
+                                        <span className="w-6 h-6 rounded-lg text-white text-[11px] font-bold tabular-nums flex items-center justify-center flex-shrink-0" style={{ background: tone.accent }}>{i + 1}</span>
+                                        <span className="text-sm text-slate-800 font-semibold flex-1 min-w-0 truncate">{it.name}</span>
+                                        {it.planned && <span className="text-[11px] font-semibold text-slate-400 tabular-nums flex-shrink-0" title="Planned time">plan {it.planned}</span>}
+                                        <span className={`text-xs font-bold tabular-nums flex-shrink-0 ${t ? '' : 'text-slate-300'}`} style={t ? { color: tone.accent } : undefined} title="Recorded start">
+                                          {t ? formatTime(t.startTime) : '—'}
+                                        </span>
+                                        {duration && (
+                                          <span className="flex-shrink-0 px-2 py-0.5 rounded-full text-[11px] tabular-nums font-semibold" style={{ background: tone.light, color: tone.accent }}>
+                                            {duration}
+                                          </span>
+                                        )}
+                                      </li>
+                                    )
+                                  })}
+                                </ol>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })()}
+
                     {/* Attendance breakdown — one colour per group, with its share of the total */}
                     <section>
                       <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">Attendance breakdown</h3>
@@ -953,87 +1023,6 @@ export default function SundayReportsHistory() {
                           )
                         })()}
                       </section>
-                      )
-                    })()}
-
-                    {/* Program & Timing — collapsed accordion bars (both start closed) */}
-                    {(() => {
-                      const program = row.programList || []
-                      const timings = row.programTimings || []
-                      const bar = (key, title, subtitle, accent, from) => {
-                        const open = !!openSecs[key]
-                        return (
-                          <button type="button" aria-expanded={open}
-                            onClick={() => setOpenSecs((s) => ({ ...s, [key]: !s[key] }))}
-                            className={`w-full flex items-center gap-3 px-4 py-3 text-left transition-colors ${open ? `bg-gradient-to-r ${from} to-white` : 'bg-white hover:bg-slate-50'}`}>
-                            <span className="w-2.5 h-8 rounded-full flex-shrink-0" style={{ background: accent }} />
-                            <span className="flex-1 min-w-0">
-                              <span className="block text-xs font-bold uppercase tracking-wider" style={{ color: accent }}>{title}</span>
-                              <span className="block text-xs text-slate-500 tabular-nums">{subtitle}</span>
-                            </span>
-                            <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"
-                              className={`text-slate-400 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}>
-                              <path d="M5 8l5 5 5-5" />
-                            </svg>
-                          </button>
-                        )
-                      }
-                      return (
-                        <div className="space-y-2.5">
-                          <div className={`rounded-2xl border overflow-hidden ${openSecs.program ? 'border-violet-200 shadow-sm' : 'border-slate-200'}`}>
-                            {bar('program', 'Program', program.length ? `${program.length} items in the order of service` : 'No programme saved for this Sunday', '#7c3aed', 'from-violet-50')}
-                            {openSecs.program && (
-                              <div className="px-3 pb-3 pt-1 bg-white">
-                                {program.length === 0 ? (
-                                  <p className="px-1 py-2 text-sm text-slate-500">No programme was pushed to Live Control for this Sunday.</p>
-                                ) : (
-                                  <ol className="grid sm:grid-cols-2 gap-x-6 gap-y-1.5">
-                                    {program.map((p, i) => (
-                                      <li key={`${p.programName}-${i}`} className="flex items-center gap-2.5 rounded-xl px-3 py-2 bg-violet-50/50 border border-violet-100">
-                                        <span className="w-6 h-6 rounded-lg bg-violet-600 text-white text-[11px] font-bold tabular-nums flex items-center justify-center flex-shrink-0">{i + 1}</span>
-                                        <span className="text-sm font-semibold text-slate-800 flex-1 min-w-0 truncate">{p.programName}</span>
-                                        {p.plannedTime && <span className="text-xs font-semibold text-violet-700 tabular-nums flex-shrink-0">{p.plannedTime}</span>}
-                                      </li>
-                                    ))}
-                                  </ol>
-                                )}
-                              </div>
-                            )}
-                          </div>
-
-                          <div className={`rounded-2xl border overflow-hidden ${openSecs.timing ? 'border-amber-200 shadow-sm' : 'border-slate-200'}`}>
-                            {bar('timing', 'Timing', timings.length
-                              ? `${timings.length} items timed · started ${formatTime(timings[0].startTime)}`
-                              : 'No timings recorded', '#d97706', 'from-amber-50')}
-                            {openSecs.timing && (
-                              <div className="px-3 pb-3 pt-1 bg-white">
-                                {timings.length === 0 ? (
-                                  <p className="px-1 py-2 text-sm text-slate-500">No start times were recorded in Live Control for this Sunday.</p>
-                                ) : (
-                                  <div className="grid sm:grid-cols-2 gap-x-6 gap-y-1.5">
-                                    {timings.map((t, i) => {
-                                      const duration = formatDuration(t.startTime, timings[i + 1]?.startTime)
-                                      const tone = CELL_TONES[i % CELL_TONES.length]
-                                      return (
-                                        <div key={i} className="flex items-center gap-2.5 rounded-xl px-3 py-2 bg-white border border-slate-100 shadow-sm">
-                                          <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ background: tone.accent, boxShadow: `0 0 0 3px ${tone.accent}26` }} />
-                                          <span className="text-sm text-slate-800 font-semibold flex-1 min-w-0 truncate">{t.programName}</span>
-                                          <span className="text-xs font-bold tabular-nums flex-shrink-0" style={{ color: tone.accent }}>{formatTime(t.startTime)}</span>
-                                          {duration && (
-                                            <span className="flex-shrink-0 px-2 py-0.5 rounded-full text-[11px] tabular-nums font-semibold"
-                                              style={{ background: tone.light, color: tone.accent }}>
-                                              {duration}
-                                            </span>
-                                          )}
-                                        </div>
-                                      )
-                                    })}
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        </div>
                       )
                     })()}
 
