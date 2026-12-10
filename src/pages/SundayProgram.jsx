@@ -147,6 +147,22 @@ function DefaultProgramTab({ canEdit, userProfile, navigate }) {
   const [renameDraft, setRenameDraft] = useState('')
   const renameCancelledRef = useRef(false)
 
+  // "Select programme to add": a picked tile is cleared by a click anywhere outside
+  // the picker panel (its tiles, Position box and Add Programme button are inside it).
+  // Not while editing an existing row, where the pick is the edit's new name.
+  const pickerRef = useRef(null)
+  const pickedName = form.programName
+  useEffect(() => {
+    if (!pickedName || editingId) return undefined
+    const onDown = (e) => {
+      if (pickerRef.current && !pickerRef.current.contains(e.target)) {
+        setForm((f) => ({ ...f, programName: '' }))
+      }
+    }
+    document.addEventListener('pointerdown', onDown)
+    return () => document.removeEventListener('pointerdown', onDown)
+  }, [pickedName, editingId])
+
   // Reload dept inputs + notification whenever the push date changes
   useEffect(() => {
     if (!pushDate) return
@@ -430,14 +446,14 @@ function DefaultProgramTab({ canEdit, userProfile, navigate }) {
         const hasAnything = available.length > 0 || (!editingId && removedItems.length > 0)
         if (!editingId && !hasAnything) return null
         return (
-        <div className="space-y-3 rounded-2xl border border-slate-200/80 bg-white/80 backdrop-blur p-3 sm:p-4 shadow-sm">
+        <div ref={pickerRef} className="space-y-3 rounded-2xl border border-slate-200/80 bg-white/80 backdrop-blur p-3 sm:p-4 shadow-sm">
           <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
             {editingId ? 'Change programme' : 'Select programme to add'}
           </p>
           {(() => {
             if (!hasAnything) return null
             return (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2">
                 {!editingId && removedItems.map((item) => (
                   <button key={item.localId} type="button"
                     onClick={() => {
@@ -445,11 +461,11 @@ function DefaultProgramTab({ canEdit, userProfile, navigate }) {
                       setRemovedItems(prev => prev.filter(r => r.localId !== item.localId))
                       setForm(f => ({ ...f, programName: '' }))
                     }}
-                    title="Put back on the schedule"
-                    className="flex items-center gap-2 text-left px-3 py-2.5 rounded-xl text-xs font-semibold transition-all hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98]"
-                    style={{ background: '#ecfdf5', color: '#065f46', border: '1.5px dashed #10b981' }}>
-                    <span className="w-6 h-6 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center font-black flex-shrink-0">↩</span>
-                    <span className="min-w-0 truncate">{item.programName}</span>
+                    title={`Put “${item.programName}” back on the schedule`}
+                    className="group flex flex-col items-center justify-start gap-1.5 px-2 pt-3 pb-2.5 rounded-2xl text-center cursor-pointer select-none transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2"
+                    style={{ background: '#ecfdf5', border: '1.5px dashed #10b981' }}>
+                    <span className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-lg font-black transition-transform group-hover:scale-105">↩</span>
+                    <span className="w-full text-[11px] font-semibold leading-tight text-emerald-800 line-clamp-2 break-words">{item.programName}</span>
                   </button>
                 ))}
                 {available.map((p) => {
@@ -457,20 +473,27 @@ function DefaultProgramTab({ canEdit, userProfile, navigate }) {
                   const seg = segmentFor(p)
                   const SegIcon = seg.Icon
                   return (
-                    <button key={p} type="button" onClick={() => setForm((f) => ({ ...f, programName: p }))}
-                      className="flex items-center gap-2 text-left px-2.5 py-2.5 rounded-xl text-xs font-semibold transition-all hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98]"
+                    <button key={p} type="button" aria-pressed={isSel} title={p}
+                      // Clicking the picked tile again clears the pick.
+                      onClick={() => setForm((f) => ({ ...f, programName: f.programName === p ? '' : p }))}
+                      className="group relative flex flex-col items-center justify-start gap-1.5 px-2 pt-3 pb-2.5 rounded-2xl text-center cursor-pointer select-none transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:ring-offset-2"
                       style={{
-                        background: isSel ? `linear-gradient(135deg, ${seg.soft}, #fff)` : '#fff',
-                        color: isSel ? seg.accent : '#334155',
+                        background: isSel ? `linear-gradient(180deg, ${seg.soft}, #fff)` : '#fff',
                         border: `1.5px solid ${isSel ? seg.accent : '#e2e8f0'}`,
-                        borderLeft: `4px solid ${seg.accent}`,
-                        boxShadow: isSel ? `0 4px 14px ${seg.accent}33` : '0 1px 2px #0f172a0a',
+                        borderTop: `3px solid ${seg.accent}`,
+                        boxShadow: isSel ? `0 0 0 3px ${seg.accent}33, 0 6px 16px ${seg.accent}33` : '0 1px 2px #0f172a0a',
                       }}>
-                      <span className="w-6 h-6 rounded-lg flex items-center justify-center flex-shrink-0"
+                      {isSel && (
+                        <span className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-black text-white" style={{ background: seg.accent }}>✓</span>
+                      )}
+                      <span className="w-10 h-10 rounded-xl flex items-center justify-center transition-transform group-hover:scale-105"
                         style={{ background: isSel ? seg.accent : seg.light, color: isSel ? '#fff' : seg.accent }}>
-                        {isSel ? <span className="font-black text-[11px]">✓</span> : <SegIcon size={13} strokeWidth={2.2} />}
+                        <SegIcon size={18} strokeWidth={2.2} />
                       </span>
-                      <span className="min-w-0 truncate">{p}</span>
+                      <span className="w-full text-[11px] font-semibold leading-tight line-clamp-2 break-words"
+                        style={{ color: isSel ? seg.accent : '#334155' }}>
+                        {p}
+                      </span>
                     </button>
                   )
                 })}
@@ -485,7 +508,7 @@ function DefaultProgramTab({ canEdit, userProfile, navigate }) {
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-300" />
             </div>
             <button type="button" onClick={addRow} disabled={!form.programName}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-sm font-bold shadow-md shadow-indigo-500/30 hover:shadow-lg hover:shadow-indigo-500/40 active:scale-[0.98] transition-all disabled:opacity-40 disabled:shadow-none">
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl cursor-pointer disabled:cursor-not-allowed bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-sm font-bold shadow-md shadow-indigo-500/30 hover:shadow-lg hover:shadow-indigo-500/40 active:scale-[0.98] transition-all disabled:opacity-40 disabled:shadow-none">
               {!editingId && <Plus size={16} strokeWidth={2.5} />}
               {editingId ? 'Apply edit' : 'Add Programme'}
             </button>
