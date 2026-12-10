@@ -12,12 +12,11 @@ import PageAccessBar from '../access/PageAccessBar'
 // DepartmentDock is mobile's navigation dock (lg:hidden below the DesktopDepartmentNav
 // breakpoint) — pb-24 / pb-[7rem] keeps mobile page content clear of it.
 //
-// Every page's content sits in one shared wide column here (w-full, capped at
-// 1440px and centered, with padding that grows at sm/lg) — the one place this is
-// set for it to apply app-wide, rather than each page declaring its own width.
-// Dec 2026, user's call: pages should fill the desktop width next to the icon rail
-// instead of a narrow max-w-5xl centre column, so standard pages no longer add their
-// own narrow max-w-3xl/4xl/5xl wrappers. Candidate-facing forms (the public
+// Every page's content sits in one shared column here (w-full max-w-6xl, centered)
+// — the one place this is set for it to apply app-wide, rather than each page
+// declaring its own width. Dec 2026, user's call: wider than the old max-w-5xl
+// column but not full-width (1440px was tried and dialled back), with breathing
+// room on the sides; standard pages don't add their own narrow max-w-* wrappers. Candidate-facing forms (the public
 // /…-apply pages) render outside this layout and keep their own focused width.
 // The Accounts department (hub tabs plus its nested /entry sub-routes) drops the
 // cap entirely and goes edge-to-edge, matched by path prefix.
@@ -48,7 +47,7 @@ export default function MainLayout() {
         {/* pt- clears MobileHeader's fixed top bar, pb- clears DepartmentDock's floating
             button — both lg:hidden now, so both offsets zero out at lg: too. */}
         <div className="flex-1 pt-[calc(3rem_+_env(safe-area-inset-top,24px))] lg:pt-0 pb-[calc(7rem_+_env(safe-area-inset-bottom,0px))] lg:pb-0">
-          <div className={`w-full px-4 sm:px-6 lg:px-8 py-6 ${isAccountsFullWidth ? '' : 'max-w-[1440px] mx-auto'}`}>
+          <div className={`w-full px-4 sm:px-6 py-6 ${isAccountsFullWidth ? '' : 'max-w-6xl mx-auto'}`}>
             <PageAccessBar />
             <Outlet context={{ notifications, pendingApprovals, handleNotifAction, dismissNotification, addNotificationToTodo }} />
           </div>
