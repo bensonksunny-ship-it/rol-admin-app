@@ -5,10 +5,6 @@ import { Baby, BookOpen, Clock, Flag, HandHeart, Megaphone, Music, Plus, Sparkle
 import { useAuth } from '../context/AuthContext'
 import {
   getSundayProgramDefault,
-  setSundayProgramDefault,
-  pushProgramToSundayReport,
-  getSundayProgramDesign,
-  setSundayProgramDesign,
   sendProgramNotification,
   getProgramNotification,
   getDeptProgramInput,
@@ -18,6 +14,18 @@ import {
   setSundayProgramOwner,
   setSundayProgramPeople,
 } from '../services/firestore'
+// Cached reads + cache-invalidating saves (utils/sundayCache.js): reopening Program
+// paints from memory while a fresh copy syncs in the background.
+import {
+  peek as peekCache,
+  fetchFresh,
+  sameData,
+  sundayKeys,
+  sundayFetchers,
+  setSundayProgramDefault,
+  setSundayProgramDesign,
+  pushProgramToSundayReport,
+} from '../utils/sundayCache'
 import BackButton from '../components/BackButton'
 import DateInput from '../components/DateInput'
 import ProgramPeoplePanel from '../components/sunday/ProgramPeoplePanel'
@@ -122,7 +130,7 @@ function minsToTime(totalMins) {
 
 function DefaultProgramTab({ canEdit, userProfile, navigate }) {
   const [items, setItems] = useState([])
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(() => !peekCache(sundayKeys.programDocs))
   const [saving, setSaving] = useState(false)
   const [savedOk, setSavedOk] = useState(false)
   const [serviceStartTime, setServiceStartTime] = useState('')
@@ -182,9 +190,8 @@ function DefaultProgramTab({ canEdit, userProfile, navigate }) {
   }, [pushDate])
 
   useEffect(() => {
-    setLoading(true)
-    Promise.all([getSundayProgramDefault(), getSundayProgramDesign()])
-      .then(([defaultDoc, designDoc]) => {
+    const hit = peekCache(sundayKeys.programDocs)
+    const apply = ([defaultDoc, designDoc]) => {
         const rawList = defaultDoc.items?.length ? defaultDoc.items : [...DEFAULT_SEED]
         // Guard against duplicate programName rows already saved in Firestore
         // (e.g. the same block appended more than once by an earlier bug) —
@@ -232,13 +239,20 @@ function DefaultProgramTab({ canEdit, userProfile, navigate }) {
             defaultDoc.parallelPrograms || {}
           ).catch((e) => console.error('Failed to auto-clean duplicate programme rows', e))
         }
-      })
+    }
+    if (hit) {
+      apply(hit)
+      setLoading(false)
+    }
+    fetchFresh(sundayKeys.programDocs, sundayFetchers.programDocs)
+      .then((fresh) => { if (!hit || !sameData(hit, fresh)) apply(fresh) })
       .catch(() => {
+        if (hit) return
         setItems(DEFAULT_SEED.map((x, i) => ({ ...x, duration: 0, localId: `seed-${i}` })))
         setDesignedPrograms([])
       })
       .finally(() => setLoading(false))
-  }, [])
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const sorted = [...items].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
 
@@ -1310,7 +1324,7 @@ function DesignProgramTab({ canEdit, userProfile }) {
   const [customPrograms, setCustomPrograms] = useState([])
   const [designs, setDesigns] = useState({})
   const [customElements, setCustomElements] = useState([])
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(() => !peekCache(sundayKeys.programDocs))
   const [saving, setSaving] = useState(false)
   const [savedOk, setSavedOk] = useState(false)
   const [expandedProgram, setExpandedProgram] = useState(null)
@@ -1334,11 +1348,11 @@ function DesignProgramTab({ canEdit, userProfile }) {
   const expandedRef = useRef(null)
 
   useEffect(() => {
-    setLoading(true)
-    Promise.all([getSundayProgramDefault(), getSundayProgramDesign()])
-      .then(([defaultDoc, designDoc]) => {
+    const hit = peekCache(sundayKeys.programDocs)
+    const apply = ([defaultDoc, designDoc]) => {
+        // Copy before sorting: defaultDoc may be the shared cached object.
         const rawItems = defaultDoc?.items?.length
-          ? defaultDoc.items.sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+          ? [...defaultDoc.items].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
           : [...DEFAULT_SEED]
         // Guard against duplicate programName rows already saved on the schedule.
         const seenNames = new Set()
@@ -1382,10 +1396,16 @@ function DesignProgramTab({ canEdit, userProfile }) {
             userProfile?.email || 'unknown'
           ).catch((e) => console.error('Failed to auto-clean duplicate custom programs', e))
         }
-      })
-      .catch(() => setPrograms(DEFAULT_SEED.map((i) => i.programName)))
+    }
+    if (hit) {
+      apply(hit)
+      setLoading(false)
+    }
+    fetchFresh(sundayKeys.programDocs, sundayFetchers.programDocs)
+      .then((fresh) => { if (!hit || !sameData(hit, fresh)) apply(fresh) })
+      .catch(() => { if (!hit) setPrograms(DEFAULT_SEED.map((i) => i.programName)) })
       .finally(() => setLoading(false))
-  }, [])
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Bring the just-expanded card into view — it can sit anywhere in the grid and
   // its panel opens below the fold once the grid has more than a couple of rows.

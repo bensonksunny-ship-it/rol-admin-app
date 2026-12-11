@@ -8,6 +8,7 @@ import {
 } from '../../services/firestore'
 import { format, startOfMonth, endOfMonth, eachWeekOfInterval, endOfWeek, isThisMonth, startOfWeek, subWeeks, addDays, parseISO } from 'date-fns'
 import { isRealCellReportSubmission } from '../../utils/cellWeek'
+import { isCellOnBreak } from '../../utils/cellBreak'
 
 function ChartTooltip({ active, payload, label }) {
   if (!active || !payload?.length) return null
@@ -256,10 +257,12 @@ export default function FounderInsightsPanel() {
     )
   }
 
-  const activeCells = cells.filter(c => c.status !== 'inactive')
+  const openCells = cells.filter(c => c.status !== 'inactive')
+  // Cells on break aren't counted as active or as missing a report.
+  const activeCells = openCells.filter(c => !isCellOnBreak(c))
   // Reports carry either the cell doc id or the legacy logical cellId.
   const cellDocIdByReportKey = {}
-  activeCells.forEach(c => { cellDocIdByReportKey[c.id] = c.id; if (c.cellId) cellDocIdByReportKey[c.cellId] = c.id })
+  openCells.forEach(c => { cellDocIdByReportKey[c.id] = c.id; if (c.cellId) cellDocIdByReportKey[c.cellId] = c.id })
 
   // Cell reporting week = Monday–Sunday (ISO), the same band as the Cell Hub and
   // Reports tab. Only reports dated inside one window are summed — never a cell's

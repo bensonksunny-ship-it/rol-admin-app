@@ -37,6 +37,7 @@ import { getDepartmentRole } from '../utils/access'
 import { cellConflictMessage } from '../utils/cellDuplicates'
 import { canEditCellReport } from '../utils/cellReportPermissions'
 import { isRealCellReportSubmission } from '../utils/cellWeek'
+import { isCellOnBreak } from '../utils/cellBreak'
 import { calcTenureLabel } from '../utils/cellMemberCategory'
 import { computeDurationMinutes, formatMeetingTimeRange, isoToDMY } from '../utils/date'
 import BackButton from '../components/BackButton'
@@ -989,10 +990,13 @@ export default function CellReport() {
                         const row = directorRowsMap[c.id] || {}
                         const expectedDate = row.expectedDate || reportDateByCellId[c.id]
                         const submitted = !!row.submitted
-                        const isOverdue = !submitted && expectedDate && expectedDate < format(new Date(), 'yyyy-MM-dd')
-                        const statusLabel = submitted ? 'Submitted' : isOverdue ? 'Overdue' : 'Pending'
+                        const onBreak = !submitted && isCellOnBreak(c)
+                        const isOverdue = !submitted && !onBreak && expectedDate && expectedDate < format(new Date(), 'yyyy-MM-dd')
+                        const statusLabel = submitted ? 'Submitted' : onBreak ? 'On break' : isOverdue ? 'Overdue' : 'Pending'
                         const statusClass = submitted
                           ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                          : onBreak
+                            ? 'bg-slate-100 text-slate-600 border-slate-200'
                           : isOverdue
                             ? 'bg-red-100 text-red-700 border-red-200'
                             : 'bg-amber-100 text-amber-800 border-amber-200'
@@ -1449,10 +1453,13 @@ export default function CellReport() {
               {(() => {
                 const submitted = isRealCellReportSubmission(report)
                 const todayISO = format(new Date(), 'yyyy-MM-dd')
-                const isOverdue = !submitted && reportDate && reportDate < todayISO
-                const statusLabel = submitted ? 'Submitted' : isOverdue ? 'Overdue' : 'Pending'
+                const onBreak = !submitted && isCellOnBreak(cell)
+                const isOverdue = !submitted && !onBreak && reportDate && reportDate < todayISO
+                const statusLabel = submitted ? 'Submitted' : onBreak ? 'On break' : isOverdue ? 'Overdue' : 'Pending'
                 const statusClass = submitted
                   ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                  : onBreak
+                    ? 'bg-slate-100 text-slate-600 border-slate-200'
                   : isOverdue
                     ? 'bg-red-100 text-red-700 border-red-200'
                     : 'bg-amber-100 text-amber-800 border-amber-200'
@@ -1524,10 +1531,13 @@ export default function CellReport() {
                             {(() => {
                               const submitted = isRealCellReportSubmission(report)
                               const todayISO = format(new Date(), 'yyyy-MM-dd')
-                              const isOverdue = !submitted && reportDate && reportDate < todayISO
-                              const statusLabel = submitted ? 'Submitted' : isOverdue ? 'Overdue' : 'Pending'
+                              const onBreak = !submitted && isCellOnBreak(cell)
+                              const isOverdue = !submitted && !onBreak && reportDate && reportDate < todayISO
+                              const statusLabel = submitted ? 'Submitted' : onBreak ? 'On break' : isOverdue ? 'Overdue' : 'Pending'
                               const statusClass = submitted
                                 ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                                : onBreak
+                                  ? 'bg-slate-100 text-slate-600 border-slate-200'
                                 : isOverdue
                                   ? 'bg-red-100 text-red-700 border-red-200'
                                   : 'bg-amber-100 text-amber-800 border-amber-200'

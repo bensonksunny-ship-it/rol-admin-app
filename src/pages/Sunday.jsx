@@ -1,4 +1,6 @@
+import { useEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { prefetchLiveControl, prefetchProgram } from '../utils/sundayCache'
 import { ListOrdered, Radio, Sun } from 'lucide-react'
 import SundayReport from './SundayReport'
 import SundayProgram from './SundayProgram'
@@ -6,7 +8,13 @@ import { useAuth } from '../context/AuthContext'
 import BackButton from '../components/BackButton'
 import PageAccessBar from '../components/access/PageAccessBar'
 
-function SubTabBar({ active, onChange }) {
+// Warm a sub-tab's data before it's opened, so switching paints from the cache.
+const PREFETCH = {
+  livecontrol: (date) => prefetchLiveControl(date),
+  program: () => prefetchProgram(),
+}
+
+function SubTabBar({ active, onChange, onPrefetch }) {
   const tabs = [
     { id: 'livecontrol', label: 'Live Control', Icon: Radio },
     { id: 'program', label: 'Program', Icon: ListOrdered },
@@ -19,6 +27,9 @@ function SubTabBar({ active, onChange }) {
             key={t.id}
             type="button"
             onClick={() => onChange(t.id)}
+            onMouseEnter={() => onPrefetch(t.id)}
+            onFocus={() => onPrefetch(t.id)}
+            onTouchStart={() => onPrefetch(t.id)}
             className={`flex items-center gap-1 px-3 py-1 rounded-lg text-xs sm:text-[13px] font-semibold transition-all ${
               active === t.id
                 ? 'bg-gradient-to-r from-indigo-600 to-blue-500 text-white shadow-md shadow-indigo-500/30'
@@ -38,6 +49,16 @@ export default function Sunday() {
   const { isSundayMinistryDirector } = useAuth()
   const [searchParams, setSearchParams] = useSearchParams()
   const subTab = searchParams.get('subtab') || 'livecontrol'
+  const dateParam = searchParams.get('date')
+  const prefetchTab = (id) => PREFETCH[id]?.(dateParam)
+
+  // Once the open tab has had its turn, quietly warm the sibling tab too.
+  useEffect(() => {
+    if (!isSundayMinistryDirector) return undefined
+    const sibling = subTab === 'program' ? 'livecontrol' : 'program'
+    const t = setTimeout(() => PREFETCH[sibling](dateParam), 1500)
+    return () => clearTimeout(t)
+  }, [subTab, isSundayMinistryDirector]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!isSundayMinistryDirector) {
     return (
@@ -68,7 +89,7 @@ export default function Sunday() {
             <p className="hidden sm:block text-[11px] text-slate-500">Live Control and the order of service</p>
           </div>
         </div>
-        <SubTabBar active={subTab} onChange={setSubTab} />
+        <SubTabBar active={subTab} onChange={setSubTab} onPrefetch={prefetchTab} />
         <div className="ml-auto">
           <PageAccessBar inline />
         </div>

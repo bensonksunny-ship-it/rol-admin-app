@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { format } from 'date-fns'
 import { getCellReportsByCell } from '../../services/firestore'
 import { isRealCellReportSubmission, totalAttendanceFromCellReport } from '../../utils/cellWeek'
 import { isoToDMY } from '../../utils/date'
+import { isCellOnBreak } from '../../utils/cellBreak'
 
 const HISTORY_COUNT = 10
 
@@ -12,10 +14,30 @@ const HISTORY_COUNT = 10
  * `members` is the cell's active roster (already filtered by the caller).
  * `onManage` (optional) opens the in-page management view (edit cell, add /
  * edit members) the card used to expand into.
+ * onSetBreak(onBreak) (optional, Cell Director / Founder only) puts the cell's
+ * meetings on an indefinite break or resumes them — a quiet row at the bottom.
  */
-export default function CellDetailsModal({ cell, members, onClose, onManage }) {
+export default function CellDetailsModal({ cell, members, onClose, onManage, onSetBreak }) {
   const [reports, setReports] = useState(null) // null = loading
   const [q, setQ] = useState('')
+  const onBreak = isCellOnBreak(cell)
+  const [confirmBreak, setConfirmBreak] = useState(false)
+  const [savingBreak, setSavingBreak] = useState(false)
+  const [breakError, setBreakError] = useState('')
+  const breakSince = cell.breakSince?.toDate ? cell.breakSince.toDate() : null
+  const applyBreak = async (next) => {
+    setSavingBreak(true)
+    setBreakError('')
+    try {
+      await onSetBreak(next)
+      setConfirmBreak(false)
+    } catch (e) {
+      console.error('setCellGroupBreak failed:', e)
+      setBreakError(e?.code === 'permission-denied' ? 'Only the Cell Director or Founder can change this.' : 'Could not save. Please try again.')
+    } finally {
+      setSavingBreak(false)
+    }
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -63,6 +85,12 @@ export default function CellDetailsModal({ cell, members, onClose, onManage }) {
               Leader: <b className="text-slate-700">{cell.leader || '—'}</b>
               <span className="mx-2 text-slate-300">·</span>
               Meets: <b className="text-slate-700">{cell.meetingDay || '—'}</b>
+              {onBreak && (
+                <>
+                  <span className="mx-2 text-slate-300">·</span>
+                  <span className="text-slate-500">On break{breakSince ? ` since ${format(breakSince, 'dd/MM/yyyy')}` : ''}</span>
+                </>
+              )}
             </p>
           </div>
           {onManage && (
@@ -152,6 +180,41 @@ export default function CellDetailsModal({ cell, members, onClose, onManage }) {
               className="sm:hidden w-full min-h-[44px] rounded-xl bg-slate-100 text-slate-700 text-sm font-bold hover:bg-slate-200">
               Manage cell
             </button>
+          )}
+
+          {/* Meetings on break — a plain settings row, Cell Director / Founder only. */}
+          {onSetBreak && (
+            <div className="border-t border-slate-100 pt-4 text-sm">
+              {!confirmBreak ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-slate-500">
+                    {onBreak
+                      ? 'Meetings are on break. No reports are expected until they resume.'
+                      : 'Cell meetings'}
+                  </p>
+                  <button type="button" disabled={savingBreak}
+                    onClick={() => (onBreak ? applyBreak(false) : setConfirmBreak(true))}
+                    className="px-3 py-1.5 rounded-lg text-slate-600 font-medium hover:bg-slate-100 disabled:opacity-50">
+                    {onBreak ? (savingBreak ? 'Resuming…' : 'Resume cell meetings') : 'Put meetings on break'}
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-slate-600 min-w-0">
+                    Pause until you resume? Reports, reminders and the active count will skip this cell. Members and history stay.
+                  </p>
+                  <div className="flex gap-1.5">
+                    <button type="button" disabled={savingBreak} onClick={() => setConfirmBreak(false)}
+                      className="px-3 py-1.5 rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-50">Cancel</button>
+                    <button type="button" disabled={savingBreak} onClick={() => applyBreak(true)}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 text-white font-medium hover:bg-slate-900 disabled:opacity-50">
+                      {savingBreak ? 'Saving…' : 'Put on break'}
+                    </button>
+                  </div>
+                </div>
+              )}
+              {breakError && <p className="text-xs text-red-600 mt-1">{breakError}</p>}
+            </div>
           )}
         </div>
       </div>

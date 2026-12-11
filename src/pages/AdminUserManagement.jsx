@@ -4,7 +4,7 @@ import { X, ChevronDown } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { DEPARTMENT_LIST } from '../constants/departments'
 import { ROLES, POSITION_OPTIONS, deriveRoleFromPositions, deriveDepartmentsFromPositions, formatPositionLabel } from '../constants/roles'
-import { getAllUsers, getDelightVisitors, getCellGroups, getPeople, addPerson, updatePerson, getPerson } from '../services/firestore'
+import { getAllUsers, getPendingLogins, getDelightVisitors, getCellGroups, getPeople, addPerson, updatePerson, getPerson } from '../services/firestore'
 import { auth, functions, httpsCallable } from '../lib/firebase'
 import { logAction } from '../utils/auditLog'
 
@@ -64,6 +64,9 @@ export default function AdminUserManagement() {
   const [nameSuggestions, setNameSuggestions] = useState([])
   const [showNameSuggestions, setShowNameSuggestions] = useState(false)
   const [cellGroupsList, setCellGroupsList] = useState([])
+  // Sign-ins with no profile yet (functions linkProfileByEmail → pending_logins).
+  const [pendingLogins, setPendingLogins] = useState([])
+  const [resolvingUid, setResolvingUid] = useState('')
 
   const isCellLeaderSelected = (form.positions || []).some(
     (p) => String(p?.department || '').trim().toLowerCase() === 'cell' && String(p?.position || '').trim().toLowerCase() === 'cell leader'
@@ -79,6 +82,7 @@ export default function AdminUserManagement() {
     getAllUsers()
       .then(setUsers)
       .finally(() => setLoading(false))
+    getPendingLogins().then(setPendingLogins).catch(() => setPendingLogins([]))
     // People's Directory is the primary source; D-Light visitors fill in anyone not yet in it.
     // `source` is tagged per-entry so selection/save logic knows which ids are real
     // `people` doc ids (safe to updatePerson against) vs. delight_visitors ids (not).
@@ -99,7 +103,7 @@ export default function AdminUserManagement() {
 
   const sortedUsers = useMemo(
     () =>
-      [...users].sort((a, b) => (a.name || '').localeCompare(b.name || '')),
+      users.filter((u) => !u.migratedTo).sort((a, b) => (a.name || '').localeCompare(b.name || '')),
     [users]
   )
 
@@ -196,7 +200,7 @@ export default function AdminUserManagement() {
     setError('')
     const email = (form.email || '').trim().toLowerCase()
     const membershipNumber = String(form.membershipNumber || '').trim()
-    if (!email || !membershipNumber) {
+    if (!email || (!membershipNumber && !form.linkUid)) {
       setError('Email and Membership Number are required.')
       return
     }
@@ -211,7 +215,7 @@ export default function AdminUserManagement() {
         setSaving(false)
         return
       }
-      const memClash = all.find(
+      const memClash = membershipNumber && all.find(
         (u) => String(u.membershipNumber || '') === membershipNumber && u.id !== editingId
       )
       if (memClash) {
@@ -336,6 +340,7 @@ export default function AdminUserManagement() {
           const uid = res?.data?.uid || null
           if (!uid) throw new Error('User created but uid was not returned.')
           setUsers((prev) => [...prev, { id: uid, ...payload }])
+          setPendingLogins((prev) => prev.filter((x) => x.id !== uid))
 
           // Optional: audit log (CREATE_USER) is recorded in Cloud Function for reliability
           setModalOpen(false)
@@ -409,6 +414,39 @@ export default function AdminUserManagement() {
     )
   }
 
+  // Profiles a pending sign-in could be linked to: the server's candidates, plus any
+  // live profile whose normalised email matches (found here too, in case the profile
+  // was added after their last sign-in attempt).
+  const pendingCandidates = (p) => {
+    const email = String(p.email || '').trim().toLowerCase()
+    const ids = new Set(p.candidateIds || [])
+    return users.filter((u) => !u.migratedTo && u.id !== p.id && (
+      ids.has(u.id) || (email && String(u.email || '').trim().toLowerCase() === email)
+    ))
+  }
+
+  const resolvePending = async (p, data) => {
+    setResolvingUid(p.id)
+    try {
+      await auth.currentUser.getIdToken(true)
+      await httpsCallable(functions, 'adminResolvePendingLogin')({ uid: p.id, ...data })
+      setPendingLogins((prev) => prev.filter((x) => x.id !== p.id))
+      if (data.profileId) setUsers(await getAllUsers())
+    } catch (err) {
+      console.error(err)
+      alert(err?.message || 'Could not update this sign-in.')
+    } finally {
+      setResolvingUid('')
+    }
+  }
+
+  // "Assign role" — the Add User form, prefilled, creating the profile for this
+  // existing login instead of a new one.
+  const openAssignForPending = (p) => {
+    openAdd()
+    setForm((f) => ({ ...f, name: p.displayName || '', email: p.email || '', linkUid: p.id }))
+  }
+
   const closeModal = () => {
     setModalOpen(false)
     setEditingId(null)
@@ -434,6 +472,61 @@ export default function AdminUserManagement() {
           Add User
         </button>
       </div>
+
+      {pendingLogins.length > 0 && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-3">
+          <div>
+            <p className="font-semibold text-amber-900">Waiting for access ({pendingLogins.length})</p>
+            <p className="text-xs text-amber-800 mt-0.5">
+              These people signed in but have no profile yet, so they see “Your account is not yet set up”.
+              Link them to their existing profile, or assign a role.
+            </p>
+          </div>
+          <div className="space-y-2">
+            {pendingLogins.map((p) => {
+              const candidates = pendingCandidates(p)
+              const busy = resolvingUid === p.id
+              const reason = {
+                'not-found': 'No profile set up for this email',
+                ambiguous: 'More than one profile uses this email',
+                'owned-by-other-login': 'Profile with this email belongs to another login',
+                'needs-admin': 'Full-access profile — needs your confirmation',
+                'no-email': 'Login has no email address',
+              }[p.status] || 'Awaiting a profile'
+              return (
+                <div key={p.id} className="bg-white rounded-lg border border-amber-100 p-3 space-y-2">
+                  <div className="min-w-0">
+                    <p className="font-medium text-slate-800 truncate">{p.displayName || p.email || 'Unnamed login'}</p>
+                    {p.displayName && p.email && <p className="text-xs text-slate-500 truncate">{p.email}</p>}
+                    <p className="text-xs text-amber-700 mt-0.5">{reason}</p>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {candidates.map((c) => (
+                      <button key={c.id} type="button" disabled={busy}
+                        onClick={() => {
+                          const full = c.globalRole === 'FOUNDER' || ['Founder', 'Super Admin', 'Admin'].includes(c.role)
+                          if (full && !window.confirm(`${c.name || c.email} has full access. Link this login to it?`)) return
+                          resolvePending(p, { profileId: c.id })
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 disabled:opacity-50">
+                        Link to {c.name || c.email}{c.role ? ` · ${c.role}` : ''}
+                      </button>
+                    ))}
+                    <button type="button" disabled={busy} onClick={() => openAssignForPending(p)}
+                      className="px-2.5 py-1.5 rounded-lg border border-indigo-200 text-indigo-700 text-xs font-semibold hover:bg-indigo-50 disabled:opacity-50">
+                      Assign role
+                    </button>
+                    <button type="button" disabled={busy} onClick={() => resolvePending(p, { dismiss: true })}
+                      className="px-2.5 py-1.5 rounded-lg text-slate-500 text-xs font-medium hover:bg-slate-100 disabled:opacity-50">
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       {loading ? (
         <p className="text-center text-slate-500 py-10">Loading users…</p>
@@ -559,7 +652,9 @@ export default function AdminUserManagement() {
                 <p className="text-sm text-slate-500 mt-1">
                   {editingId
                     ? 'Update account details, role, and department positions.'
-                    : 'Create a login and assign department positions.'}
+                    : form.linkUid
+                      ? 'This person already has a login — save to give it this profile and role. Their password is unchanged.'
+                      : 'Create a login and assign department positions.'}
                 </p>
                 {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
               </div>
@@ -673,7 +768,7 @@ export default function AdminUserManagement() {
                       value={form.membershipNumber}
                       onChange={(e) => setForm((f) => ({ ...f, membershipNumber: e.target.value }))}
                       className={inputCls}
-                      required
+                      required={!form.linkUid}
                     />
                   </div>
                 </div>

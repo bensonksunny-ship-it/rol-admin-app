@@ -180,6 +180,13 @@ export async function getAllUsers() {
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }))
 }
 
+// Logins that signed in but have no users/{uid} profile yet (Founder-only read).
+export async function getPendingLogins() {
+  if (!db) return []
+  const snap = await getDocs(collection(db, 'pending_logins'))
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+}
+
 function normalizePositions(positions) {
   if (!Array.isArray(positions)) return []
   return positions
@@ -2810,6 +2817,18 @@ export async function updateCellGroup(id, data) {
   if (data.status !== undefined) payload.status = data.status === 'inactive' ? 'inactive' : 'active'
   if (data.cellId !== undefined) payload.cellId = String(data.cellId || '').trim() || id
   if (Object.keys(payload).length) await updateDoc(doc(db, CELL_GROUPS_COLLECTION, id), payload)
+}
+
+// Put a cell's meetings on an indefinite break, or resume them (utils/cellBreak.js).
+// Cell Director / Founder only — enforced in firestore.rules. Reports, roster and
+// history are untouched; resuming clears the break fields.
+export async function setCellGroupBreak(id, onBreak, { uid = '', name = '' } = {}) {
+  if (!db || !id) return null
+  const payload = onBreak
+    ? { onBreak: true, breakSince: Timestamp.now(), breakSetBy: uid, breakSetByName: name }
+    : { onBreak: false, breakSince: null, breakSetBy: uid, breakSetByName: name }
+  await updateDoc(doc(db, CELL_GROUPS_COLLECTION, id), payload)
+  return payload
 }
 
 function cellGroupMembersRef(cellId) {

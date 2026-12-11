@@ -5,31 +5,21 @@ import { Link, useSearchParams, useNavigate } from 'react-router-dom'
 import { format, addWeeks, subWeeks } from 'date-fns'
 import { useAuth } from '../context/AuthContext'
 import {
-  getSundayReport,
   setSundayReport,
-  getCellGroups,
   getCellGroupMembers,
-  getAllCellGroupMembers,
   addSundayProgramLog,
   getSundayProgramLogsByDate,
   updateSundayProgramLog,
-  getDelightVisitors,
-  getPeople,
-  getPCSEntries,
   subscribeAwayPCSEntries,
   returnPCSEntryFromAway,
-  getAllDepartmentTeamMembers,
-  getAllWorshipTeamMembers,
   recordPersonSundayAttendance,
-  getDepartmentChildren,
   subscribeSundayReportRiverKids,
   patchSundayReportRiverKids,
   patchSundayReportNameField,
   subscribeSundayReportNameField,
   patchSundayReportCellAttendance,
-  getSundayProgramDefault,
   subscribeToPastoralRoster,
-  savePastoralRoster,
+  getRecentSundayReports,
   getRecentNonCellAttendeeNames,
   getSundayAttendanceNameSetsInRange,
 } from '../services/firestore'
@@ -44,6 +34,17 @@ import BackButton from '../components/BackButton'
 import DateInput from '../components/DateInput'
 import { looseNameKey } from '../utils/cellDuplicates'
 import { separateRosterNames } from '../utils/rosterNames'
+import {
+  peek as peekCache,
+  prime as primeCache,
+  fetchFresh,
+  sameData,
+  sundayKeys,
+  sundayFetchers,
+  fetchLiveControlDate,
+  peekLiveControlDate,
+  prefetchLiveControlDate,
+} from '../utils/sundayCache'
 
 const MANUAL_ONLY_KEYS = [
   { key: 'nonCell', title: 'Non Cell' },
@@ -54,7 +55,8 @@ const MANUAL_ONLY_KEYS = [
 const PASTORAL_KEY = { key: 'pastoralAttendees', title: 'Pastoral Attendees' }
 
 /** Local-only UX: order for Done → scroll to next attendance section */
-const ATTENDANCE_SECTION_ORDER = ['pastoral', 'cells', 'nonCell', 'others', 'riverKids', 'newComers']
+// Pastoral attendees share the 'cells' card (one Done for both).
+const ATTENDANCE_SECTION_ORDER = ['cells', 'nonCell', 'others', 'riverKids', 'newComers']
 
 
 /** Map legacy report field → normalized cell name (lowercase, no spaces) */
@@ -121,7 +123,7 @@ function fmtFirstVisit(dateStr) {
   return format(d, 'dd/MM/yyyy')
 }
 
-function NameListSection({ title, names, canEdit, onAddValue, onRemove, suggestions = [], loadingSuggestions = false, suggestionsLabel = 'From D-Light this week — tap to add', onSuggestionClick = null, people = null, searchPlaceholder = 'Search people directory…', linkDirectory = null, onLink, linkedNames = null, duplicateNorms = null, allowGuest = false, className = '' }) {
+function NameListSection({ title, names, canEdit, onAddValue, onRemove, suggestions = [], loadingSuggestions = false, suggestionsLabel = 'From D-Light this week — tap to add', onSuggestionClick = null, people = null, searchPlaceholder = 'Search people directory…', searchEmptyText = '', linkDirectory = null, onLink, linkedNames = null, duplicateNorms = null, allowGuest = false, className = '', hideTitle = false }) {
   const [query, setQuery] = useState('')
   const [guestName, setGuestName] = useState('')
   const [linkingIdx, setLinkingIdx] = useState(null)
@@ -152,7 +154,7 @@ function NameListSection({ title, names, canEdit, onAddValue, onRemove, suggesti
 
   return (
     <div className={`rounded-xl border p-4 shadow-sm ${className || 'bg-white border-slate-200'}`}>
-      <h3 className="font-semibold text-slate-800 mb-3">{title}</h3>
+      {!hideTitle && <h3 className="font-semibold text-slate-800 mb-3">{title}</h3>}
 
       {/* Search people directory */}
       {canEdit && people && (
@@ -183,6 +185,9 @@ function NameListSection({ title, names, canEdit, onAddValue, onRemove, suggesti
               ))}
             </div>
           )}
+          {searchEmptyText && query.trim() && searchResults.length === 0 && (
+            <p className="text-xs text-slate-400 mt-1">{searchEmptyText}</p>
+          )}
         </div>
       )}
 
@@ -201,7 +206,7 @@ function NameListSection({ title, names, canEdit, onAddValue, onRemove, suggesti
                   key={name}
                   type="button"
                   onClick={() => (onSuggestionClick ? onSuggestionClick(name) : onAddValue?.(name))}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-medium hover:bg-indigo-100 transition-colors"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-700 text-sm font-medium hover:bg-indigo-100 transition-colors"
                 >
                   <svg width="9" height="9" viewBox="0 0 10 10" fill="none">
                     <path d="M5 1v8M1 5h8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/>
@@ -245,12 +250,12 @@ function NameListSection({ title, names, canEdit, onAddValue, onRemove, suggesti
                       type="button"
                       onClick={() => { setLinkingIdx(idx); setLinkQuery(name || '') }}
                       title="Tap to find this person in the directory"
-                      className={`flex-1 min-w-0 text-left px-2 py-1.5 rounded border text-sm cursor-text hover:border-indigo-300 ${isDupe ? 'border-red-400 bg-red-50 text-red-700' : 'border-slate-200 bg-slate-50 text-slate-800'}`}
+                      className={`flex-1 min-w-0 text-left px-3 py-1.5 rounded-lg border text-sm font-medium cursor-text hover:border-indigo-300 ${isDupe ? 'border-red-400 bg-red-100 text-red-700' : 'border-slate-200 bg-slate-100 text-slate-800'}`}
                     >
                       {name || '—'}
                     </button>
                   ) : (
-                    <span className={`flex-1 px-2 py-1.5 rounded border text-sm ${isDupe ? 'border-red-400 bg-red-50 text-red-700' : 'border-slate-200 bg-slate-50 text-slate-800'}`}>{name || '—'}</span>
+                    <span className={`flex-1 px-3 py-1.5 rounded-lg border text-sm font-medium ${isDupe ? 'border-red-400 bg-red-100 text-red-700' : 'border-slate-200 bg-slate-100 text-slate-800'}`}>{name || '—'}</span>
                   )}
                   {isSeniorPastor && (
                     <span
@@ -339,106 +344,11 @@ function NameListSection({ title, names, canEdit, onAddValue, onRemove, suggesti
                 + Add
               </button>
             </form>
-            <p className="mt-1 text-[11px] text-slate-400">
-              Only for people who can't be identified — not a newcomer, D-Light visitor or known attendee. Saved in this report only (a headcount, not matched to anyone). If you later find who it is, tap their name.
-            </p>
           </li>
         )}
-        {canEdit && !allowGuest && (
-          <li className="text-[11px] text-slate-400">
-            Not in the list? New people must first be registered through D-Light Visitor Entry.
-          </li>
-        )}
+
       </ul>
     </div>
-  )
-}
-
-/** Founder-only — manages the global settings/pastoral_roster doc: default Pastors
- * every Sunday report's "Pastors — tap to add" suggestions pre-link to. */
-function PastoralRosterModal({ roster, directory, saving, onAdd, onRemove, onClose }) {
-  const [query, setQuery] = useState('')
-  const results = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    if (!q) return []
-    const existing = new Set(roster.map((m) => (m.name || '').trim().toLowerCase()))
-    return directory.filter((p) => p.name && p.name.trim().toLowerCase().includes(q) && !existing.has(p.name.trim().toLowerCase())).slice(0, 8)
-  }, [query, directory, roster])
-
-  return (
-    <>
-      <div className="fixed inset-0 z-40 bg-black/30" onClick={onClose} />
-      <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4" onClick={onClose}>
-        <div
-          className="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[85vh] flex flex-col"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
-            <div>
-              <h3 className="font-semibold text-slate-900">Pastoral Roster</h3>
-              <p className="text-xs text-slate-400 mt-0.5">Default "tap to add" suggestions for every Sunday report</p>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close"
-              className="w-8 h-8 flex items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 transition-colors"
-            >
-              ✕
-            </button>
-          </div>
-
-          <div className="p-4 space-y-2 border-b border-slate-100 shrink-0">
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search the member database…"
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
-            />
-            {results.length > 0 && (
-              <div className="border border-slate-200 rounded-lg shadow-sm max-h-56 overflow-y-auto">
-                {results.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    disabled={saving}
-                    onClick={() => { onAdd(p); setQuery('') }}
-                    className="w-full text-left px-3 py-2 text-sm hover:bg-indigo-50 flex flex-col border-b border-slate-100 last:border-0 disabled:opacity-50"
-                  >
-                    <span className="text-slate-800 font-medium">{p.name}</span>
-                    <span className="text-xs text-indigo-500">
-                      {{ visitor: 'D-Light Visitor', cell: 'Cell Member', pcs: 'PCS', team: 'Dept/Worship Team' }[p.source] || 'People Directory'}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="overflow-y-auto flex-1">
-            {roster.length === 0 ? (
-              <p className="px-5 py-6 text-center text-sm text-slate-400">No pastors added yet.</p>
-            ) : (
-              <ul className="divide-y divide-slate-100">
-                {roster.map((m, i) => (
-                  <li key={m.id || m.name || i} className="flex items-center justify-between gap-3 px-5 py-2.5">
-                    <span className="text-sm font-medium text-slate-800 truncate">{m.name}</span>
-                    <button
-                      type="button"
-                      onClick={() => onRemove(i)}
-                      className="text-xs text-red-500 hover:underline shrink-0"
-                    >
-                      Remove
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
-      </div>
-    </>
   )
 }
 
@@ -455,7 +365,7 @@ function leaderOnRoster(group, members, peopleDirectory) {
   )
 }
 
-function NonCellSection({ names, canEdit, people, destinationFor, onAddValue, onRemove, duplicateNorms = null, suggestions = [], loadingSuggestions = false, className = '' }) {
+function NonCellSection({ names, canEdit, people, destinationFor, onAddValue, onRemove, duplicateNorms = null, suggestions = [], loadingSuggestions = false, className = '', hideTitle = false }) {
   const [query, setQuery] = useState('')
   const nameSet = useMemo(() => new Set((names || []).map(n => n.trim().toLowerCase())), [names])
   const results = useMemo(() => {
@@ -474,7 +384,7 @@ function NonCellSection({ names, canEdit, people, destinationFor, onAddValue, on
 
   return (
     <div className={`rounded-xl border p-4 shadow-sm ${className || 'bg-white border-slate-200'}`}>
-      <h3 className="font-semibold text-slate-800 mb-3">Non Cell</h3>
+      {!hideTitle && <h3 className="font-semibold text-slate-800 mb-3">Non Cell</h3>}
 
       {canEdit && (
         <div className="mb-3 relative">
@@ -520,9 +430,6 @@ function NonCellSection({ names, canEdit, people, destinationFor, onAddValue, on
           in a cell. One tap both adds them here and records their attendance. */}
       {canEdit && (loadingSuggestions || suggestions.length > 0) && (
         <div className="mb-3">
-          <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide mb-1.5">
-            Suggested — seen recently, not in a cell — tap to add
-          </p>
           {loadingSuggestions ? (
             <p className="text-xs text-slate-400">Loading suggestions…</p>
           ) : (
@@ -532,7 +439,7 @@ function NonCellSection({ names, canEdit, people, destinationFor, onAddValue, on
                   key={p.id || p.name}
                   type="button"
                   onClick={() => onAddValue(p)}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-teal-50 border border-teal-200 text-teal-700 text-xs font-medium hover:bg-teal-100 transition-colors"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-50 border border-teal-200 text-teal-700 text-sm font-medium hover:bg-teal-100 transition-colors"
                 >
                   <svg width="9" height="9" viewBox="0 0 10 10" fill="none">
                     <path d="M5 1v8M1 5h8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/>
@@ -553,7 +460,7 @@ function NonCellSection({ names, canEdit, people, destinationFor, onAddValue, on
           <li key={idx} className="flex items-center gap-2">
             {canEdit ? (
               <>
-                <span className={`flex-1 min-w-0 px-2 py-1.5 rounded border text-sm ${isDupe ? 'border-red-400 bg-red-50 text-red-700' : 'border-slate-200 bg-slate-50 text-slate-800'}`}>{name || '—'}</span>
+                <span className={`flex-1 min-w-0 px-3 py-1.5 rounded-lg border text-sm font-medium ${isDupe ? 'border-red-400 bg-red-100 text-red-700' : 'border-slate-200 bg-slate-100 text-slate-800'}`}>{name || '—'}</span>
                 {isDupe && <span className="text-xs font-bold text-red-600 whitespace-nowrap">Duplicate</span>}
                 {dest.section !== 'nonCell' && (
                   <button type="button" onClick={() => onAddValue({ name })} className="text-indigo-600 hover:underline text-sm whitespace-nowrap">
@@ -577,7 +484,17 @@ function NonCellSection({ names, canEdit, people, destinationFor, onAddValue, on
   )
 }
 
-/** Local-only: wrap attendance blocks with Done/Undo, scroll target, completed/active styling */
+// Per-section colour accents (full class strings so Tailwind keeps them).
+const SECTION_ACCENTS = {
+  indigo:  { strip: 'border-l-indigo-500',  border: 'border-indigo-200',  head: 'bg-indigo-50 border-indigo-100 text-indigo-900',    badge: 'bg-indigo-600' },
+  sky:     { strip: 'border-l-sky-500',     border: 'border-sky-200',     head: 'bg-sky-50 border-sky-100 text-sky-900',             badge: 'bg-sky-600' },
+  amber:   { strip: 'border-l-amber-500',   border: 'border-amber-200',   head: 'bg-amber-50 border-amber-100 text-amber-900',       badge: 'bg-amber-500' },
+  emerald: { strip: 'border-l-emerald-500', border: 'border-emerald-200', head: 'bg-emerald-50 border-emerald-100 text-emerald-900', badge: 'bg-emerald-600' },
+  rose:    { strip: 'border-l-rose-500',    border: 'border-rose-200',    head: 'bg-rose-50 border-rose-100 text-rose-900',          badge: 'bg-rose-500' },
+}
+
+/** Local-only: wrap attendance blocks with Done/Undo, scroll target, completed/active
+ * styling, and a tinted header (title + count badge) in the section's accent colour. */
 function AttendanceSectionShell({
   sectionRef,
   completed,
@@ -585,17 +502,32 @@ function AttendanceSectionShell({
   canManage,
   onDone,
   onUndo,
+  title,
+  count,
+  accent = 'indigo',
   children,
 }) {
   const isCompleted = !!completed
+  const a = SECTION_ACCENTS[accent] || SECTION_ACCENTS.indigo
   const shellClass = isCompleted
     ? 'bg-emerald-50/90 border-emerald-300'
     : isActive
-      ? 'bg-indigo-50/50 border-indigo-400 ring-2 ring-indigo-200/90'
-      : 'bg-white border-slate-200'
+      ? `bg-white ${a.border} ring-2 ring-indigo-200/90`
+      : `bg-white ${a.border}`
 
   return (
-    <div ref={sectionRef} className={`rounded-xl border p-4 shadow-sm transition-colors scroll-mt-4 ${shellClass}`}>
+    <div ref={sectionRef} className={`rounded-xl border border-l-4 ${a.strip} p-4 shadow-sm transition-colors scroll-mt-4 ${shellClass}`}>
+      {title && (
+        <div className={`-mx-4 -mt-4 mb-3 px-4 py-2.5 rounded-tr-xl border-b flex items-center justify-between gap-2 ${a.head}`}>
+          <h3 className="font-semibold">{title}</h3>
+          <div className="flex items-center gap-1.5">
+            {isCompleted && <span className="text-xs font-semibold text-emerald-700">✓ Done</span>}
+            {count != null && (
+              <span className={`min-w-[1.75rem] text-center text-xs font-bold text-white px-2 py-0.5 rounded-full tabular-nums ${a.badge}`}>{count}</span>
+            )}
+          </div>
+        </div>
+      )}
       {children}
       {canManage && (
         <div className="mt-4 flex justify-end border-t border-slate-200/70 pt-3">
@@ -1262,18 +1194,20 @@ function BulkImportPanel({ isOpen, onClose, selectedDate, report, updateReport, 
   )
 }
 
-function RiverKidsRegistrySection({ kids, markedNames, canEdit, onToggle, duplicateNorms = null }) {
+function RiverKidsRegistrySection({ kids, markedNames, canEdit, onToggle, duplicateNorms = null, hideTitle = false }) {
   const [search, setSearch] = useState('')
   const q = search.trim().toLowerCase()
   const filtered = q ? kids.filter(k => (k.name || '').toLowerCase().includes(q)) : kids
   return (
     <div>
-      <div className="flex items-center justify-between mb-3">
-        <h3 className="font-semibold text-slate-800">River Kids</h3>
-        <span className="text-xs font-semibold bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full">
-          {markedNames.filter(Boolean).length} present
-        </span>
-      </div>
+      {!hideTitle && (
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="font-semibold text-slate-800">River Kids</h3>
+          <span className="text-xs font-semibold bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full">
+            {markedNames.filter(Boolean).length} present
+          </span>
+        </div>
+      )}
       {canEdit && (
         <input
           type="text"
@@ -1293,12 +1227,12 @@ function RiverKidsRegistrySection({ kids, markedNames, canEdit, onToggle, duplic
               key={kid.id}
               type="button"
               onClick={() => onToggle(kid.name, isPresent)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition active:scale-95 ${
+              className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition active:scale-95 ${
                 isDupe
                   ? 'bg-red-100 text-red-700 border-red-400'
                   : isPresent
-                    ? 'bg-emerald-500 text-white border-emerald-600 shadow-sm'
-                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    ? 'bg-emerald-600 text-white border-emerald-700 shadow-sm'
+                    : 'bg-slate-100 text-slate-800 border-slate-200 hover:bg-slate-200'
               }`}
             >
               {kid.name}{isDupe && <span className="ml-1 font-bold">· Duplicate</span>}
@@ -1306,7 +1240,7 @@ function RiverKidsRegistrySection({ kids, markedNames, canEdit, onToggle, duplic
           ) : (
             <span
               key={kid.id}
-              className={`px-3 py-1.5 rounded-xl text-xs font-medium border ${
+              className={`px-3 py-1.5 rounded-lg text-sm font-medium border ${
                 isPresent ? 'bg-emerald-100 text-emerald-700 border-emerald-200' : 'bg-slate-50 text-slate-400 border-slate-200'
               }`}
             >
@@ -1332,32 +1266,92 @@ function upcomingSunday() {
   return format(d, 'yyyy-MM-dd')
 }
 
+/** Raw report doc + all cell groups → [normalized report, active sorted cells]. */
+function normalizeLoaded(r, groups) {
+  const active = sortCellsByLaunchDate((groups || []).filter((g) => g.status !== 'inactive'))
+  let next = r || null
+  if (next) {
+    const hasSca =
+      next.sundayCellAttendance &&
+      typeof next.sundayCellAttendance === 'object' &&
+      Object.keys(next.sundayCellAttendance).length > 0
+    next = {
+      ...next,
+      sundayCellAttendance: hasSca ? next.sundayCellAttendance : migrateLegacyCellAttendance(next, active),
+      sundayMinistryTeam: [],
+    }
+  }
+  return [next, active]
+}
+
+function durationsFrom(programDocs) {
+  const map = {}
+  ;(programDocs?.[0]?.items || []).forEach((item) => { if (item.programName) map[item.programName] = item.duration || 0 })
+  return map
+}
+
+function rosterFrom(list) {
+  return (list || []).filter((m) => m.status !== 'inactive' && m.name)
+}
+
+/** Placeholder cards for the very first (cold) load only — the layout stays put. */
+function LiveControlSkeleton() {
+  const bar = 'rounded bg-slate-200/80 animate-pulse'
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-[1fr_280px] gap-5 items-start" aria-busy="true" aria-label="Loading report">
+      <div className="space-y-4 min-w-0">
+        <div className={`${bar} h-6 w-32`} />
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+            <div className={`${bar} h-4 w-40`} />
+            <div className="flex flex-wrap gap-2">
+              {[0, 1, 2, 3, 4].map((j) => <div key={j} className={`${bar} h-8 w-24`} />)}
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+        <div className={`${bar} h-4 w-28`} />
+        {[0, 1, 2, 3].map((j) => <div key={j} className={`${bar} h-3 w-full`} />)}
+      </div>
+    </div>
+  )
+}
+
 export default function SundayReport({ embedded = false }) {
   const { userProfile, canManageDepartment, isDepartmentHead, isSundayMinistryDirector, isFounder } = useAuth()
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const [selectedDate, setSelectedDate] = useState(() => searchParams.get('date') || upcomingSunday())
-  const [report, setReport] = useState(null)
-  const [loading, setLoading] = useState(true)
+  // Seed from the Sunday cache so a remount (Program → Live Control) or a date already
+  // opened/prefetched paints immediately; fresh data then syncs in the background.
+  const initialHit = useMemo(() => {
+    const hit = peekLiveControlDate(selectedDate)
+    return hit ? { norm: normalizeLoaded(hit[0], hit[1]), logs: hit[2] || [] } : null
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const [report, setReport] = useState(() => initialHit?.norm[0] ?? null)
+  const [loading, setLoading] = useState(() => !initialHit)
+  const [refreshing, setRefreshing] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [cellGroups, setCellGroups] = useState([])
+  const [cellGroups, setCellGroups] = useState(() => initialHit?.norm[1] ?? [])
   const [expandedCellId, setExpandedCellId] = useState(null)
   const [membersForCell, setMembersForCell] = useState([])
   const [loadingMembers, setLoadingMembers] = useState(false)
-  const [programLogs, setProgramLogs] = useState([])
+  const [programLogs, setProgramLogs] = useState(() => initialHit?.logs ?? [])
   const [showProgramConfirm, setShowProgramConfirm] = useState(false)
   // Default duration per program name (minutes), configured in Sunday Ministry's
   // Program design (Default Program tab, and Design Program's per-card timer too) —
   // a single global doc, not per-date, so this loads once on mount rather than
   // refetching alongside the date-scoped report/log data below.
-  const [programDurations, setProgramDurations] = useState({})
+  const [programDurations, setProgramDurations] = useState(() => durationsFrom(peekCache(sundayKeys.programDocs)))
   /** True once this report has been saved — shows a read-only "filed" summary instead of
    *  the edit form, until "Edit" is tapped. Synced from report.filed when the date loads. */
-  const [filedView, setFiledView] = useState(false)
+  const [filedView, setFiledView] = useState(() => !!initialHit?.norm[0]?.filed)
   const [loadingDlight, setLoadingDlight] = useState(false)
-  const [peopleDirectory, setPeopleDirectory] = useState([])
-  const [delightVisitorsAll, setDelightVisitorsAll] = useState([])
-  const [rosterMembers, setRosterMembers] = useState([])
+  const cachedDirectory = peekCache(sundayKeys.directory)
+  const [peopleDirectory, setPeopleDirectory] = useState(() => cachedDirectory?.people ?? [])
+  const [delightVisitorsAll, setDelightVisitorsAll] = useState(() => cachedDirectory?.visitors ?? [])
+  const [rosterMembers, setRosterMembers] = useState(() => rosterFrom(peekCache(sundayKeys.roster)))
   // Every active roster row, plus each active cell's leader who has no roster row of their own.
   const allCellMembers = useMemo(() => {
     const leaders = cellGroups
@@ -1369,23 +1363,24 @@ export default function SundayReport({ embedded = false }) {
     () => new Set(allCellMembers.map((m) => looseNameKey(m.name))),
     [allCellMembers]
   )
-  const [pcsEntriesAll, setPcsEntriesAll] = useState([])
-  const [deptTeamMembersAll, setDeptTeamMembersAll] = useState([])
-  const [worshipTeamMembersAll, setWorshipTeamMembersAll] = useState([])
+  const [pcsEntriesAll, setPcsEntriesAll] = useState(() => cachedDirectory?.pcs ?? [])
+  const [deptTeamMembersAll, setDeptTeamMembersAll] = useState(() => cachedDirectory?.deptTeam ?? [])
+  const [worshipTeamMembersAll, setWorshipTeamMembersAll] = useState(() => cachedDirectory?.worshipTeam ?? [])
   const [editingLogIdx, setEditingLogIdx] = useState(null)
   const [editingLogTime, setEditingLogTime] = useState('')
   const [editingPlannedIdx, setEditingPlannedIdx] = useState(null)
   const [editingPlannedTime, setEditingPlannedTime] = useState('')
   const [editingProgramIdx, setEditingProgramIdx] = useState(null)
   const [editingProgramName, setEditingProgramName] = useState('')
-  const [rkSchoolKids, setRkSchoolKids] = useState([])
-  const [allRkKids, setAllRkKids] = useState([])
+  const [rkSchoolKids, setRkSchoolKids] = useState(() =>
+    (peekCache(sundayKeys.rkKids) || []).filter((k) => k.active !== false && (k.classGroups || []).includes('sunday-school')))
+  const [allRkKids, setAllRkKids] = useState(() => (peekCache(sundayKeys.rkKids) || []).filter((k) => k.active !== false))
   const [showBulkImport, setShowBulkImport] = useState(false)
   /** Local-only: which attendance sections are marked done (no Firestore) */
   const [completedSections, setCompletedSections] = useState({})
 
   const cellsSectionRef = useRef(null)
-  const pastoralSectionRef = useRef(null)
+
   const newComersSectionRef = useRef(null)
   const othersSectionRef = useRef(null)
   const nonCellSectionRef = useRef(null)
@@ -1394,7 +1389,6 @@ export default function SundayReport({ embedded = false }) {
   const sectionRefById = useMemo(
     () => ({
       cells: cellsSectionRef,
-      pastoral: pastoralSectionRef,
       newComers: newComersSectionRef,
       others: othersSectionRef,
       nonCell: nonCellSectionRef,
@@ -1483,13 +1477,9 @@ export default function SundayReport({ embedded = false }) {
     : 0
 
   useEffect(() => {
-    getSundayProgramDefault()
-      .then((doc) => {
-        const map = {}
-        ;(doc?.items || []).forEach((item) => { if (item.programName) map[item.programName] = item.duration || 0 })
-        setProgramDurations(map)
-      })
-      .catch(() => setProgramDurations({}))
+    fetchFresh(sundayKeys.programDocs, sundayFetchers.programDocs)
+      .then((docs) => setProgramDurations(durationsFrom(docs)))
+      .catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -1508,7 +1498,7 @@ export default function SundayReport({ embedded = false }) {
   // 2+ sections). 'cells' covers every cell group at once, matching its single
   // shared Done button in the section order below.
   const namesForSection = useCallback((sectionId) => {
-    if (sectionId === 'cells') return Object.values(report?.sundayCellAttendance || {}).flat()
+    if (sectionId === 'cells') return [...Object.values(report?.sundayCellAttendance || {}).flat(), ...(report?.pastoralAttendees || [])]
     if (sectionId === 'pastoral') return report?.pastoralAttendees || []
     return report?.[sectionId] || []
   }, [report])
@@ -1545,15 +1535,20 @@ export default function SundayReport({ embedded = false }) {
   // together they're the full base of both the Non Cell search pool and the Others-linking pool
   // (othersLinkDirectory), so anyone recorded anywhere in the church's records is searchable here,
   // not just people explicitly added to the standalone People Directory.
+  // Cached across tab switches (utils/sundayCache.js): the spinner shows only when
+  // nothing is cached yet; otherwise the cached lists stay up while this refreshes.
   const loadDirectoryData = useCallback(() => {
-    setLoadingDlight(true)
-    return Promise.all([
-      getPeople().then(setPeopleDirectory).catch(() => setPeopleDirectory([])),
-      getDelightVisitors().then(setDelightVisitorsAll).catch(() => setDelightVisitorsAll([])),
-      getPCSEntries().then(setPcsEntriesAll).catch(() => setPcsEntriesAll([])),
-      getAllDepartmentTeamMembers().then(setDeptTeamMembersAll).catch(() => setDeptTeamMembersAll([])),
-      getAllWorshipTeamMembers().then(setWorshipTeamMembersAll).catch(() => setWorshipTeamMembersAll([])),
-    ]).finally(() => setLoadingDlight(false))
+    if (!peekCache(sundayKeys.directory)) setLoadingDlight(true)
+    return fetchFresh(sundayKeys.directory, sundayFetchers.directory)
+      .then((d) => {
+        setPeopleDirectory(d.people)
+        setDelightVisitorsAll(d.visitors)
+        setPcsEntriesAll(d.pcs)
+        setDeptTeamMembersAll(d.deptTeam)
+        setWorshipTeamMembersAll(d.worshipTeam)
+      })
+      .catch(() => {})
+      .finally(() => setLoadingDlight(false))
   }, [])
 
   useEffect(() => {
@@ -1575,11 +1570,10 @@ export default function SundayReport({ embedded = false }) {
   // getCellGroupMembers() call per cell in a Promise.all — a single denied/failed cell in that
   // approach would blank the whole exclusion set and let every cell member back into the search.
   useEffect(() => {
-    getAllCellGroupMembers()
-      .then((list) => {
-        setRosterMembers((list || []).filter((m) => m.status !== 'inactive' && m.name))
-      })
-      .catch(() => setRosterMembers([]))
+    const hadCache = peekCache(sundayKeys.roster) !== undefined
+    fetchFresh(sundayKeys.roster, sundayFetchers.roster)
+      .then((list) => setRosterMembers(rosterFrom(list)))
+      .catch(() => { if (!hadCache) setRosterMembers([]) })
   }, [])
 
   useEffect(() => {
@@ -1749,63 +1743,80 @@ export default function SundayReport({ embedded = false }) {
   // Non Cell search and Others linking, see assignToSundayDestination below.
   const addDlightRecommendation = (visitor) => assignToSundayDestination({ ...visitor, source: 'visitor' })
 
-  // Single master load — clears stale data immediately so previous date never bleeds through
-  useEffect(() => {
-    setLoading(true)
-    setReport(null)
-    setProgramLogs([])
-    setShowProgramConfirm(false)
-    Promise.all([
-      getSundayReport(selectedDate),
-      getCellGroups('Cell'),
-      getSundayProgramLogsByDate(selectedDate),
-    ])
-      .then(([r, groups, logs]) => {
-        const active = sortCellsByLaunchDate((groups || []).filter((g) => g.status !== 'inactive'))
-        setCellGroups(active)
-        let next = r || null
-        if (next) {
-          const hasSca =
-            next.sundayCellAttendance &&
-            typeof next.sundayCellAttendance === 'object' &&
-            Object.keys(next.sundayCellAttendance).length > 0
-          next = {
-            ...next,
-            sundayCellAttendance: hasSca ? next.sundayCellAttendance : migrateLegacyCellAttendance(next, active),
-            sundayMinistryTeam: [],
-          }
-        }
-        setReport(next)
-        setFiledView(!!next?.filed)
-        setProgramLogs(logs || [])
-      })
-      .catch(() => { setReport(null); setProgramLogs([]) })
-      .finally(() => setLoading(false))
-  }, [selectedDate])
+  // Master load, stale-while-revalidate (utils/sundayCache.js): a cached date renders at
+  // once and the fresh read (report + cells + logs, in parallel) syncs in silently. Only a
+  // never-seen date shows skeleton cards, and the previous date never bleeds through.
+  // A fresh report never overwrites attendance edits made while it was loading.
+  const localEditRef = useRef(false)
+  const firstLoadRef = useRef(true)
+  const applyLoaded = useCallback(([r, groups, logs], { keepReport = false } = {}) => {
+    const [next, active] = normalizeLoaded(r, groups)
+    setCellGroups(active)
+    if (!keepReport) {
+      setReport(next)
+      setFiledView(!!next?.filed)
+    }
+    setProgramLogs(logs || [])
+  }, [])
 
-  const refreshAll = useCallback(() => {
-    setLoading(true)
-    setCompletedSections({})
-    Promise.all([
-      getSundayReport(selectedDate),
-      getCellGroups('Cell'),
-      getSundayProgramLogsByDate(selectedDate),
-    ])
-      .then(([r, groups, logs]) => {
-        const active = sortCellsByLaunchDate((groups || []).filter((g) => g.status !== 'inactive'))
-        setCellGroups(active)
-        let next = r || null
-        if (next) {
-          const hasSca = next.sundayCellAttendance && typeof next.sundayCellAttendance === 'object' && Object.keys(next.sundayCellAttendance).length > 0
-          next = { ...next, sundayCellAttendance: hasSca ? next.sundayCellAttendance : migrateLegacyCellAttendance(next, active), sundayMinistryTeam: [] }
-        }
-        setReport(next)
-        setFiledView(!!next?.filed)
-        setProgramLogs(logs || [])
+  useEffect(() => {
+    let cancelled = false
+    const isFirst = firstLoadRef.current
+    firstLoadRef.current = false
+    setShowProgramConfirm(false)
+    // The first mount was already seeded from the cache in useState.
+    const hit = isFirst ? (initialHit ? peekLiveControlDate(selectedDate) : null) : peekLiveControlDate(selectedDate)
+    if (!isFirst) {
+      localEditRef.current = false
+      if (hit) {
+        applyLoaded(hit)
+        setLoading(false)
+      } else {
+        setReport(null)
+        setProgramLogs([])
+        setLoading(true)
+      }
+    }
+    fetchLiveControlDate(selectedDate)
+      .then((fresh) => {
+        if (cancelled) return
+        if (hit && sameData(hit, fresh)) return
+        applyLoaded(fresh, { keepReport: !!hit && localEditRef.current })
       })
-      .catch(() => { setReport(null); setProgramLogs([]) })
-      .finally(() => setLoading(false))
-  }, [selectedDate])
+      .catch(() => {
+        if (cancelled || hit) return
+        setReport(null)
+        setProgramLogs([])
+      })
+      .finally(() => {
+        if (cancelled) return
+        setLoading(false)
+        // Warm the neighbouring Sundays so ← / → paint instantly.
+        const base = new Date(selectedDate + 'T00:00:00')
+        prefetchLiveControlDate(format(subWeeks(base, 1), 'yyyy-MM-dd'))
+        prefetchLiveControlDate(format(addWeeks(base, 1), 'yyyy-MM-dd'))
+      })
+    return () => { cancelled = true }
+  }, [selectedDate]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Manual ↻ replaces the report with the server copy (discarding unsaved edits, as
+  // before) but keeps the page on screen while it loads.
+  const refreshAll = useCallback(() => {
+    setRefreshing(true)
+    setCompletedSections({})
+    fetchLiveControlDate(selectedDate)
+      .then((fresh) => {
+        localEditRef.current = false
+        applyLoaded(fresh)
+      })
+      .catch(() => {})
+      .finally(() => setRefreshing(false))
+  }, [selectedDate, applyLoaded])
+
+  // Keep the cached logs in step with log taps made here, so a remount shows them.
+  useEffect(() => {
+    if (!loading) primeCache(sundayKeys.logs(selectedDate), programLogs)
+  }, [programLogs]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // On tab focus: only refresh program logs (not the full report — that would wipe unsaved attendance edits)
   useEffect(() => {
@@ -1820,8 +1831,8 @@ export default function SundayReport({ embedded = false }) {
 
   // Load River Kids registry (one-time, no date dependency)
   useEffect(() => {
-    getDepartmentChildren('River Kids').then(kids => {
-      const active = kids.filter(k => k.active !== false)
+    fetchFresh(sundayKeys.rkKids, sundayFetchers.rkKids).then(kids => {
+      const active = (kids || []).filter(k => k.active !== false)
       setAllRkKids(active)
       setRkSchoolKids(active.filter(k => (k.classGroups || []).includes('sunday-school')))
     }).catch(() => {})
@@ -1865,7 +1876,10 @@ export default function SundayReport({ embedded = false }) {
     return () => unsubs.forEach((unsub) => unsub())
   }, [selectedDate])
 
-  const updateReport = (patch) => setReport((prev) => (prev ? { ...prev, ...patch } : { ...patch }))
+  const updateReport = (patch) => {
+    localEditRef.current = true
+    setReport((prev) => (prev ? { ...prev, ...patch } : { ...patch }))
+  }
 
   // ── Auto-return from Away ──
   // PCS profiles currently marked Away (live). Marking one of them present on this
@@ -1979,6 +1993,17 @@ export default function SundayReport({ embedded = false }) {
         userProfile?.email || 'unknown'
       )
       setReport((prev) => (prev ? { ...prev, filed: true, summary: computedSummary } : prev))
+      // Saved copy becomes the cached one, so coming back here never flashes pre-save data.
+      primeCache(sundayKeys.report(selectedDate), {
+        ...(peekCache(sundayKeys.report(selectedDate)) || {}),
+        ...report,
+        filed: true,
+        summary: computedSummary,
+        cellBreakdown,
+        programList: report?.programList || [],
+        programTimings: timings,
+      })
+      localEditRef.current = false
       requestAnimationFrame(() => window.scrollTo(0, scrollY))
       // Save = closure: the page now shows a read-only filed summary until "Edit" is tapped.
       setFiledView(true)
@@ -2311,11 +2336,10 @@ export default function SundayReport({ embedded = false }) {
 
   // ── Pastoral Roster — global default Pastor/leadership mapping, so "tap to add"
   // pre-links to a real database record instead of an unlinked string (see
-  // firestore.js's settings/pastoral_roster). Empty until a Founder adds Pastors
-  // via "Manage Pastoral Roster" — otherwise use the member-database search below.
+  // firestore.js's settings/pastoral_roster). The "Manage Pastoral Roster" editor was
+  // removed from Live Control (Dec 2026, user's call); the saved roster still feeds
+  // the suggestions. Otherwise use the member-database search below.
   const [pastoralRosterDoc, setPastoralRosterDoc] = useState({})
-  const [pastoralRosterModalOpen, setPastoralRosterModalOpen] = useState(false)
-  const [pastoralRosterSaving, setPastoralRosterSaving] = useState(false)
 
   useEffect(() => {
     const unsub = subscribeToPastoralRoster(setPastoralRosterDoc, () => setPastoralRosterDoc({}))
@@ -2323,6 +2347,30 @@ export default function SundayReport({ embedded = false }) {
   }, [])
 
   const pastoralRosterMembers = pastoralRosterDoc?.members?.length ? pastoralRosterDoc.members : []
+  // Pastoral search pool — only people already known as Pastoral Attendees: the
+  // pastoral roster plus anyone recorded under Pastoral in the last ~6 months of
+  // Sunday reports. Never the member database or cell rosters, so a search here
+  // can't pull in (or touch) cell attendance.
+  const [pastoralHistoryNames, setPastoralHistoryNames] = useState([])
+  useEffect(() => {
+    let alive = true
+    getRecentSundayReports(26)
+      .then((rs) => { if (alive) setPastoralHistoryNames((rs || []).flatMap((r) => r.pastoralAttendees || [])) })
+      .catch(() => { if (alive) setPastoralHistoryNames([]) })
+    return () => { alive = false }
+  }, [])
+  const pastoralSearchPool = useMemo(() => {
+    const seen = new Map()
+    const add = (name) => {
+      const n = String(name || '').replace(/\s+/g, ' ').trim()
+      const key = n.toLowerCase()
+      if (n && !seen.has(key)) seen.set(key, { id: `pastoral:${key}`, name: n })
+    }
+    ;(pastoralRosterDoc?.members || []).forEach((m) => add(m.name))
+    pastoralHistoryNames.forEach(add)
+    return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name))
+  }, [pastoralRosterDoc, pastoralHistoryNames])
+
   const pastoralSuggestionNames = useMemo(
     () => pastoralRosterMembers.map((m) => m.name).filter(Boolean),
     [pastoralRosterMembers]
@@ -2346,24 +2394,6 @@ export default function SundayReport({ embedded = false }) {
     }
   }
 
-  const addToPastoralRoster = async (person) => {
-    const members = pastoralRosterDoc?.members || []
-    if (members.some((m) => (m.name || '').trim().toLowerCase() === (person.name || '').trim().toLowerCase())) return
-    setPastoralRosterSaving(true)
-    try {
-      const next = [...members, { name: person.name, id: person.id, source: person.source }]
-      await savePastoralRoster({ members: next }, userProfile?.name || userProfile?.email)
-      setPastoralRosterDoc((prev) => ({ ...prev, members: next }))
-    } finally {
-      setPastoralRosterSaving(false)
-    }
-  }
-
-  const removeFromPastoralRoster = async (idx) => {
-    const members = (pastoralRosterDoc?.members || []).filter((_, i) => i !== idx)
-    await savePastoralRoster({ members }, userProfile?.name || userProfile?.email)
-    setPastoralRosterDoc((prev) => ({ ...prev, members }))
-  }
 
   /**
    * Link an "Others" entry to a real profile — either a People Directory record or a
@@ -2571,7 +2601,7 @@ export default function SundayReport({ embedded = false }) {
   const engagementOf = buildEngagementLookup(pcsEntriesAll)
 
   const cellsEdit = canEditEffective && !completedSections.cells
-  const pastoralEdit = canEditEffective && !completedSections.pastoral
+  const pastoralEdit = canEditEffective && !completedSections.cells
 
   return (
     <div>
@@ -2619,11 +2649,11 @@ export default function SundayReport({ embedded = false }) {
           <button
             type="button"
             onClick={refreshAll}
-            disabled={loading}
+            disabled={loading || refreshing}
             className="px-3 py-2 rounded-lg border border-slate-200 text-sm text-slate-500 hover:bg-slate-50 disabled:opacity-40"
             title="Refresh"
           >
-            ↻
+            <span className={refreshing ? 'inline-block animate-spin' : 'inline-block'}>↻</span>
           </button>
           {isFounder && (
             <button
@@ -2648,7 +2678,7 @@ export default function SundayReport({ embedded = false }) {
         </div>
 
         {loading ? (
-          <div className="py-12 text-center text-slate-500">Loading report…</div>
+          <LiveControlSkeleton />
         ) : filedView ? (
           <FiledSummaryView
             selectedDate={selectedDate}
@@ -2664,33 +2694,28 @@ export default function SundayReport({ embedded = false }) {
             <div className="space-y-4 min-w-0">
               <h2 className="text-lg font-semibold text-slate-800">Attendance</h2>
 
+              {/* Pastoral + cell attendance in one card (one Done for both). */}
               <AttendanceSectionShell
-                sectionRef={pastoralSectionRef}
-                completed={completedSections.pastoral}
-                isActive={activeSectionId === 'pastoral'}
+                sectionRef={cellsSectionRef}
+                completed={completedSections.cells}
+                isActive={activeSectionId === 'cells'}
                 canManage={canEditEffective}
-                onDone={() => handleAttendanceDone('pastoral')}
-                onUndo={() => handleAttendanceUndo('pastoral')}
+                onDone={() => handleAttendanceDone('cells')}
+                onUndo={() => handleAttendanceUndo('cells')}
+                title="Pastoral & Cells"
+                count={summaryComputed.pastoralCount + summaryComputed.cellRows.reduce((s, r) => s + r.count, 0)}
+                accent="indigo"
               >
-                {isFounder && (
-                  <div className="flex justify-end mb-1">
-                    <button
-                      type="button"
-                      onClick={() => setPastoralRosterModalOpen(true)}
-                      className="text-xs text-indigo-600 hover:underline font-medium"
-                    >
-                      Manage Pastoral Roster
-                    </button>
-                  </div>
-                )}
                 <NameListSection
+                  hideTitle
                   title={PASTORAL_KEY.title}
                   names={report?.[PASTORAL_KEY.key] || []}
                   canEdit={pastoralEdit}
                   onAddValue={(value) => addCellNameValue(PASTORAL_KEY.key, value)}
                   onRemove={(idx) => removeCellName(PASTORAL_KEY.key, idx)}
-                  people={othersLinkDirectory}
-                  searchPlaceholder="Search the member database…"
+                  people={pastoralSearchPool}
+                  searchPlaceholder="Search pastoral attendees…"
+                  searchEmptyText="No pastoral attendee by that name. Cell members are marked in the cell tiles below."
                   suggestions={pastoralSuggestionNames}
                   suggestionsLabel="Pastors — tap to add"
                   onSuggestionClick={handlePastoralSuggestionClick}
@@ -2700,28 +2725,7 @@ export default function SundayReport({ embedded = false }) {
                   duplicateNorms={duplicateNorms}
                   className="border-0 shadow-none bg-transparent p-0"
                 />
-              </AttendanceSectionShell>
-
-              {pastoralRosterModalOpen && (
-                <PastoralRosterModal
-                  roster={pastoralRosterDoc?.members || []}
-                  directory={othersLinkDirectory}
-                  saving={pastoralRosterSaving}
-                  onAdd={addToPastoralRoster}
-                  onRemove={removeFromPastoralRoster}
-                  onClose={() => setPastoralRosterModalOpen(false)}
-                />
-              )}
-
-              <AttendanceSectionShell
-                sectionRef={cellsSectionRef}
-                completed={completedSections.cells}
-                isActive={activeSectionId === 'cells'}
-                canManage={canEditEffective}
-                onDone={() => handleAttendanceDone('cells')}
-                onUndo={() => handleAttendanceUndo('cells')}
-              >
-                <h3 className="font-semibold text-slate-800 mb-3">Cell Groups</h3>
+                <div className="my-4 border-t border-indigo-100" />
                 {/* Compact group tiles — member picker expands below the grid */}
                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
                   {cellGroups.map((g) => {
@@ -2738,19 +2742,21 @@ export default function SundayReport({ embedded = false }) {
                         type="button"
                         onClick={() => setExpandedCellId(isSelected ? null : g.id)}
                         title={hasDupe ? 'Contains a duplicate name — also recorded elsewhere' : undefined}
-                        className={`relative rounded-xl border text-center px-2 py-2.5 transition active:scale-95 ${
+                        className={`relative rounded-xl border-2 text-center px-2 py-3 transition active:scale-95 ${
                           hasDupe
-                            ? 'border-red-400 bg-red-50'
+                            ? 'border-red-400 bg-red-100'
                             : isSelected
-                              ? 'border-indigo-500 bg-indigo-50 shadow-sm'
-                              : 'border-slate-200 bg-white hover:border-indigo-300'
+                              ? 'border-indigo-600 bg-indigo-200 shadow-md'
+                              : count > 0
+                                ? 'border-indigo-300 bg-indigo-100 hover:border-indigo-500'
+                                : 'border-indigo-200 bg-indigo-50 hover:border-indigo-400'
                         }`}
                       >
                         {hasDupe && (
                           <span className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center shadow-sm">!</span>
                         )}
-                        <p className={`text-xs font-semibold leading-tight truncate ${hasDupe ? 'text-red-700' : 'text-slate-700'}`}>{g.cellName || 'Unnamed'}</p>
-                        <p className={`text-base font-extrabold tabular-nums mt-0.5 ${hasDupe ? 'text-red-600' : count > 0 ? 'text-indigo-600' : 'text-slate-300'}`}>{count}</p>
+                        <p className={`text-sm font-semibold leading-tight truncate ${hasDupe ? 'text-red-700' : 'text-indigo-950'}`}>{g.cellName || 'Unnamed'}</p>
+                        <p className={`text-xl font-extrabold tabular-nums mt-0.5 ${hasDupe ? 'text-red-600' : count > 0 ? 'text-indigo-700' : 'text-indigo-300'}`}>{count}</p>
                         {awayCount > 0 && <p className="text-[10px] font-semibold text-sky-600 leading-none">✈ {awayCount} away</p>}
                       </button>
                     )
@@ -2859,6 +2865,9 @@ export default function SundayReport({ embedded = false }) {
                     canManage={canEditEffective}
                     onDone={() => handleAttendanceDone(key)}
                     onUndo={() => handleAttendanceUndo(key)}
+                    title={key === 'nonCell' ? 'Non Cell' : key === 'riverKids' ? 'River Kids' : title}
+                    count={(report?.[key] || []).filter(Boolean).length}
+                    accent={{ nonCell: 'sky', others: 'amber', riverKids: 'emerald' }[key] || 'indigo'}
                   >
                     {key === 'nonCell' ? (
                       <NonCellSection
@@ -2872,6 +2881,7 @@ export default function SundayReport({ embedded = false }) {
                         suggestions={nonCellSuggestions}
                         loadingSuggestions={loadingNonCellSuggestions}
                         className="border-0 shadow-none bg-transparent p-0"
+                        hideTitle
                       />
                     ) : key === 'riverKids' ? (
                       <RiverKidsRegistrySection
@@ -2880,6 +2890,7 @@ export default function SundayReport({ embedded = false }) {
                         canEdit={manualEdit}
                         onToggle={handleRiverKidsToggle}
                         duplicateNorms={duplicateNorms}
+                        hideTitle
                       />
                     ) : (
                       <NameListSection
@@ -2894,6 +2905,7 @@ export default function SundayReport({ embedded = false }) {
                         allowGuest={key === 'others'}
                         duplicateNorms={duplicateNorms}
                         className="border-0 shadow-none bg-transparent p-0"
+                        hideTitle
                       />
                     )}
                   </AttendanceSectionShell>
@@ -2912,8 +2924,12 @@ export default function SundayReport({ embedded = false }) {
                 canManage={canEditEffective}
                 onDone={() => handleAttendanceDone('newComers')}
                 onUndo={() => handleAttendanceUndo('newComers')}
+                title="New Comers"
+                count={(report?.newComers || []).filter(Boolean).length}
+                accent="rose"
               >
                 <NameListSection
+                  hideTitle
                   title="New Comers"
                   names={report?.newComers || []}
                   canEdit={canEditEffective && !completedSections.newComers}

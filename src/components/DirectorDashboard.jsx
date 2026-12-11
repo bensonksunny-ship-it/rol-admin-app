@@ -15,6 +15,7 @@ import {
 import { format, subWeeks, parseISO, addDays } from 'date-fns'
 import { getCellGroups, subscribeLatestCellReports, getCellReportHistory, createCellReportReminder } from '../services/firestore'
 import { ROLES } from '../constants/roles'
+import { isCellOnBreak } from '../utils/cellBreak'
 import { getDepartmentRole, isFounder as isFounderUser } from '../utils/access'
 import { cellWeekStart, computeMeetingDateISO, formatWeekRangeLabel, formatWeekDayRangeShort, monthSpanLabel, totalAttendanceFromCellReport, isRealCellReportSubmission, buildCellWeekReportMap, toLocalDateISO } from '../utils/cellWeek'
 
@@ -493,6 +494,10 @@ export function DirectorDashboardCellWidgets({ userProfile }) {
     () => filterCellGroupsForDirectorView(cellGroups, userProfile),
     [cellGroups, userProfile]
   )
+  // Cells on break file no reports: left out of this week's status table, the
+  // missing-reports banner and the 10-week compliance badges (their past reports
+  // still count in the attendance trend chart below).
+  const reportingGroups = useMemo(() => visibleGroups.filter((g) => !isCellOnBreak(g)), [visibleGroups])
 
   // One report per cell per Sun–Sat week — the same rule as the Reports tab
   // (utils/cellWeek buildCellWeekReportMap), for the banner, status table,
@@ -504,7 +509,7 @@ export function DirectorDashboardCellWidgets({ userProfile }) {
   const reportFor = useCallback((cell, wk) => reportsByCellWeek.get(cell.id)?.get(wk) || null, [reportsByCellWeek])
 
   const rows = useMemo(() => {
-    return visibleGroups.map((cell) => {
+    return reportingGroups.map((cell) => {
       const expectedDate = computeMeetingDateISO(cell.meetingDay, weekStartDate)
       // Any real report dated inside this Sun–Sat week counts — same week rule as the
       // 10-week badges and the chart, so a cell that met on a different day than its
@@ -524,7 +529,7 @@ export function DirectorDashboardCellWidgets({ userProfile }) {
         isMeetingToday,
       }
     })
-  }, [visibleGroups, reportFor, weekStartDate, weekKey, todayISO])
+  }, [reportingGroups, reportFor, weekStartDate, weekKey, todayISO])
 
   const dismissAlert = useCallback((cellId) => {
     setDismissedIds((prev) => {
@@ -572,7 +577,7 @@ export function DirectorDashboardCellWidgets({ userProfile }) {
   // that hasn't happened yet.
   const tenWeekRows = useMemo(() => {
     const tenWeeks = Array.from({ length: TEN_WEEK_COUNT }, (_, i) => subWeeks(weekStartDate, TEN_WEEK_COUNT - i))
-    return visibleGroups.map((cell) => {
+    return reportingGroups.map((cell) => {
       // Only weeks the cell existed for (a week ending before it was created isn't "missing").
       const created = toLocalDateISO(cell.createdAt)
       const weeks = tenWeeks
@@ -590,7 +595,7 @@ export function DirectorDashboardCellWidgets({ userProfile }) {
         missingCount: weeks.filter((w) => !w.submitted).length,
       }
     })
-  }, [visibleGroups, reportFor, weekStartDate])
+  }, [reportingGroups, reportFor, weekStartDate])
 
   const tenWeekByCellId = useMemo(
     () => new Map(tenWeekRows.map((r) => [r.cellId, r])),

@@ -34,6 +34,7 @@ import {
   getRecentCellReportsForHeatmap,
   addCellGroup,
   updateCellGroup,
+  setCellGroupBreak,
   addCellGroupMember,
   updateCellGroupMember,
   isCellMemberConflict,
@@ -181,6 +182,7 @@ import SundayPrepTracker from '../components/SundayPrepTracker'
 import BackButton from '../components/BackButton'
 import DateInput from '../components/DateInput'
 import CellDetailsModal from '../components/cell/CellDetailsModal'
+import { isCellOnBreak } from '../utils/cellBreak'
 
 async function mergeTasksEntriesTeam(canonicalName) {
   const alt = LEGACY_DEPARTMENT_NAMES[canonicalName] || []
@@ -7998,6 +8000,13 @@ export default function DepartmentHub() {
                     members={allCellMembers.filter((m) => m.cellId === c.id && m.status !== 'inactive' && m.memberCategory !== 'former')}
                     onClose={() => setDetailsCellId(null)}
                     onManage={() => { setDetailsCellId(null); setExpandedCellId(c.id) }}
+                    onSetBreak={(isFounder || isCellDirector) ? async (next) => {
+                      const patch = await setCellGroupBreak(c.id, next, {
+                        uid: user?.uid || '',
+                        name: userProfile?.displayName || userProfile?.name || '',
+                      })
+                      if (patch) setCellGroups((prev) => prev.map((g) => (g.id === c.id ? { ...g, ...patch } : g)))
+                    } : undefined}
                   />
                 )
               })()}
@@ -8083,9 +8092,9 @@ export default function DepartmentHub() {
                       ][idx % 6]
                       return (
                       <div key={cell.id} className={`relative ${expandedCellId === cell.id ? 'col-span-full' : ''} ${tileStyle.bg} ${tileStyle.text} rounded-xl overflow-hidden shadow-lg border ${expandedCellId === cell.id ? 'border-white/60 ring-2 ring-white/40' : 'border-white/20 hover:shadow-xl hover:-translate-y-0.5'} transition`}>
-                        {cell.meetingDay && (
+                        {(cell.meetingDay || isCellOnBreak(cell)) && (
                           <span className="absolute top-3 right-3 text-[10px] font-bold uppercase tracking-wide bg-black/20 rounded-full px-2 py-0.5">
-                            {cell.meetingDay.slice(0, 3)}
+                            {isCellOnBreak(cell) ? 'On break' : cell.meetingDay.slice(0, 3)}
                           </span>
                         )}
                         <button

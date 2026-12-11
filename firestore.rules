@@ -195,6 +195,13 @@ service cloud.firestore {
         || (isSignedIn() && request.auth.uid == userId && selfProfileUpdateIsSafe());
     }
 
+    // Logins with no users/{uid} profile yet (written only by linkProfileByEmail via
+    // the Admin SDK); User Management lists them for one-click link / role assignment.
+    match /pending_logins/{uid} {
+      allow read: if isFullAccess();
+      allow write: if false;
+    }
+
     // Time-bounded page access for the SP Office secretary (utils/tempAccess.js).
     // One doc per grantee: { uid, name, grants: { [department]: { level, expiresAt,
     // grantedAt, grantedBy, grantedByName } } }. Only the Founder writes it, and only
@@ -571,7 +578,13 @@ service cloud.firestore {
       // field), so canAccessDept('Cell') alone was rejecting the memberCount bump that
       // addCellGroupMember() does right after creating the member doc, leaving a
       // half-written assignment (member added, count stale) with a swallowed error.
-      allow update, delete: if isSignedIn() && (isFullAccess() || canAccessDept('Cell') || isCellDirector());
+      // Putting a cell's meetings on break / resuming them (utils/cellBreak.js) is
+      // for the Cell Director and Founder only — other Cell staff can't touch those fields.
+      allow update: if isSignedIn() && (isFullAccess() || isCellDirector() || (
+        canAccessDept('Cell')
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['onBreak', 'breakSince', 'breakSetBy', 'breakSetByName'])
+      ));
+      allow delete: if isSignedIn() && (isFullAccess() || canAccessDept('Cell') || isCellDirector());
     }
 
     match /cell_groups/{cellId}/members/{memberId} {

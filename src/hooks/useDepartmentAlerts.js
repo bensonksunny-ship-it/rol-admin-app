@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { format, parseISO } from 'date-fns'
 import { getCellGroups, subscribeLatestCellReports, subscribeTasksByDepartment, subscribeFinanceExpenseByDept } from '../services/firestore'
 import { cellWeekStart, computeMeetingDateISO, isRealCellReportSubmission } from '../utils/cellWeek'
+import { isCellReporting } from '../utils/cellBreak'
 import { normalizeDepartmentName } from '../constants/roles'
 import { monthKeyOf } from '../utils/financeEntryLock'
 import useFinanceMonthLocks from './useFinanceMonthLocks'
@@ -138,7 +139,7 @@ export default function useDepartmentAlerts({ department, team = [], tasks, cell
         reports.filter((r) => r.reportDate && String(r.reportDate).slice(0, 10) >= weekKey && isRealCellReportSubmission(r)).map((r) => r.cellId)
       )
       const late = cellGroups.filter((g) => {
-        if (g.status === 'inactive' || !g.meetingDay) return false
+        if (!isCellReporting(g) || !g.meetingDay) return false
         if (!viewAll && !mine.has(g.id) && !mine.has(g.cellId)) return false
         if (computeMeetingDateISO(g.meetingDay, weekStart) >= today) return false
         return !submitted.has(g.id) && !submitted.has(g.cellId)

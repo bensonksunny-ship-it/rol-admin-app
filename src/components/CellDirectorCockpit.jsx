@@ -2,6 +2,7 @@ import { useEffect, useState, useMemo, useCallback, useRef } from 'react'
 import { format } from 'date-fns'
 import { useSearchParams } from 'react-router-dom'
 import { looseNameKey } from '../utils/cellDuplicates'
+import { isCellOnBreak } from '../utils/cellBreak'
 import { AnimatePresence, motion } from 'framer-motion'
 
 const MotionDiv = motion.div
@@ -232,6 +233,7 @@ export function CellDirectorCockpit({
           fullCellName: rawName,
           leader: g.leader || '',
           meetingDay: g.meetingDay || '',
+          onBreak: isCellOnBreak(g),
           memberCount: active.length,
           names: active
             .map((m) => String(m.name || '').trim().toLowerCase())
@@ -758,7 +760,7 @@ export function CellDirectorCockpit({
           onClick={() => setStatPanel('cells')}
           className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl p-3 sm:p-5 min-w-0 shadow-md text-left cursor-pointer hover:shadow-lg hover:-translate-y-0.5 transition-all"
         >
-          <p className="text-3xl sm:text-5xl font-black leading-none tabular-nums">{activeCells.length}</p>
+          <p className="text-3xl sm:text-5xl font-black leading-none tabular-nums">{activeCells.filter((g) => !isCellOnBreak(g)).length}</p>
           <p className="text-sm sm:text-lg font-bold mt-2 leading-tight">Active Cells</p>
         </button>
 
@@ -1246,13 +1248,17 @@ function StatListPanel({ kind, cellMemberData, loading, onClose, onOpenCellGroup
     return () => document.removeEventListener('keydown', onKey)
   }, [onClose])
   const needle = q.trim().toLowerCase()
-  const cells = [...cellMemberData].sort((a, b) => (a.fullCellName || '').localeCompare(b.fullCellName || ''))
-  const members = cells
+  const allCells = [...cellMemberData].sort((a, b) => (a.fullCellName || '').localeCompare(b.fullCellName || ''))
+  // Cells on break aren't "active" — listed after, under a quiet "On break" label.
+  const cells = allCells.filter((c) => !c.onBreak)
+  const breakCells = allCells.filter((c) => c.onBreak)
+  const members = allCells
     .flatMap((c) => (c.members || []).map((m) => ({ ...m, cellName: c.fullCellName })))
     .filter((m) => m.name)
     .sort((a, b) => a.name.localeCompare(b.name))
   const hit = (vals) => !needle || vals.some((v) => String(v || '').toLowerCase().includes(needle))
   const cellRows = cells.filter((c) => hit([c.fullCellName, c.leader, c.meetingDay]))
+  const breakRows = breakCells.filter((c) => hit([c.fullCellName, c.leader, c.meetingDay]))
   const memberRows = members.filter((m) => hit([m.name, m.cellName, m.phone]))
   const isCells = kind === 'cells'
   const count = isCells ? cells.length : members.length
@@ -1278,7 +1284,8 @@ function StatListPanel({ kind, cellMemberData, loading, onClose, onOpenCellGroup
           {loading ? (
             <p className="text-sm text-slate-500 text-center py-10">Loading…</p>
           ) : isCells ? (
-            cellRows.length === 0 ? <p className="text-sm text-slate-500 text-center py-10">No cells found.</p> : (
+            cellRows.length === 0 && breakRows.length === 0 ? <p className="text-sm text-slate-500 text-center py-10">No cells found.</p> : (
+              <>
               <ul className="divide-y divide-slate-100">
                 {cellRows.map((c) => (
                   <li key={c.cellId} className="py-2.5 flex items-center gap-3">
@@ -1295,6 +1302,20 @@ function StatListPanel({ kind, cellMemberData, loading, onClose, onOpenCellGroup
                   </li>
                 ))}
               </ul>
+              {breakRows.length > 0 && (
+                <div className="mt-4">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 px-1">On break · {breakRows.length}</p>
+                  <ul className="divide-y divide-slate-100">
+                    {breakRows.map((c) => (
+                      <li key={c.cellId} className="py-2 flex items-center gap-3 text-slate-500">
+                        <p className="text-sm font-medium truncate flex-1 min-w-0">{c.fullCellName}</p>
+                        <span className="text-sm tabular-nums" title="Members">{c.memberCount}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              </>
             )
           ) : (
             memberRows.length === 0 ? <p className="text-sm text-slate-500 text-center py-10">No members found.</p> : (

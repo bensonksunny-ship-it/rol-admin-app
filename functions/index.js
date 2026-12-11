@@ -48,12 +48,14 @@ exports.adminCreateUser = onCall(async (request) => {
     cellGroup,
     cellId,
     status,
+    linkUid, // an existing login with no profile (pending sign-in): give it this profile
   } = request.data || {}
 
   const cleanEmail = String(email || '').trim().toLowerCase()
   const cleanMembershipNumber = String(membershipNumber || '').trim()
+  const cleanLinkUid = String(linkUid || '').trim()
 
-  if (!cleanEmail || !cleanMembershipNumber) {
+  if (!cleanEmail || (!cleanMembershipNumber && !cleanLinkUid)) {
     throw new HttpsError('invalid-argument', 'Email and Membership Number are required')
   }
 
@@ -86,24 +88,44 @@ exports.adminCreateUser = onCall(async (request) => {
     throw new HttpsError('already-exists', 'Email already exists')
   }
 
-  const memSnap = await db
-    .collection('users')
-    .where('membershipNumber', '==', cleanMembershipNumber)
-    .limit(1)
-    .get()
-  if (!memSnap.empty) {
-    throw new HttpsError('already-exists', 'Membership Number already exists')
+  if (cleanMembershipNumber) {
+    const memSnap = await db
+      .collection('users')
+      .where('membershipNumber', '==', cleanMembershipNumber)
+      .limit(1)
+      .get()
+    if (!memSnap.empty) {
+      throw new HttpsError('already-exists', 'Membership Number already exists')
+    }
   }
 
-  // 1) Create Auth user
-  const userRecord = await admin.auth().createUser({
-    email: cleanEmail,
-    password: cleanMembershipNumber,
-    displayName: name || '',
-    disabled: status === 'inactive',
-  })
-
-  const uid = userRecord.uid
+  // 1) Create the Auth user — or adopt a login that already exists without a profile
+  //    (a pending sign-in, or someone who signed up before the Founder added them).
+  let uid
+  const adopt = async (record) => {
+    if ((await db.collection('users').doc(record.uid).get()).exists) {
+      throw new HttpsError('already-exists', 'This login already has a profile')
+    }
+    return record.uid
+  }
+  if (cleanLinkUid) {
+    let record
+    try { record = await admin.auth().getUser(cleanLinkUid) } catch { throw new HttpsError('not-found', 'Login not found') }
+    uid = await adopt(record)
+  } else {
+    try {
+      const userRecord = await admin.auth().createUser({
+        email: cleanEmail,
+        password: cleanMembershipNumber,
+        displayName: name || '',
+        disabled: status === 'inactive',
+      })
+      uid = userRecord.uid
+    } catch (e) {
+      if (e?.code !== 'auth/email-already-exists') throw e
+      uid = await adopt(await admin.auth().getUserByEmail(cleanEmail))
+    }
+  }
 
   // 2) Create Firestore profile under users/{uid}
   await db.collection('users').doc(uid).set({
@@ -123,6 +145,7 @@ exports.adminCreateUser = onCall(async (request) => {
     createdAt: admin.firestore.FieldValue.serverTimestamp(),
     createdBy: callerUid,
   })
+  await db.collection('pending_logins').doc(uid).delete()
 
   // Keep Auth custom claims in sync for Founder users
   if (globalRole === 'FOUNDER') {
@@ -1196,50 +1219,144 @@ exports.renameFromPeople = renameTrigger('people', (id, d) => ({ personId: id, v
 // copies that profile to users/{uid} and marks the old doc migrated. Done here with
 // the Admin SDK rather than by opening firestore.rules, so no client can ever
 // write its own role. Founder / full-access profiles are never auto-linked.
+const normEmail = (e) => String(e || '').trim().toLowerCase()
+
+// users docs (stored under some other id) that belong to this login: first by an
+// explicit uid / linkedUid pointer, then by normalised email. The email fallback scans
+// the collection when the exact-match queries miss, so a profile typed in as
+// " Name@Gmail.com" still matches name@gmail.com.
+async function findProfileCandidates(db, uid, email) {
+  const live = (docs) => [...new Map(docs.map((d) => [d.id, d])).values()]
+    .filter((d) => d.id !== uid && !d.data().migratedTo)
+  const pointer = await Promise.all([
+    db.collection('users').where('uid', '==', uid).get(),
+    db.collection('users').where('linkedUid', '==', uid).get(),
+  ])
+  const byPointer = live(pointer.flatMap((s) => s.docs))
+  if (byPointer.length) return { via: 'uid', candidates: byPointer }
+  if (!email) return { via: 'email', candidates: [] }
+  const exact = await db.collection('users').where('email', '==', email).get()
+  let byEmail = live(exact.docs)
+  if (!byEmail.length) {
+    const all = await db.collection('users').select('email', 'migratedTo').get()
+    const ids = all.docs.filter((d) => normEmail(d.data().email) === email).map((d) => d.id)
+    const full = await Promise.all(ids.map((id) => db.collection('users').doc(id).get()))
+    byEmail = live(full.filter((d) => d.exists))
+  }
+  return { via: 'email', candidates: byEmail }
+}
+
+// Copies profile doc `old` to users/{uid}, retires the old doc, clears the pending entry.
+async function linkProfileDoc(db, { uid, email, displayName, old, by }) {
+  const now = admin.firestore.FieldValue.serverTimestamp()
+  const { migratedTo, migratedAt, ...profile } = old.data() // eslint-disable-line no-unused-vars
+  const batch = db.batch()
+  batch.set(db.collection('users').doc(uid), {
+    ...profile,
+    uid,
+    linkedUid: uid,
+    email: email || normEmail(profile.email),
+    displayName: displayName || profile.displayName || profile.name || '',
+    name: profile.name || displayName || '',
+    status: profile.status === 'inactive' ? 'inactive' : (profile.status || 'active'),
+    linkedAt: now,
+    linkedFrom: old.id,
+  })
+  batch.update(old.ref, { migratedTo: uid, migratedAt: now, status: 'inactive' })
+  batch.set(db.collection('user_link_log').doc(), { uid, email, from: old.id, at: now, by: by || 'self' })
+  batch.delete(db.collection('pending_logins').doc(uid))
+  await batch.commit()
+  if (profile.globalRole === 'FOUNDER') await admin.auth().setCustomUserClaims(uid, { globalRole: 'FOUNDER' })
+}
+
 exports.linkProfileByEmail = onCall(async (request) => {
   const uid = request.auth?.uid
-  const email = String(request.auth?.token?.email || '').trim().toLowerCase()
+  const email = normEmail(request.auth?.token?.email)
+  const displayName = request.auth?.token?.name || ''
   if (!uid) throw new HttpsError('unauthenticated', 'Sign in first')
-  if (!email) return { status: 'no-email' }
   const db = admin.firestore()
   const ref = db.collection('users').doc(uid)
   if ((await ref.get()).exists) return { status: 'exists' }
 
-  const rawEmail = String(request.auth.token.email || '').trim()
-  const snaps = await Promise.all([...new Set([email, rawEmail])].map((e) => db.collection('users').where('email', '==', e).get()))
-  const candidates = [...new Map(snaps.flatMap((s) => s.docs).map((d) => [d.id, d])).values()]
-    .filter((d) => d.id !== uid && !d.data().migratedTo)
-  if (!candidates.length) return { status: 'not-found' }
-  if (candidates.length > 1) return { status: 'ambiguous', count: candidates.length }
+  // Anything short of a link lands in pending_logins, so User Management can show
+  // the Founder who is waiting and offer a one-click link / role assignment.
+  const pending = async (status, candidates = []) => {
+    await db.collection('pending_logins').doc(uid).set({
+      uid,
+      email,
+      displayName,
+      status,
+      candidateIds: candidates.map((d) => d.id),
+      lastSeenAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true })
+    return { status, ...(candidates.length > 1 ? { count: candidates.length } : {}) }
+  }
+
+  const { via, candidates } = await findProfileCandidates(db, uid, email)
+  if (!email && via === 'email') return pending('no-email')
+  if (!candidates.length) return pending('not-found')
+  if (candidates.length > 1) return pending('ambiguous', candidates)
 
   const old = candidates[0]
   const data = old.data()
   // Never take over a profile that still belongs to another working login.
   try {
     const other = await admin.auth().getUser(old.id)
-    if (other && other.uid !== uid) return { status: 'owned-by-other-login' }
+    if (other && other.uid !== uid) return pending('owned-by-other-login', candidates)
   } catch (e) {
     if (e?.code !== 'auth/user-not-found') throw e
   }
   const fullAccess = data.globalRole === 'FOUNDER' || ['Founder', 'Super Admin', 'Admin'].includes(data.role)
-  if (fullAccess) return { status: 'needs-admin' }
+  if (fullAccess) return pending('needs-admin', candidates)
 
-  const now = admin.firestore.FieldValue.serverTimestamp()
-  const { migratedTo, migratedAt, ...profile } = data // eslint-disable-line no-unused-vars
-  const batch = db.batch()
-  batch.set(ref, {
-    ...profile,
-    uid,
-    email,
-    displayName: request.auth.token.name || profile.displayName || profile.name || '',
-    name: profile.name || request.auth.token.name || '',
-    status: profile.status === 'inactive' ? 'inactive' : (profile.status || 'active'),
-    linkedAt: now,
-    linkedFrom: old.id,
-  })
-  batch.update(old.ref, { migratedTo: uid, migratedAt: now, status: 'inactive' })
-  batch.set(db.collection('user_link_log').doc(), { uid, email, from: old.id, at: now })
-  await batch.commit()
-  console.log(`linkProfileByEmail: ${email} users/${old.id} -> users/${uid}`)
+  await linkProfileDoc(db, { uid, email, displayName, old })
+  console.log(`linkProfileByEmail: ${email} users/${old.id} -> users/${uid} (via ${via})`)
   return { status: 'linked', from: old.id }
+})
+
+// Founder-only: settle a pending sign-in from User Management.
+//   { uid, profileId } — link that existing profile doc to this login (any status;
+//                        the Founder has chosen it, so full-access is allowed here).
+//   { uid, dismiss: true } — drop it from the pending list.
+// Creating a brand-new profile for the login goes through adminCreateUser({ linkUid }).
+exports.adminResolvePendingLogin = onCall(async (request) => {
+  const callerUid = request.auth?.uid
+  if (!callerUid) throw new HttpsError('unauthenticated', 'Must be signed in')
+  const db = admin.firestore()
+  const caller = (await db.collection('users').doc(callerUid).get()).data() || {}
+  if (caller.globalRole !== 'FOUNDER' && caller.role !== 'Founder' && request.auth?.token?.globalRole !== 'FOUNDER') {
+    throw new HttpsError('permission-denied', 'Only Founder can link accounts')
+  }
+  const uid = String(request.data?.uid || '').trim()
+  if (!uid) throw new HttpsError('invalid-argument', 'uid is required')
+  if (request.data?.dismiss) {
+    await db.collection('pending_logins').doc(uid).delete()
+    return { status: 'dismissed' }
+  }
+  const profileId = String(request.data?.profileId || '').trim()
+  if (!profileId || profileId === uid) throw new HttpsError('invalid-argument', 'profileId is required')
+  if ((await db.collection('users').doc(uid).get()).exists) {
+    await db.collection('pending_logins').doc(uid).delete()
+    throw new HttpsError('already-exists', 'This login already has a profile')
+  }
+  const old = await db.collection('users').doc(profileId).get()
+  if (!old.exists || old.data().migratedTo) throw new HttpsError('not-found', 'That profile no longer exists')
+  try {
+    const other = await admin.auth().getUser(profileId)
+    if (other) throw new HttpsError('failed-precondition', 'That profile belongs to another working login')
+  } catch (e) {
+    if (e instanceof HttpsError) throw e
+    if (e?.code !== 'auth/user-not-found') throw e
+  }
+  let authUser
+  try { authUser = await admin.auth().getUser(uid) } catch { throw new HttpsError('not-found', 'Login not found') }
+  await linkProfileDoc(db, {
+    uid,
+    email: normEmail(authUser.email),
+    displayName: authUser.displayName || '',
+    old,
+    by: callerUid,
+  })
+  console.log(`adminResolvePendingLogin: users/${profileId} -> users/${uid} by ${callerUid}`)
+  return { status: 'linked', from: profileId }
 })
