@@ -1,3 +1,4 @@
+import { marriageDocumentsWithShared } from './sharedDocuments'
 import {
   MARRIAGE_CHURCH_NAME, MARRIAGE_PERSON_FIELDS, MARRIAGE_PERM_ADDRESS_LABEL, MARRIAGE_WEDDING_FIELDS,
   MARRIAGE_CELL_FIELDS, MARRIAGE_DOCUMENTS, MARRIAGE_DOCUMENTS_NOTE, MARRIAGE_DECLARATION_TEXT,
@@ -68,7 +69,7 @@ export function openMarriageFormPrint(app) {
   const notes = marriageFieldValue(app, 'notes')
   const who = marriageFormApplicant(app)
   const endorse = app.cellLeaderEndorsement || {}
-  const docs = app.applicant?.documents || {}
+  const docs = marriageDocumentsWithShared(app)
   const photo = imgSrc(app.photoDataUrl)
   const signature = imgSrc(app.signatureDataUrl)
   const leaderSig = imgSrc(endorse.signatureDataUrl || endorse.signedPageDataUrl)

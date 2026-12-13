@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { subscribeMembershipApplicationByToken, submitMembershipApplication, submitMembershipDeclaration, submitMembershipRevision } from '../services/firestore'
 import { revisionItem } from '../constants/membershipRevision'
-import { ImageUploadField, DepositPaymentCard } from '../components/MembershipRevisionParts'
+import { ImageUploadField, DepositPaymentCard, PaymentProofUploadField } from '../components/MembershipRevisionParts'
 import { BAPTISM_DECLARATION_TITLE, BAPTISM_SELF_DECLARATION_TEXT } from '../constants/baptismDeclaration'
 import MembershipProgressPublic from '../components/MembershipProgressPublic'
 import { applicationHasCell, APPLICATION_LOCKED_TITLE, APPLICATION_LOCKED_TEXT } from '../utils/applicationCellGuard'
@@ -16,6 +16,8 @@ import { imageFileToDataUrl } from '../utils/imageDataUrl'
 import AddressLineGroup from '../components/AddressLineGroup'
 import { EMPTY_ADDRESS, addressProblems, addressPayload } from '../utils/address'
 import SignaturePad from '../components/SignaturePad'
+import SharedDocNote from '../components/caring/SharedDocNote'
+import { sharedDocOnFile } from '../utils/sharedDocuments'
 import LegalNameInputGroup from '../components/LegalNameInputGroup'
 import FamilyDetailsSection from '../components/FamilyDetailsSection'
 import { initialFamilyState, familyPayload } from '../utils/familyDetails'
@@ -71,6 +73,9 @@ export default function MembershipApply() {
   const [talents, setTalents] = useState([])
   const [extra, setExtra] = useState({}) // answers to the form's additional questions
   const [photo, setPhoto] = useState('')
+  // ₹500 Membership Payment Screenshot (documents.membershipPayment) — optional;
+  // they may pay at the office instead.
+  const [payment, setPayment] = useState('')
   const [handover, setHandover] = useState({}) // document key → true once ticked
   // Water baptism: received? ('yes' | 'no'), certificate? ('yes' | 'no'), and the
   // self-declaration tick (only when there is no certificate).
@@ -121,11 +126,14 @@ export default function MembershipApply() {
       if (!seeded.current) {
         seeded.current = true
         setPhoto(a.photoDataUrl || '')
+        setPayment(a.documents?.membershipPayment || '')
         // PCS only holds a locality for the current address — start Line 2 from it.
         setAddress({ ...EMPTY_ADDRESS, line2: a.prefill?.currentAddress || '' })
         setLegal(splitName([a.prefill?.firstName, a.prefill?.middleName, a.prefill?.lastName].filter(Boolean).join(' ')))
         setFamily(initialFamilyState(a.prefill))
         if (a.prefill?.baptismDate || a.prefill?.baptismChurch) setBaptized('yes')
+        // A baptism certificate already on file (another application) answers "Yes".
+        if (sharedDocOnFile(a.sharedDocuments?.baptismCertificate)) setHasCert('yes')
       }
       // Returned for revisions: start the form from what they submitted before
       // (once per return, so later snapshots never overwrite their edits).
@@ -143,6 +151,7 @@ export default function MembershipApply() {
         setPhoto(a.photoDataUrl || '')
         setSignature(a.signatureDataUrl || '')
         setIdCard(''); setCertImage(''); setRevDeclared(false); setDeposit('')
+        setPayment(a.documents?.membershipPayment || '')
       }
       setState(a.status === 'pending' ? (applicationHasCell(a) ? 'ready' : 'locked')
         : a.status === 'declaration_requested' ? 'declare'
@@ -167,7 +176,10 @@ export default function MembershipApply() {
   // the record, so no certificate or self-declaration is asked for.
   const inHouseBaptism = baptized === 'yes' && isRolccChurch(answers.baptismChurch || app?.prefill?.baptismChurch)
   const docsAsked = MEMBERSHIP_DOCUMENTS.filter((d) => d.key !== CERT_KEY || (hasCert === 'yes' && !inHouseBaptism))
-  const missingDocs = docsAsked.filter((d) => !handover[d.key])
+  // Documents already on file for this person (shared across their applications)
+  // are not asked for again.
+  const onFileDoc = (d) => (sharedDocOnFile(app?.sharedDocuments?.[d.legacyKey]) ? app.sharedDocuments[d.legacyKey] : null)
+  const missingDocs = docsAsked.filter((d) => !handover[d.key] && !onFileDoc(d))
   const addressMissing = addressProblems(address)
   const fullName = legalFullName(legal)
   const setAnswer = (key, v) => setAnswers((a) => ({ ...a, [key]: v }))
@@ -203,7 +215,9 @@ export default function MembershipApply() {
     const addr = addressPayload(address)
     applicant.address = addr
     applicant.currentAddress = addr.fullFormattedAddress // one-line copy for staff view / print
-    for (const d of MEMBERSHIP_DOCUMENTS) applicant[d.key] = d.key === CERT_KEY ? hasCert === 'yes' && !inHouseBaptism : true
+    for (const d of MEMBERSHIP_DOCUMENTS) applicant[d.key] = d.key === CERT_KEY ? hasCert === 'yes' && !inHouseBaptism && (!onFileDoc(d) || !!handover[d.key]) : (!onFileDoc(d) || !!handover[d.key])
+    const onFileKeys = MEMBERSHIP_DOCUMENTS.filter(onFileDoc).map((d) => d.legacyKey)
+    if (onFileKeys.length) applicant.documentsOnFile = onFileKeys
     applicant.waterBaptism = keepBaptism && app?.applicant?.waterBaptism ? app.applicant.waterBaptism : inHouseBaptism ? {
       isBaptized: true, inHouse: true, hasCertificate: false, selfDeclarationSigned: false, signedAt: '',
     } : {
@@ -224,13 +238,14 @@ export default function MembershipApply() {
     setError('')
     const problem = formProblem()
     if (problem) { setError(problem); return }
-    const size = [photo, signature].reduce((n, s) => n + (s?.length || 0), 0)
-    if (size > MAX_TOTAL_CHARS) { setError('The photo or signature image is too large. Please use a smaller image.'); return }
+    const size = [photo, signature, payment].reduce((n, s) => n + (s?.length || 0), 0)
+    if (size > MAX_TOTAL_CHARS) { setError('The photo, signature or payment screenshot is too large. Please use a smaller image.'); return }
     setSubmitting(true)
     try {
       const applicant = buildApplicant()
-      await submitMembershipApplication(token, { applicant, photoDataUrl: photo, signatureDataUrl: signature, documents: {} })
-      setApp((a) => ({ ...a, applicant, photoDataUrl: photo, signatureDataUrl: signature, documents: {}, status: 'submitted', submittedAt: new Date() }))
+      const documents = payment ? { membershipPayment: payment } : {}
+      await submitMembershipApplication(token, { applicant, photoDataUrl: photo, signatureDataUrl: signature, documents })
+      setApp((a) => ({ ...a, applicant, photoDataUrl: photo, signatureDataUrl: signature, documents, status: 'submitted', submittedAt: new Date() }))
       setState('submitted')
     } catch {
       setError('Could not submit. This application may have been closed. Please contact the church office.')
@@ -356,11 +371,14 @@ export default function MembershipApply() {
               try { setPhoto(await imageFileToDataUrl(file)) } catch { setError('Could not read that photo.') }
             }} />
           </label>
-          <p className="text-sm text-slate-600">
-            {isFlagged('ITEM_5') ? 'Tap to upload a new photo.'
-              : revising ? 'Only highlighted sections can be changed.'
-              : 'Add a recent passport-size photo.'}
-          </p>
+          <div className="space-y-1">
+            <p className="text-sm text-slate-600">
+              {isFlagged('ITEM_5') ? 'Tap to upload a new photo.'
+                : revising ? 'Only highlighted sections can be changed.'
+                : 'Add a recent passport-size photo.'}
+            </p>
+            {!revising && <SharedDocNote doc={app?.sharedDocuments?.photo} current={photo} what="photo" />}
+          </div>
         </div>
       </fieldset>
 
@@ -493,7 +511,12 @@ export default function MembershipApply() {
         <section>
           {sectionTitle('Handed to the church office', 'text-amber-800 border-amber-800')}
           <div className="space-y-2 mt-3">
-            {docsAsked.map((d) => (
+            {docsAsked.map((d) => onFileDoc(d) && !handover[d.key] ? (
+              <div key={d.key} className="rounded-xl border border-emerald-300 bg-emerald-50/60 px-3 py-3">
+                <p className="text-sm font-semibold text-slate-700">✓ {d.label}</p>
+                <SharedDocNote doc={onFileDoc(d)} what={d.key === CERT_KEY ? 'baptism certificate' : 'ID proof'} replaceHint={false} className="mt-0.5" />
+              </div>
+            ) : (
               <label key={d.key} className={`flex items-start gap-3 rounded-xl border px-3 py-3 cursor-pointer ${handover[d.key] ? 'border-emerald-300 bg-emerald-50/60' : 'border-amber-400 bg-amber-50'}`}>
                 <input type="checkbox" checked={!!handover[d.key]} onChange={(e) => setHandover((m) => ({ ...m, [d.key]: e.target.checked }))}
                   className="mt-0.5 w-5 h-5 accent-emerald-600 flex-shrink-0" />
@@ -503,6 +526,16 @@ export default function MembershipApply() {
           </div>
         </section>
       </fieldset>
+
+      {/* ₹500 Membership Payment Screenshot — membership only, separate from the
+          ID card and photograph. Returned forms ask for it under ITEM_4 below. */}
+      {!revising && (
+        <section>
+          {sectionTitle('Membership Payment (₹500)', 'text-emerald-800 border-emerald-800')}
+          <p className="text-xs text-slate-500 mt-2 mb-3">Paid online? Upload the payment screenshot. Paying at the office? Skip this.</p>
+          <PaymentProofUploadField value={payment} onChange={setPayment} onError={setError} />
+        </section>
+      )}
 
       {/* Returned with ITEM_2: ID card upload */}
       {isFlagged('ITEM_2') && (
@@ -518,6 +551,8 @@ export default function MembershipApply() {
         <section className={highlight}>
           {sectionTitle('Security Deposit', 'text-orange-700 border-orange-700')}
           <div className="mt-3"><DepositPaymentCard value={deposit} onChange={setDeposit} /></div>
+          <p className="text-xs font-semibold text-slate-600 mt-4 mb-2">₹500 payment screenshot (if paid online)</p>
+          <PaymentProofUploadField value={payment} onChange={setPayment} onError={setError} />
           {app?.revisionRequest?.notes?.ITEM_4 && (
             <p className="mt-3 text-sm text-orange-900 bg-white border border-orange-200 rounded-lg px-3 py-2">💬 {app.revisionRequest.notes.ITEM_4}</p>
           )}
@@ -553,13 +588,15 @@ export default function MembershipApply() {
     if (isFlagged('ITEM_3') && !certImage && !revDeclared) { setError('Please upload your baptism certificate, or tick the self-declaration.'); return }
     if (isFlagged('ITEM_4') && !deposit) { setError('Please tell us about the security deposit payment.'); return }
     if (isFlagged('ITEM_5') && (!photo || photo === app?.photoDataUrl)) { setError('Please upload a new passport-size photo.'); return }
-    const docs = { ...(app?.documents || {}), ...(idCard ? { idProof: idCard } : {}), ...(certImage ? { baptismCertificate: certImage } : {}) }
+    const paymentChanged = isFlagged('ITEM_4') && payment !== (app?.documents?.membershipPayment || '')
+    const docs = { ...(app?.documents || {}), ...(idCard ? { idProof: idCard } : {}), ...(certImage ? { baptismCertificate: certImage } : {}), ...(paymentChanged ? { membershipPayment: payment } : {}) }
     const size = [photo, signature, ...Object.values(docs)].reduce((n, x) => n + (typeof x === 'string' ? x.length : 0), 0)
     if (size > MAX_TOTAL_CHARS) { setError('The images are too large together. Please use smaller photos.'); return }
     const fields = {}
     if (isFlagged('ITEM_1')) { fields.applicant = buildApplicant({ keepBaptism: isFlagged('ITEM_3') }); fields.signatureDataUrl = signature }
     if (isFlagged('ITEM_1') || isFlagged('ITEM_5')) fields.photoDataUrl = photo
     if (isFlagged('ITEM_2')) fields['documents.idProof'] = idCard
+    if (paymentChanged) fields['documents.membershipPayment'] = payment
     if (isFlagged('ITEM_3')) {
       if (certImage) fields['documents.baptismCertificate'] = certImage
       else fields.declarationResponse = { isBaptized: true, hasCertificate: false, selfDeclarationSigned: true, signedAt: new Date().toISOString(), declarationText: BAPTISM_SELF_DECLARATION_TEXT }

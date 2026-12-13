@@ -9,6 +9,8 @@ import MembershipApplicationPreview from './MembershipApplicationPreview'
 import BaptismProofStatus from './BaptismProofStatus'
 import { inHouseBaptism } from '../../utils/baptismCertificate'
 import IdProofAttachment from './IdProofAttachment'
+import SharedDocumentsPanel from './SharedDocumentsPanel'
+import MembershipPaymentProof from './MembershipPaymentProof'
 import ConductInterviewModal from '../workspace/ConductInterviewModal'
 import { VERIFICATION_CHECKLIST, revisionItem, flaggedItemsText, membershipRevisionLink } from '../../constants/membershipRevision'
 import { membershipFieldValue, MEMBERSHIP_DEPOSIT_AMOUNT, depositReceiptNo } from '../../constants/membershipForm'
@@ -513,6 +515,13 @@ export default function MembershipStageModal({
                     {c.key === 'idCopy' && !flagged && (
                       <IdProofAttachment application={application} by={by} canPurge={canCaring || canPastor} />
                     )}
+                    {/* Already on file from another application of this person (shared vault) */}
+                    {c.key === 'idCopy' && !flagged && !application?.documents?.idProof && (
+                      <div className="pl-7 pr-1 pb-1"><SharedDocumentsPanel app={application} only={['idProof']} title="Already on file" compact /></div>
+                    )}
+                    {c.key === 'baptismProof' && !flagged && (
+                      <div className="pl-7 pr-1 pb-1"><SharedDocumentsPanel app={application} only={['baptismCertificate']} title="Already on file" compact /></div>
+                    )}
                     {/* Item 5: the photo uploaded with the application */}
                     {c.key === 'photo' && !flagged && hasPhoto && (
                       <div className="pl-7 pr-1 pb-2">
@@ -521,6 +530,10 @@ export default function MembershipStageModal({
                           ✔ Candidate photo uploaded on application
                         </span>
                       </div>
+                    )}
+                    {/* Item 4: the applicant's ₹500 payment screenshot, previewed inline */}
+                    {c.key === 'securityDeposit' && (
+                      <MembershipPaymentProof application={application} emptyText="No payment screenshot uploaded (paying at the office or not yet paid)." />
                     )}
                     {/* Item 4: security deposit receipt details */}
                     {c.key === 'securityDeposit' && !flagged && (

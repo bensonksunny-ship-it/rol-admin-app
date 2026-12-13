@@ -45,8 +45,6 @@ export function CellLeaderInterviewModal({ group, myName, uid, email, onClose })
   const [agreed, setAgreed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [done, setDone] = useState(null) // { examLink } after submitting
-  const [copied, setCopied] = useState(false)
   const templates = useAllApplicationReviewTemplates()
   const pcsId = group[0]?.candidatePcsId || ''
 
@@ -108,8 +106,6 @@ export function CellLeaderInterviewModal({ group, myName, uid, email, onClose })
       if (failed.length) {
         setError(failed.some((f) => f.error?.code === 'permission-denied') ? permissionMsg
           : `Saved, but ${failed.map((f) => INTERVIEW_TYPE_LABEL[f.type]).join(' / ')} could not be updated. Please try again or tell the Caring team.`)
-      } else if (baptismNotif) {
-        setDone({ examLink: `${window.location.origin}/baptism-exam?token=${baptismNotif.applicationId}` })
       } else onClose()
     } catch (e) {
       console.error('submitCellLeaderInterview', e)
@@ -132,10 +128,6 @@ export function CellLeaderInterviewModal({ group, myName, uid, email, onClose })
     setBusy(false)
   }
 
-  const copy = async () => {
-    try { await navigator.clipboard.writeText(done.examLink); setCopied(true); setTimeout(() => setCopied(false), 2000) } catch { window.prompt('Copy this link:', done.examLink) }
-  }
-
   return createPortal(
     <div className="fixed inset-0 z-[90] bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label={`Cell Leader Interview — ${name}`}
@@ -148,21 +140,7 @@ export function CellLeaderInterviewModal({ group, myName, uid, email, onClose })
           <button type="button" onClick={onClose} aria-label="Close" className="w-9 h-9 rounded-full hover:bg-white/15 flex items-center justify-center text-lg">×</button>
         </div>
 
-        {done ? (
-          <div className="p-5 space-y-4 text-center">
-            <div className="w-12 h-12 mx-auto rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-xl">✓</div>
-            <p className="font-bold text-slate-800">Interview saved, thank you!</p>
-            <p className="text-sm text-slate-600">{first}'s baptism exam is now open. Send them the link:</p>
-            <div className="grid grid-cols-2 gap-2">
-              <a href={`https://wa.me/?text=${encodeURIComponent(`Hi ${first}, you're ready for the next step towards baptism! Please take this short exam: ${done.examLink}`)}`}
-                target="_blank" rel="noreferrer" className="min-h-[44px] rounded-xl bg-emerald-600 text-white text-sm font-bold flex items-center justify-center">Share on WhatsApp</a>
-              <button type="button" onClick={copy} className="min-h-[44px] rounded-xl border border-slate-300 text-sm font-bold text-slate-700 hover:bg-slate-50">
-                {copied ? 'Copied ✓' : 'Copy exam link'}
-              </button>
-            </div>
-            <button type="button" onClick={onClose} className="text-xs font-semibold text-slate-500 hover:text-slate-700">Done</button>
-          </div>
-        ) : (
+        {(
           <div className="p-5 space-y-4">
             <div className="flex items-center gap-3 rounded-xl border border-slate-200 p-3">
               {photo
@@ -306,7 +284,7 @@ export default function CellLeaderInterviewRibbon({ uid, email, myName }) {
           </div>
         )
       })}
-      {/* Kept mounted after the requests close so the exam-link step stays visible. */}
+      {/* Kept mounted while the requests close underneath it. */}
       {open && <CellLeaderInterviewModal group={open} myName={myName} uid={uid} email={email} onClose={() => setOpen(null)} />}
       {scheduling && (
         <ScheduleMeetingModal

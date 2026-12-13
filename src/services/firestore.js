@@ -42,6 +42,7 @@ import { splitNames } from '../utils/programPeople'
 import { TEMP_ACCESS_COLLECTION, TEMP_ACCESS_LOG_COLLECTION, TEMP_ACCESS_GRANTEE_DEPARTMENT, MAX_TEMP_ACCESS_HOURS, isGrantableDepartment } from '../utils/tempAccess'
 import { normalizeMemberName, cellConflictMessage } from '../utils/cellDuplicates'
 import { couplePartnerOf } from '../constants/caringEvents'
+import { extractApplicationDocuments, sharedDocsFingerprint, mergeIntoVault, vaultToSharedDocuments, applicationDisplayName } from '../utils/sharedDocuments'
 
 // Firestore's writes reject any `undefined` field value, including ones nested inside
 // array elements (e.g. one row of a dynamically-built assignments array). Recursively
@@ -9048,7 +9049,8 @@ export async function createBaptismApplication({ pcsEntryId, visitorId, personId
     prefill: prefill || {},
     applicant: {},
     customQuestions: await formQuestionsForNewLink('baptism'),
-    photoDataUrl: '', signatureDataUrl: '', declarationAccepted: false,
+    ...(await sharedDocumentsPayload(pcsEntryId)),
+    signatureDataUrl: '', declarationAccepted: false,
     status: 'pending', officeNotes: '',
     createdAt: Timestamp.now(), createdBy,
     expiresAt: Timestamp.fromDate(new Date(Date.now() + BAPTISM_LINK_DAYS * 24 * 60 * 60 * 1000)),
@@ -9175,8 +9177,9 @@ export const deleteBaptismApplicationFully = (app) => cancelApplication('baptism
 // Caring presses "Notify Cell Leader" on a submitted application: the cell's leader
 // gets a ribbon on My Workspace (workspace_notifications type 'baptism_cell_signoff'),
 // confirms readiness after a shared cell meeting, and their answer is written onto
-// the application (cellLeaderSignoff) — see utils/baptismProgress.js. Signing off
-// also opens the exam link (Stage 5 since Dec 2026, after the batch link) for BAPTISM_EXAM_DAYS (examOpenUntil).
+// the application (cellLeaderSignoff) — see utils/baptismProgress.js. Since the Dec
+// 2026 order this is Stage 3; the exam link opens later, when Caring marks the
+// Baptism Class attended (markBaptismClassAttended), for BAPTISM_EXAM_DAYS (examOpenUntil).
 const BAPTISM_EXAM_DAYS = 60
 
 export async function requestBaptismCellSignoff(app, { candidateName = '', cellName = '', cellGroup = null, cellLeaderName = '', leaderPersonId = '', phone = '', by = '' } = {}) {
@@ -9277,7 +9280,6 @@ export async function submitBaptismCellSignoff(notif, { ready, checks = {}, ques
     },
     'cellLeaderRequest.status': ready ? 'Completed' : 'Declined',
     'cellLeaderRequest.respondedAt': at,
-    ...(ready ? { examOpenUntil: Timestamp.fromDate(new Date(Date.now() + BAPTISM_EXAM_DAYS * 24 * 60 * 60 * 1000)) } : {}),
   })
   batch.update(doc(db, WORKSPACE_NOTIFICATIONS, notif.id), {
     status: ready ? 'completed' : 'declined', respondedAt: at, respondedBy: by || '', responseNote: cleanNotes,
@@ -9314,8 +9316,8 @@ export async function extendBaptismApplicationLink(token) {
 
 /**
  * Stage 2: Caring records the cell leader's sign-off on their behalf (they confirmed
- * by phone / in person). Same result as the leader's own "ready" answer — Stage 2
- * done, the exam opens — and their pending ribbon is closed.
+ * by phone / in person). Same result as the leader's own "ready" answer — Stage 3
+ * (Cell Leader Sign Off) done — and their pending ribbon is closed.
  */
 export async function recordBaptismCellSignoffByStaff(app, { by = '' } = {}) {
   if (!db || !app?.id) throw new Error('Missing application')
@@ -9328,13 +9330,25 @@ export async function recordBaptismCellSignoffByStaff(app, { by = '' } = {}) {
       checks: {}, notes: `Recorded by ${by || 'Caring'}`, recordedBy: by || '',
     },
     ...(req.status ? { 'cellLeaderRequest.status': 'Completed', 'cellLeaderRequest.respondedAt': at } : {}),
-    examOpenUntil: Timestamp.fromDate(new Date(Date.now() + BAPTISM_EXAM_DAYS * 24 * 60 * 60 * 1000)),
   })
   if (req.notificationId && req.status === 'Requested') {
     await updateDoc(doc(db, WORKSPACE_NOTIFICATIONS, req.notificationId), {
       status: 'completed', respondedAt: at, respondedBy: by || '', responseNote: 'Recorded by Caring',
     }).catch((e) => console.error('close baptism sign-off ribbon:', e))
   }
+}
+
+/**
+ * Stage 4: Caring marks the Baptism Class attended. Opens the exam link (Stage 5,
+ * Confirmation) for BAPTISM_EXAM_DAYS unless it is already open.
+ */
+export async function markBaptismClassAttended(app, { by = '' } = {}) {
+  if (!db || !app?.id) throw new Error('Missing application')
+  const open = app.examOpenUntil instanceof Date && app.examOpenUntil > new Date()
+  await updateDoc(doc(db, BAPTISM_APPLICATIONS, app.id), {
+    classAttended: { at: nowIso(), by: by || 'Caring' },
+    ...(open ? {} : { examOpenUntil: Timestamp.fromDate(new Date(Date.now() + BAPTISM_EXAM_DAYS * 24 * 60 * 60 * 1000)) }),
+  })
 }
 
 /** Stage 5: Caring marks the MCQ exam passed by hand (attempts are kept). */
@@ -9390,7 +9404,8 @@ export async function createMembershipApplication({ pcsEntryId, visitorId, perso
     prefill: prefill || {},
     applicant: {},
     customQuestions: await formQuestionsForNewLink('membership'),
-    photoDataUrl: '', signatureDataUrl: '', documents: {},
+    ...(await sharedDocumentsPayload(pcsEntryId)),
+    signatureDataUrl: '', documents: {},
     status: 'pending', officeNotes: '',
     createdAt: Timestamp.now(), createdBy,
     expiresAt: Timestamp.fromDate(new Date(Date.now() + MEMBERSHIP_LINK_DAYS * 24 * 60 * 60 * 1000)),
@@ -9539,6 +9554,8 @@ export async function purgeMembershipIdProof(token, url = '', by = '') {
     'attachments.idProofDownloadedAt': at,
     'attachments.idProofPurgedBy': by || 'unknown',
   })
+  // The shared vault copy goes too (it is the same image), leaving "printed copy on file".
+  await markSharedIdProofPurged(token, url).catch((e) => console.error('purgeMembershipIdProof (shared vault):', e))
 }
 
 /** Caring: office notes, decision (approved / rejected), extending the link. */
@@ -10155,7 +10172,8 @@ export async function createMarriageApplication({ pcsEntryId, visitorId, personI
     // after that event exists with both partners on it).
     ...(linkedEventId ? { linkedEventId } : {}),
     changeRequests: [],
-    photoDataUrl: '', signatureDataUrl: '', declarationAccepted: false,
+    ...(await sharedDocumentsPayload(pcsEntryId)),
+    signatureDataUrl: '', declarationAccepted: false,
     status: 'pending', officeNotes: '',
     createdAt: Timestamp.now(), createdBy,
     expiresAt: Timestamp.fromDate(new Date(Date.now() + MARRIAGE_LINK_DAYS * 24 * 60 * 60 * 1000)),
@@ -10557,6 +10575,100 @@ export function subscribeApplicationsByStatus(type, statuses, onChange, onError)
     (snap) => onChange(snap.docs.map(map).filter((a) => !a.withheld)
       .sort((a, b) => (b.submittedAt?.getTime?.() || 0) - (a.submittedAt?.getTime?.() || 0))),
     (err) => { console.error(`subscribeApplicationsByStatus(${type}):`, err); onError?.(err) })
+}
+
+// ── Member-level shared documents (utils/sharedDocuments.js) ─────────────────
+// person_documents/{pcsEntryId}: photo / ID proof / baptism certificate handed in
+// with any Baptism, Membership or Marriage application, kept once per person and
+// copied onto every open application of theirs as `sharedDocuments` (the public
+// forms read only their own application). Staff screens run the sync
+// (components/caring/SharedDocumentsSync.jsx): signed-out applicants can't write here.
+const PERSON_DOCUMENTS = 'person_documents'
+const SHARED_DOC_TYPES = ['baptism', 'membership', 'marriage']
+
+/** Live vault of one person (null when nothing is on file yet). */
+export function subscribePersonDocuments(pcsEntryId, onChange, onError) {
+  if (!db || !pcsEntryId) { onChange(null); return () => {} }
+  return onSnapshot(doc(db, PERSON_DOCUMENTS, pcsEntryId),
+    (snap) => onChange(snap.exists() ? snap.data() : null),
+    (err) => { console.error('subscribePersonDocuments:', err); onError?.(err) })
+}
+
+async function readPersonDocuments(pcsEntryId) {
+  const snap = await getDoc(doc(db, PERSON_DOCUMENTS, pcsEntryId))
+  return snap.exists() ? snap.data() : null
+}
+
+/** For a new application: the documents already on file (+ the photo pre-attached).
+ *  Never blocks creating the link: an unreadable vault just means nothing shared. */
+async function sharedDocumentsPayload(pcsEntryId) {
+  let shared = {}
+  try { if (db && pcsEntryId) shared = vaultToSharedDocuments((await readPersonDocuments(pcsEntryId))?.documents) } catch (e) {
+    console.warn('sharedDocumentsPayload:', e?.code || e)
+  }
+  return { sharedDocuments: shared, photoDataUrl: shared.photo?.url || '' }
+}
+
+/** Copy the vault onto every open application of the person (rejected / closed ones
+ *  are left as they were). An unsubmitted link without a photo gets the shared one. */
+export async function linkSharedDocumentsToApplications(pcsEntryId, documents) {
+  if (!db || !pcsEntryId) return 0
+  const shared = vaultToSharedDocuments(documents)
+  let n = 0
+  for (const type of SHARED_DOC_TYPES) {
+    const [name] = APPLICATION_COLLECTIONS[type]
+    const snap = await getDocs(query(collection(db, name), where('pcsEntryId', '==', pcsEntryId)))
+    for (const d of snap.docs) {
+      const a = d.data()
+      if (a.status === 'rejected' || a.closedAt) continue
+      const upd = {}
+      if (JSON.stringify(a.sharedDocuments || {}) !== JSON.stringify(shared)) upd.sharedDocuments = shared
+      if (a.status === 'pending' && !a.photoDataUrl && shared.photo?.url) upd.photoDataUrl = shared.photo.url
+      if (!Object.keys(upd).length) continue
+      await updateDoc(d.ref, upd).then(() => { n++ }).catch((e) => console.error(`linkSharedDocumentsToApplications(${type}):`, e))
+    }
+  }
+  return n
+}
+
+/**
+ * One submitted application → the person's vault (new or newer documents only),
+ * then out to their other open applications. Stamps `sharedDocsFingerprint` on the
+ * application so an unchanged one is skipped next time. Returns true if the vault changed.
+ */
+export async function syncApplicationSharedDocuments(type, app) {
+  if (!db || !app?.id || !app.pcsEntryId || !SHARED_DOC_TYPES.includes(type)) return false
+  const docs = extractApplicationDocuments(type, app)
+  const fp = sharedDocsFingerprint(docs)
+  if (app.sharedDocsFingerprint === fp) return false
+  const current = await readPersonDocuments(app.pcsEntryId)
+  const { vault, changed } = mergeIntoVault(current?.documents, docs)
+  if (changed) {
+    await setDoc(doc(db, PERSON_DOCUMENTS, app.pcsEntryId), {
+      pcsEntryId: app.pcsEntryId,
+      displayName: applicationDisplayName(app) || current?.displayName || '',
+      documents: vault,
+      updatedAt: nowIso(),
+    }, { merge: true })
+  }
+  // Backfill: link what is on file to the person's other open applications (also
+  // the first time an older application is seen, so existing ones get linked).
+  if (changed || (current?.documents && !app.sharedDocsFingerprint)) await linkSharedDocumentsToApplications(app.pcsEntryId, vault)
+  const [name] = APPLICATION_COLLECTIONS[type]
+  await updateDoc(doc(db, name, app.id), { sharedDocsFingerprint: fp })
+  return changed
+}
+
+/** Membership ID card printed + deleted: the vault keeps only "printed copy on file". */
+async function markSharedIdProofPurged(token, url) {
+  const app = (await getDoc(doc(db, MEMBERSHIP_APPLICATIONS, token))).data()
+  if (!app?.pcsEntryId) return
+  const current = await readPersonDocuments(app.pcsEntryId)
+  const cur = current?.documents?.idProof
+  if (!cur || (cur.url && url && cur.url !== url)) return
+  const documents = { ...current.documents, idProof: { purged: true, physical: true, source: cur.source || { type: 'membership', label: 'Membership application' }, at: nowIso() } }
+  await setDoc(doc(db, PERSON_DOCUMENTS, app.pcsEntryId), { documents, updatedAt: nowIso() }, { merge: true })
+  await linkSharedDocumentsToApplications(app.pcsEntryId, documents)
 }
 
 /** Office decision on any application type (status, notes, linked event, …).
@@ -11688,7 +11800,6 @@ async function completeBaptismSignoffFromInterview(app, iv, by = '') {
       status: 'Completed', cellName: iv.cellName || '', cellLeaderName: iv.leaderName || '', recipientName: iv.leaderName || '',
       requestedBy: by || 'unknown', requestedAt: at, respondedAt: at, viaInterviewId: iv.id,
     },
-    examOpenUntil: Timestamp.fromDate(new Date(Date.now() + BAPTISM_EXAM_DAYS * 24 * 60 * 60 * 1000)),
   })
   if (req.notificationId && req.status === 'Requested') {
     await updateDoc(doc(db, WORKSPACE_NOTIFICATIONS, req.notificationId), { status: 'completed', respondedAt: at, respondedBy: by || '', responseNote: coveredNote(iv) }).catch(() => {})

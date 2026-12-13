@@ -10,6 +10,7 @@ import {
 } from '../constants/marriageForm'
 import { imageFileToDataUrl } from '../utils/imageDataUrl'
 import SignaturePad from '../components/SignaturePad'
+import SharedDocNote from '../components/caring/SharedDocNote'
 import FamilyDetailsSection from '../components/FamilyDetailsSection'
 import { legalNamePayload, splitName } from '../utils/legalName'
 import { coupleNameFields, hasCoupleNames } from '../utils/marriageCouple'
@@ -68,6 +69,14 @@ export default function MarriageApply() {
         if (!a) { setState('notFound'); return }
         setApp(a)
         setPhoto(a.photoDataUrl || '')
+        // Documents already on file for this person (another application) are
+        // pre-attached; the applicant only adds what is still missing.
+        const shared = a.sharedDocuments || {}
+        const ownCertKey = a.prefill?.applicantRole === 'bride' ? 'baptismBride' : a.prefill?.applicantRole === 'groom' ? 'baptismGroom' : ''
+        setDocs({
+          ...(shared.idProof?.url ? { identityCard: shared.idProof.url } : {}),
+          ...(ownCertKey && shared.baptismCertificate?.url ? { [ownCertKey]: shared.baptismCertificate.url } : {}),
+        })
         setFamily(initialFamilyState(a.prefill))
         setAnswers({ formApplicantRelation: 'Self', preferredEngagementDate: a.prefill?.preferredEngagementDate || '' })
         // Opened only once the couple is on a Marriage event (the office stamps both
@@ -115,6 +124,13 @@ export default function MarriageApply() {
     return role === 'bride' ? 'Applicant' : 'Partner'
   }
   const docLabel = (d) => (d.role ? `${d.label} — ${roleLabel(d.role)}` : d.label)
+  // The applicant's own documents already on file (shared across their applications).
+  const sharedFor = (d) => {
+    const shared = app?.sharedDocuments || {}
+    if (d.key === 'identityCard') return shared.idProof || null
+    if (d.role && d.role === pre.applicantRole) return shared.baptismCertificate || null
+    return null
+  }
   // Age: typed (override), else worked out from the date of birth shown on the form.
   const valueOf = (key) => (hasValue(answers[key]) ? answers[key] : pre[key] || '')
   const computedAge = (side) => marriageAgeFrom(valueOf(marriagePersonKey(side, 'dob')))
@@ -130,7 +146,11 @@ export default function MarriageApply() {
     setSuggestFor(null)
   }
   const setAnswer = (key, v) => setAnswers((a) => ({ ...a, [key]: v }))
-  const totalChars = () => (photo?.length || 0) + (signature?.length || 0) + Object.values(docs).reduce((n, v) => n + (v?.length || 0), 0)
+  // Attached documents that are just the shared copy (unchanged) vs. new uploads.
+  const isSharedCopy = (k) => { const d = MARRIAGE_DOCUMENTS.find((x) => x.key === k); const sd = d && sharedFor(d); return !!sd?.url && docs[k] === sd.url }
+  const ownDocs = () => Object.fromEntries(Object.entries(docs).filter(([k]) => !isSharedCopy(k)))
+  const onFileDocKeys = () => Object.keys(docs).filter(isSharedCopy)
+  const totalChars = () => (photo?.length || 0) + (signature?.length || 0) + Object.values(ownDocs()).reduce((n, v) => n + (v?.length || 0), 0)
     + customAnswersFileChars(formQuestions, extra)
 
   const submit = async () => {
@@ -162,7 +182,10 @@ export default function MarriageApply() {
         // Who filled in the form (Self → the applicant's Official Name).
         formApplicantRelation: relation,
         formApplicantName: relation === 'Self' ? fullName : String(answers.formApplicantName || '').trim(),
-        documents: docs,
+        // Documents pre-attached from the shared vault are not stored twice (1 MB doc cap):
+        // they stay in sharedDocuments and are listed in documentsOnFile.
+        documents: ownDocs(),
+        ...(onFileDocKeys().length ? { documentsOnFile: onFileDocKeys() } : {}),
         // Children only — the partner becomes the spouse once the wedding is recorded.
         family: familyPayload(family, { includeSpouse: false }),
       })
@@ -329,6 +352,7 @@ export default function MarriageApply() {
             }} />
           </label>
           <div className="flex-1 min-w-0 space-y-3">
+            <SharedDocNote doc={app?.sharedDocuments?.photo} current={photo} what="photo" />
             {fieldBox({ key: 'formApplicantRelation', label: 'Applicant Relationship', required: true },
               <div className="flex flex-wrap gap-2">
                 {MARRIAGE_FORM_APPLICANT_RELATIONS.map((r) => (
@@ -375,7 +399,7 @@ export default function MarriageApply() {
           <p className="text-xs text-slate-500 mt-3">Attach a photo or scan of each (optional — you can also bring copies to the office). <b>{MARRIAGE_DOCUMENTS_NOTE}</b></p>
           <ol className="mt-3 space-y-2">
             {MARRIAGE_DOCUMENTS.map((d, i) => (
-              <li key={d.key} className="flex items-center gap-3 rounded-xl border border-slate-200 px-3 py-2">
+              <li key={d.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-slate-200 px-3 py-2">
                 <span className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${docs[d.key] ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>{docs[d.key] ? '✓' : i + 1}</span>
                 <span className="flex-1 min-w-0 text-sm text-slate-800">{docLabel(d)}</span>
                 {docs[d.key] && <img src={docs[d.key]} alt="" className="w-10 h-10 object-cover rounded border border-slate-200" />}
@@ -389,6 +413,9 @@ export default function MarriageApply() {
                 {docs[d.key] && (
                   <button type="button" onClick={() => setDocs((x) => { const n = { ...x }; delete n[d.key]; return n })}
                     className="shrink-0 text-xs font-semibold text-slate-500 hover:text-red-600">Remove</button>
+                )}
+                {sharedFor(d) && (
+                  <SharedDocNote doc={sharedFor(d)} current={docs[d.key]} what={d.key === 'identityCard' ? 'ID card' : 'baptism certificate'} replaceHint={false} className="basis-full" />
                 )}
               </li>
             ))}

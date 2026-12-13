@@ -16,6 +16,8 @@ import {
 } from '../../constants/membershipForm'
 import { openMembershipFormPrint } from '../../utils/membershipFormPrint'
 import IdProofAttachment from './IdProofAttachment'
+import SharedDocumentsPanel from './SharedDocumentsPanel'
+import MembershipPaymentProof from './MembershipPaymentProof'
 import { membershipCertificateData } from '../../utils/membershipCertificate'
 import { openMembershipCertificate } from '../../utils/openMembershipCertificate'
 import { openMembershipIdCard } from '../../utils/openMembershipIdCard'
@@ -226,7 +228,14 @@ export default function MembershipApplicationModal({ entry, prefill, userName, u
                         </span>
                       ))}
                     </div>
+                    {app.documents?.membershipPayment && (
+                      <div className="mt-3 space-y-1">
+                        <span className="block text-[10px] text-slate-500">Membership Payment (₹500)</span>
+                        <MembershipPaymentProof application={app} indent={false} />
+                      </div>
+                    )}
                   </div>
+                  <div className="px-3 pb-3"><SharedDocumentsPanel app={app} compact /></div>
                   {app.signatureDataUrl && <div className="p-3"><img src={app.signatureDataUrl} alt="Signature" className="max-h-16" /></div>}
                 </div>
               )}

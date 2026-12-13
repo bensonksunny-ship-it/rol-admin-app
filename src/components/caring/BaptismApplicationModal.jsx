@@ -218,7 +218,7 @@ export default function BaptismApplicationModal({ entry, prefill, userEmail, onC
                 </div>
               )}
 
-              {/* Stage 2 (Cell Leader sign-off) + Stage 5 (MCQ exam) with the 6-stage progress tracker */}
+              {/* Stage 3 (Cell Leader Sign Off) + Stage 5 (Confirmation exam) with the 6-stage progress tracker */}
               {app.status !== 'pending' && <BaptismStagesPanel app={app} entry={entry} by={userEmail} />}
 
               {/* Formal Batch No. + Serial No. → Form ID "B-<batch> / <serial>" — office

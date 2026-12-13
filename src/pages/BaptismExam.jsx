@@ -31,7 +31,9 @@ export default function BaptismExam() {
       if (!a) { setState('notFound'); return }
       setApp(a)
       if (baptismExamResult(a)?.passed) setState('passed')
-      else if (!a.linkedEventId || !['submitted', 'info_requested', 'approved'].includes(a.status)) setState('locked')
+      // Opens after Stage 4 (Baptism Class). Older applications already linked to a
+      // batch under the previous order keep their open exam.
+      else if (!(a.classAttended?.at || a.linkedEventId) || !['submitted', 'info_requested', 'approved'].includes(a.status)) setState('locked')
       else if (a.examOpenUntil && a.examOpenUntil < new Date()) setState('notFound')
       else setState('exam')
     }).catch(() => { if (!cancelled) setState('notFound') })
@@ -85,7 +87,7 @@ export default function BaptismExam() {
     <div className="p-10 text-center">
       <div className="w-12 h-12 mx-auto rounded-full bg-amber-100 text-amber-700 flex items-center justify-center text-xl">🔒</div>
       <p className="text-lg font-bold text-slate-800 mt-3">Not open yet</p>
-      <p className="text-sm text-slate-500 mt-2">The exam opens once your application is approved and you are placed in a baptism batch. The church office will send you the link.</p>
+      <p className="text-sm text-slate-500 mt-2">The exam opens once your application is verified and you have attended the Baptism Class. The church office will send you the link.</p>
     </div>
   )
   if (state === 'passed' || (state === 'result' && last?.passed)) {

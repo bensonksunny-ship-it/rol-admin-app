@@ -5,6 +5,8 @@ import Sidebar from './Sidebar'
 import DesktopDepartmentNav from './DesktopDepartmentNav'
 import DepartmentDock from '../workspace/DepartmentDock'
 import PageAccessBar from '../access/PageAccessBar'
+import SharedDocumentsSync from '../caring/SharedDocumentsSync'
+import { hasAccess } from '../../utils/access'
 
 // ─── Main Layout ──────────────────────────────────────────────────────────────
 // The sidebar is a permanent slim icon rail (~64px) at lg+ on every route, so
@@ -37,9 +39,12 @@ export default function MainLayout() {
     notifications, pendingApprovals, handleNotifAction, dismissNotification, addNotificationToTodo,
   } = useActionNotifications(userProfile, isFounder, user?.uid)
   const isAccountsFullWidth = pathname.startsWith('/department/accounts')
+  // Caring staff / Founder keep the member-level shared document vault in step.
+  const syncSharedDocs = !!userProfile && (isFounder || hasAccess(userProfile, 'Caring'))
 
   return (
     <div className="min-h-screen">
+      {syncSharedDocs && <SharedDocumentsSync />}
       <Sidebar
         notifications={notifications}
         onNotifAction={handleNotifAction}

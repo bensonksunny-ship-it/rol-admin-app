@@ -15,6 +15,7 @@ import MarriageChangeReview from './MarriageChangeReview'
 import MarriageCertificatePreview from './MarriageCertificatePreview'
 import { marriageCertificateData } from '../../utils/marriageCertificate'
 import { imageFileToDataUrl } from '../../utils/imageDataUrl'
+import SharedDocumentsPanel from './SharedDocumentsPanel'
 import { CHURCH_MEMBER_LABEL, CHURCH_MEMBERSHIP_IN_PROCESS_LABEL, NOT_CHURCH_MEMBER_LABEL, MEMBERSHIP_NOT_REQUIRED_LABEL } from '../../utils/membershipPipeline'
 
 // Stage 2: Church Membership (not "on PCS"). `required` false (or the label to show)
@@ -317,6 +318,7 @@ function StageWindow({ stage, stages, app, events, rights, by, facts, cellGroup,
             </label>
           </div>
           <Attachments app={app} sides={sides} />
+          <SharedDocumentsPanel app={app} compact />
           {canVerify && <>
             {missing.length > 0 && <p className="text-[11px] text-amber-700">Still to verify: {missing.join(', ')}</p>}
             {!isCur && <p className="text-[11px] text-slate-500">Earlier stages are still open — you can verify the documents now; the pipeline moves on to Stage 5 once they are done.</p>}
@@ -600,6 +602,8 @@ function Attachments({ app, sides }) {
     ['baptismBride', `Baptism certificate — ${sides.find((s) => s.role === 'bride')?.label || 'Bride'}`],
     ['baptismGroom', `Baptism certificate — ${sides.find((s) => s.role === 'groom')?.label || 'Groom'}`],
   ].filter(([k]) => docs[k])
+  // Documents taken from the shared vault show in SharedDocumentsPanel below.
+  if (!list.length && Object.keys(app.sharedDocuments || {}).length) return null
   if (!list.length) return <p className="text-[11px] text-slate-400">No documents attached on the form — check the copies brought to the office.</p>
   return (
     <div className="flex flex-wrap gap-3">

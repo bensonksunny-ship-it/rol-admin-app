@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getAllCellGroupMembers, getCellGroups, requestBaptismCellSignoff, extendBaptismExam, interviewCoveredMessage } from '../../services/firestore'
 import { findPcsCellMember } from '../../utils/pcsEngagement'
-import { baptismExamResult, baptismExamLink, baptismBatchLinked } from '../../utils/baptismProgress'
+import { baptismExamResult, baptismExamLink, baptismClassDone } from '../../utils/baptismProgress'
 import { BAPTISM_EXAM_QUESTIONS } from '../../constants/baptismExam'
 import BaptismStageTracker from './BaptismStageTracker'
 
@@ -13,9 +13,9 @@ const box = 'rounded-xl border border-slate-200 p-3 space-y-2'
 const head = 'text-[10px] font-bold uppercase tracking-wider text-slate-500'
 
 /**
- * Baptism Application modal (Caring), once the form is submitted: the 3-stage
- * tracker, Stage 2 "Notify Cell Leader" (ribbon on the leader's My Workspace) with
- * their answer, and the Stage 5 exam link + results (opens once linked to a batch).
+ * Baptism Application modal (Caring), once the form is submitted: the 6-stage
+ * tracker, Stage 3 "Notify Cell Leader" (ribbon on the leader's My Workspace) with
+ * their answer, and the Stage 5 exam link + results (opens after the Baptism Class).
  */
 export default function BaptismStagesPanel({ app, entry, by }) {
   const [cell, setCell] = useState(null) // { group, cellName, leader, leaderPersonId } | false
@@ -69,12 +69,14 @@ export default function BaptismStagesPanel({ app, entry, by }) {
 
       {/* Stage 2 — Cell Leader sign-off */}
       <div className={box}>
-        <p className={head}>Stage 2 · Cell Leader sign-off</p>
+        <p className={head}>Stage 3 · Cell Leader Sign Off</p>
         {cellDone ? (
           <p className="text-sm text-emerald-800">
             ✓ Ready — signed off by <b>{signoff.by || 'the cell leader'}</b>{signoff.at ? ` on ${fmt(signoff.at)}` : ''}.
             {signoff.notes && <span className="block text-xs text-slate-500 mt-1">“{signoff.notes}”</span>}
           </p>
+        ) : !(app.status === 'approved' || app.linkedEventId) && !req?.status ? (
+          <p className="text-xs text-slate-400">Opens once the application is verified (Stage 2).</p>
         ) : (
           <>
             {cell === null ? <p className="text-xs text-slate-400">Loading cell group…</p>
@@ -100,11 +102,11 @@ export default function BaptismStagesPanel({ app, entry, by }) {
         )}
       </div>
 
-      {/* Stage 5 — MCQ exam (after Approval + Baptism Batch) */}
+      {/* Stage 5 — Confirmation (Exam), after the Baptism Class */}
       <div className={box}>
-        <p className={head}>Stage 5 · MCQ exam</p>
-        {!baptismBatchLinked(app) && !exam ? (
-          <p className="text-xs text-slate-400">Opens once the application is approved and linked to a baptism batch.</p>
+        <p className={head}>Stage 5 · Confirmation (Exam)</p>
+        {!baptismClassDone(app) && !exam ? (
+          <p className="text-xs text-slate-400">Opens once the Baptism Class is marked attended.</p>
         ) : (
           <>
             {exam ? (

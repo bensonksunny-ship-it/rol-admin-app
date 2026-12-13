@@ -1,11 +1,14 @@
 import { createPortal } from 'react-dom'
 import { APPLICATION_TYPES, applicationStatus, eventForApplication } from '../../utils/pastoralApplications'
 import { isoToDMY } from '../../utils/date'
+import SharedDocumentsPanel from './SharedDocumentsPanel'
 
 const fmtStamp = (d) => {
   const dt = d instanceof Date ? d : d ? new Date(d) : null
   return dt && !isNaN(dt.getTime()) ? dt.toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
 }
+
+const DOC_LABELS = { idProof: 'ID card', baptismCertificate: 'Baptism certificate', membershipPayment: '₹500 Membership Payment Screenshot' }
 
 /** Read-only view of exactly what an applicant submitted — fields, photo, signature, timestamp. */
 export default function SubmittedApplicationViewer({ type, app, events, onClose, footer = null }) {
@@ -36,6 +39,7 @@ export default function SubmittedApplicationViewer({ type, app, events, onClose,
           </div>
 
           {app.photoDataUrl && <img src={app.photoDataUrl} alt="Applicant" className="w-24 h-28 object-cover rounded-lg border border-slate-200" />}
+          {['baptism', 'membership', 'marriage'].includes(type) && <SharedDocumentsPanel app={app} />}
 
           {t.sections(app).map((s) => (
             <section key={s.title} className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4">
@@ -54,7 +58,7 @@ export default function SubmittedApplicationViewer({ type, app, events, onClose,
           {docs.length > 0 && (
             <section className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4">
               <p className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-slate-500 border-b border-slate-200 pb-1">Documents</p>
-              <ul className="mt-2 text-sm text-slate-700 list-disc pl-5">{docs.map(([k, v]) => <li key={k}>{k}: {typeof v === 'string' ? v : '✓ provided'}</li>)}</ul>
+              <ul className="mt-2 text-sm text-slate-700 list-disc pl-5">{docs.map(([k, v]) => <li key={k}>{DOC_LABELS[k] || k}: {typeof v === 'string' && !v.startsWith('data:') ? v : '✓ uploaded'}</li>)}</ul>
             </section>
           )}
 

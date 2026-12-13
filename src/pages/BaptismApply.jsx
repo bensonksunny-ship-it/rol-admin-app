@@ -8,6 +8,7 @@ import {
 } from '../constants/baptismForm'
 import { openBaptismFormPrint } from '../utils/baptismFormPrint'
 import SignaturePad from '../components/SignaturePad'
+import SharedDocNote from '../components/caring/SharedDocNote'
 import LegalNameInputGroup from '../components/LegalNameInputGroup'
 import FamilyDetailsSection from '../components/FamilyDetailsSection'
 import { initialFamilyState, familyPayload } from '../utils/familyDetails'
@@ -233,6 +234,7 @@ export default function BaptismApply() {
             {BAPTISM_DECLARATION_POINTS.map((p) => <li key={p}>{p}</li>)}
           </ul>
         </div>
+        <SharedDocNote doc={app?.sharedDocuments?.photo} current={photo} what="photo" className="-mt-3" />
 
         {/* Candidate information */}
         <section>

@@ -10,9 +10,9 @@ const DOT = {
 const LABEL = { done: 'text-emerald-700', current: 'text-amber-800', blocked: 'text-red-700', waiting: 'text-slate-400' }
 
 /**
- * The six Baptism stages: Application → Cell Leader Sign-off → Approval → Baptism
- * Batch → MCQ Exam → Baptised (utils/baptismProgress.js). Baptism events are read
- * live (or passed in as `events`) for the batch and Baptised stages.
+ * The six Baptism stages: Baptism Application → Verification → Cell Leader Sign Off →
+ * Baptism Class → Confirmation (Exam) → Baptism (utils/baptismProgress.js). Baptism
+ * events are read live (or passed in as `events`) for the Baptism stage.
  * compact: one line of six pills (Applications queue rows). Otherwise a stepper
  * with each stage's note (staff modal, PCS profile).
  */
@@ -26,7 +26,7 @@ export default function BaptismStageTracker({ app, events: given = null, compact
         {stages.map((s) => (
           <span key={s.key} title={s.note || s.label}
             className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${s.state === 'done' ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : s.state === 'blocked' ? 'bg-red-50 border-red-200 text-red-700' : s.state === 'current' ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-slate-50 border-slate-200 text-slate-400'}`}>
-            {s.state === 'done' ? '✓' : s.state === 'blocked' ? '!' : s.n} {s.label.replace(' Sign-off', '')}
+            {s.state === 'done' ? '✓' : s.state === 'blocked' ? '!' : s.n} {s.label.replace(' Sign Off', '')}
           </span>
         ))}
       </span>

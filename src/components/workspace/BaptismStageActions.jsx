@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   getPCSEntryById, getCellGroups, getAllCellGroupMembers, requestBaptismCellSignoff, recordBaptismCellSignoffByStaff, interviewCoveredMessage,
-  markBaptismApplicationSubmitted, extendBaptismApplicationLink, extendBaptismExam, markBaptismExamPassed,
+  markBaptismApplicationSubmitted, extendBaptismApplicationLink, extendBaptismExam, markBaptismExamPassed, markBaptismClassAttended,
   updateApplication, syncApplicationToProfile, saveCaringEvent, setCaringEventStatus,
 } from '../../services/firestore'
 import { findPcsCellMember } from '../../utils/pcsEngagement'
@@ -34,12 +34,13 @@ async function copyText(text) {
  * expanded row of My Workspace → Baptism Applications (the stage callout and next
  * to the current step) so Caring finishes a step without leaving the dashboard:
  *
- *   Application  → Send / Resend Application Link · Mark Submitted
- *   Cell Leader  → cell selector + Assign & Notify Cell Leader · Sign Off / Approve
- *   Approval     → Approve · Request Info (Approve held back from the Caring Assistant)
- *   Baptism Batch→ batch selector + Link to Batch (opens the MCQ exam)
- *   MCQ Exam     → Send Exam Link · Mark Exam Passed
- *   Baptised     → Mark Batch Completed / Baptised
+ *   1 Baptism Application  → Send / Resend Application Link · Mark Submitted
+ *   2 Verification         → Approve · Request Info (Approve held back from the Caring Assistant)
+ *   3 Cell Leader Sign Off → cell selector + Assign & Notify Cell Leader · Sign Off / Approve
+ *   4 Baptism Class        → Mark Class Attended (opens the exam)
+ *   5 Confirmation (Exam)  → Send Exam Link · Mark Exam Passed
+ *   6 Baptism              → batch selector + Add to Batch, then Mark Completed / Baptised
+ *                            (the batch is an internal grouping, not a stage)
  *
  * Everything writes straight to Firestore; the ribbon's live subscriptions move the
  * row to its next stage on their own. `rights` = { canAct, canDecide, by }.
@@ -122,7 +123,7 @@ export default function BaptismStageActions({ app, cur, events = [], rights }) {
         <button type="button" className={GHOST} onClick={() => copyText(link).then((ok) => ok && setMsg({ ok: true, text: 'Application link copied.' }))}>Copy link</button>
         <button type="button" disabled={!!busy} className={GHOST}
           onClick={() => window.confirm(`Mark ${name}'s application as submitted? Use this only when the form was filled on paper or in person.`)
-            && run('submit', () => markBaptismApplicationSubmitted(app, { by }), 'Marked submitted. Next: Cell Leader sign-off.')}>
+            && run('submit', () => markBaptismApplicationSubmitted(app, { by }), 'Marked submitted. Next: Verification.')}>
           {busy === 'submit' ? 'Saving…' : 'Mark Submitted'}
         </button>
         {expired && <span className="text-[11px] text-red-600">Link expired {fmtD(app.expiresAt)}, sending re-opens it.</span>}
@@ -158,8 +159,8 @@ export default function BaptismStageActions({ app, cur, events = [], rights }) {
         </button>
         {awaiting && (
           <button type="button" disabled={!!busy} className={GREEN}
-            onClick={() => window.confirm(`Record ${req.recipientName || req.cellLeaderName || 'the cell leader'}'s sign-off for ${name}? Do this only after they confirmed readiness to you. Approval comes next.`)
-              && run('signoff', () => recordBaptismCellSignoffByStaff(app, { by }), 'Sign-off recorded. Next: approval.')}>
+            onClick={() => window.confirm(`Record ${req.recipientName || req.cellLeaderName || 'the cell leader'}'s sign-off for ${name}? Do this only after they confirmed readiness to you. The Baptism Class comes next.`)
+              && run('signoff', () => recordBaptismCellSignoffByStaff(app, { by }), 'Sign-off recorded. Next: Baptism Class.')}>
             {busy === 'signoff' ? 'Saving…' : 'Sign Off / Approve'}
           </button>
         )}
@@ -185,7 +186,7 @@ export default function BaptismStageActions({ app, cur, events = [], rights }) {
         <button type="button" className={GHOST} onClick={() => copyText(link).then((ok) => ok && setMsg({ ok: true, text: 'Exam link copied.' }))}>Copy link</button>
         <button type="button" disabled={!!busy} className={GREEN}
           onClick={() => window.confirm(`Mark ${name}'s MCQ exam as passed? (e.g. taken orally or on paper)`)
-            && run('pass', () => markBaptismExamPassed(app, { by }), 'Exam marked passed. Baptised once the batch is marked Completed.')}>
+            && run('pass', () => markBaptismExamPassed(app, { by }), 'Exam marked passed. Next: add them to a baptism batch.')}>
           {busy === 'pass' ? 'Saving…' : 'Mark Exam Passed'}
         </button>
       </>
@@ -200,8 +201,8 @@ export default function BaptismStageActions({ app, cur, events = [], rights }) {
             onClick={() => run('approve', async () => {
               await updateApplication('baptism', app.id, { status: 'approved', decidedBy: by, decidedAt: new Date() })
               await syncApplicationToProfile('baptism', app, by).catch(() => {})
-            }, 'Approved. Next: link them to a baptism batch.')}>
-            {busy === 'approve' ? 'Approving…' : 'Approve'}
+            }, 'Verified. Next: Cell Leader Sign Off.')}>
+            {busy === 'approve' ? 'Saving…' : 'Approve / Verify'}
           </button>
         ) : (
           <span className={`${BTN} bg-amber-50 border border-amber-200 text-amber-800`}>Awaiting Director&apos;s decision</span>
@@ -226,49 +227,59 @@ export default function BaptismStageActions({ app, cur, events = [], rights }) {
     )
   }
 
-  if (key === 'event') {
-    const batches = events.filter((e) => e.type === 'baptism' && e.status !== 'completed')
-      .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))
-    const ev = batches.find((e) => e.id === eventPick) || null
-    body = batches.length === 0 ? (
-      <span className="text-[11px] text-slate-500">No upcoming baptism batch yet. Create one in Caring → Events.</span>
-    ) : (
-      <>
-        <select value={eventPick} onChange={(e) => setEventPick(e.target.value)} className={SELECT} aria-label="Baptism batch">
-          <option value="">Choose a baptism batch…</option>
-          {batches.map((b) => (
-            <option key={b.id} value={b.id}>{b.batchCode || 'Batch'} · {fmtD(b.date) || 'no date'} · {(b.participants || []).length} people</option>
-          ))}
-        </select>
-        <button type="button" disabled={!!busy || !ev} className={PRIMARY}
-          onClick={() => run('link', async () => {
-            // Continuous across batches: everyone on earlier batches + this batch's people + 1.
-            const serialNo = baptismSerialStart(events, ev) + (ev.participants || []).length
-            const person = pcs
-              ? { pcsEntryId: pcs.id, visitorId: pcs.visitorId || '', personId: pcs.personId || '', name: pcs.name || '', membershipNumber: pcs.membershipNumber || '' }
-              : { name }
-            await saveCaringEvent({ ...ev, participants: [...(ev.participants || []), { key: newKey(), ...person, applicationId: app.id, serialNo }] }, { previous: ev, savedBy: by })
-            await updateApplication('baptism', app.id, { status: 'approved', linkedEventId: ev.id, decidedBy: app.decidedBy || by, decidedAt: app.decidedAt || new Date() })
-            await syncApplicationToProfile('baptism', app, by).catch(() => {})
-            // Stage 5: linking to a batch opens the MCQ exam window.
-            if (!(app.examOpenUntil instanceof Date && app.examOpenUntil > new Date())) await extendBaptismExam(app.id).catch(() => {})
-          }, `Linked to ${ev?.batchCode || 'the batch'}. Next: the MCQ exam.`)}>
-          {busy === 'link' ? 'Linking…' : 'Link to Batch'}
-        </button>
-      </>
+  if (key === 'class') {
+    body = (
+      <button type="button" disabled={!!busy} className={GREEN}
+        onClick={() => window.confirm(`Mark that ${name} attended the Baptism Class? This opens their exam link.`)
+          && run('class', () => markBaptismClassAttended(app, { by }), 'Class marked attended. Next: send the exam link.')}>
+        {busy === 'class' ? 'Saving…' : 'Mark Class Attended'}
+      </button>
     )
   }
 
+  // Stage 6: the baptism batch is chosen here (internal grouping, not a stage),
+  // then the batch is marked completed, which records everyone in it as Baptised.
   if (key === 'completed') {
-    const ev = eventForApplication(app, events)
-    const count = (ev?.participants || []).length
-    body = ev && (
-      <button type="button" disabled={!!busy} className={GREEN}
-        onClick={() => window.confirm(`Mark ${ev.batchCode || 'this baptism batch'} as completed? All ${count} ${count === 1 ? 'person' : 'people'} in it will show as baptised.`)
-          && run('complete', () => setCaringEventStatus(ev.id, 'completed', by), 'Batch marked completed: baptised.')}>
-        {busy === 'complete' ? 'Saving…' : 'Mark Completed / Baptised'}
-      </button>
-    )
+    const linkedEv = eventForApplication(app, events)
+    if (linkedEv) {
+      const count = (linkedEv.participants || []).length
+      body = (
+        <button type="button" disabled={!!busy} className={GREEN}
+          onClick={() => window.confirm(`Mark this baptism (${fmtD(linkedEv.date) || 'no date'}) as completed? All ${count} ${count === 1 ? 'person' : 'people'} in it will show as baptised.`)
+            && run('complete', () => setCaringEventStatus(linkedEv.id, 'completed', by), 'Marked completed: baptised.')}>
+          {busy === 'complete' ? 'Saving…' : 'Mark Completed / Baptised'}
+        </button>
+      )
+    } else {
+      const batches = events.filter((e) => e.type === 'baptism' && e.status !== 'completed')
+        .sort((x, y) => String(x.date || '').localeCompare(String(y.date || '')))
+      const ev = batches.find((e) => e.id === eventPick) || null
+      body = batches.length === 0 ? (
+        <span className="text-[11px] text-slate-500">No upcoming baptism yet. Create one in Caring → Events.</span>
+      ) : (
+        <>
+          <select value={eventPick} onChange={(e) => setEventPick(e.target.value)} className={SELECT} aria-label="Baptism batch">
+            <option value="">Choose the baptism batch…</option>
+            {batches.map((b) => (
+              <option key={b.id} value={b.id}>{fmtD(b.date) || 'no date'}{b.batchCode ? ` · ${b.batchCode}` : ''} · {(b.participants || []).length} people</option>
+            ))}
+          </select>
+          <button type="button" disabled={!!busy || !ev} className={PRIMARY}
+            onClick={() => run('link', async () => {
+              // Continuous across batches: everyone on earlier batches + this batch's people + 1.
+              const serialNo = baptismSerialStart(events, ev) + (ev.participants || []).length
+              const person = pcs
+                ? { pcsEntryId: pcs.id, visitorId: pcs.visitorId || '', personId: pcs.personId || '', name: pcs.name || '', membershipNumber: pcs.membershipNumber || '' }
+                : { name }
+              await saveCaringEvent({ ...ev, participants: [...(ev.participants || []), { key: newKey(), ...person, applicationId: app.id, serialNo }] }, { previous: ev, savedBy: by })
+              await updateApplication('baptism', app.id, { status: 'approved', linkedEventId: ev.id, decidedBy: app.decidedBy || by, decidedAt: app.decidedAt || new Date() })
+              await syncApplicationToProfile('baptism', app, by).catch(() => {})
+            }, `Added to the baptism on ${fmtD(ev?.date) || 'the chosen date'}. Mark it completed once baptised.`)}>
+            {busy === 'link' ? 'Saving…' : 'Add to Batch'}
+          </button>
+        </>
+      )
+    }
   }
 
   if (!body) return null

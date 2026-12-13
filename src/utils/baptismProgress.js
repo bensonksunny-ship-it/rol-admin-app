@@ -1,28 +1,31 @@
-// Baptism Application pipeline: six stages (Dec 2026 order, user's call: the MCQ
-// Exam is the second-to-last step, right before Baptised):
+// Baptism Application pipeline: six stages (Dec 2026 order, user's call). The
+// baptism batch is NOT a stage: it is an internal grouping Caring picks inside
+// Stage 6 (needed so "Mark Completed" records the person as Baptised).
 //
-//   1. Application   — the candidate submits the QR form (status 'submitted').
-//   2. Cell Leader   — Caring presses "Notify Cell Leader"; the leader confirms baptism
-//                      readiness (after a shared cell meeting) from a ribbon on their
-//                      My Workspace → cellLeaderSignoff { status: 'completed' | 'not_ready' }.
-//   3. Approval      — Caring approves (status 'approved'); needs stages 1–2.
-//   4. Baptism Batch — linked to a Baptism event (linkedEventId / participant row).
-//   5. MCQ Exam      — opens once linked to a batch; the candidate takes it on
-//                      /baptism-exam?token=… → exam { attempts: [...], passed }.
-//   6. Baptised      — done only when the Baptism event is marked Completed; until
-//                      then the person is "Baptism is in process".
+//   1. Baptism Application  — the candidate submits the QR form (status 'submitted').
+//   2. Verification         — Caring approves (status 'approved'); Request Info / Reject here.
+//   3. Cell Leader Sign Off — Caring presses "Notify Cell Leader"; the leader confirms
+//                             readiness from their My Workspace ribbon →
+//                             cellLeaderSignoff { status: 'completed' | 'not_ready' }.
+//   4. Baptism Class        — Caring ticks "Class attended" → classAttended { at, by };
+//                             this opens the exam link.
+//   5. Confirmation (Exam)  — /baptism-exam?token=… → exam { attempts: [...], passed }.
+//   6. Baptism              — linked to a baptism batch, done only when that event is
+//                             marked Completed; until then "Baptism is in process".
 //
-// Stages 4 and 6 read the Caring event: pass `events` where they're loaded. Without
-// them, an application with linkedEventId still counts as linked to a batch.
+// Every stage is worked out from the record, so applications made under the older
+// order (…Approval → Batch → Exam → Baptised) land on these stages on their own. A
+// passed exam or a completed baptism counts as the class having been attended.
+// Stage 6 reads the Caring event: pass `events` where they're loaded.
 import { scoreBaptismExam } from '../constants/baptismExam'
 
 export const BAPTISM_STAGES = [
-  { key: 'application', n: 1, label: 'Application' },
-  { key: 'cellLeader', n: 2, label: 'Cell Leader Sign-off' },
-  { key: 'approval', n: 3, label: 'Approval' },
-  { key: 'event', n: 4, label: 'Baptism Batch' },
-  { key: 'exam', n: 5, label: 'MCQ Exam' },
-  { key: 'completed', n: 6, label: 'Baptised' },
+  { key: 'application', n: 1, label: 'Baptism Application' },
+  { key: 'approval', n: 2, label: 'Verification' },
+  { key: 'cellLeader', n: 3, label: 'Cell Leader Sign Off' },
+  { key: 'class', n: 4, label: 'Baptism Class' },
+  { key: 'exam', n: 5, label: 'Confirmation (Exam)' },
+  { key: 'completed', n: 6, label: 'Baptism' },
 ]
 
 const SUBMITTED = ['submitted', 'info_requested', 'approved']
@@ -39,7 +42,7 @@ export function baptismEventFor(app, events) {
     && ((app.linkedEventId && e.id === app.linkedEventId) || (e.participants || []).some((p) => p.applicationId === app.id))) || null
 }
 
-/** Linked to a baptism batch: the MCQ exam may open. */
+/** Linked to a baptism batch (internal grouping used at Stage 6). */
 export const baptismBatchLinked = (app, events) => !!app && (!!app.linkedEventId || !!baptismEventFor(app, events))
 
 /** Best attempt, re-scored from its stored answers (never trusts a stored score). */
@@ -60,10 +63,13 @@ export function baptismExamResult(app) {
   }
 }
 
+/** Stage 4 done: Caring ticked "Class attended", or (older records) the exam was passed. */
+export const baptismClassDone = (app) => !!app?.classAttended?.at || !!baptismExamResult(app)?.passed
+
 /**
  * Each stage's state for one application, in pipeline order:
  * [{ key, n, label, state: 'done' | 'current' | 'waiting' | 'blocked', note }]
- * 'blocked' = the cell leader marked them not ready yet, or not approved.
+ * 'blocked' = not approved, or the cell leader marked them not ready yet.
  */
 export function resolveBaptismStages(app, events = []) {
   const submitted = !!app && SUBMITTED.includes(app.status)
@@ -77,48 +83,47 @@ export function resolveBaptismStages(app, events = []) {
   const approved = app?.status === 'approved' || linked
   const rejected = app?.status === 'rejected'
   const completed = ev?.status === 'completed'
+  const classDone = baptismClassDone(app) || completed
 
   const appStage = submitted || approved
     ? { state: 'done', note: 'Submitted' }
     : { state: 'current', note: app ? 'Waiting for the candidate' : 'Not started' }
+  const approvalStage = approved
+    ? { state: 'done', note: app.decidedBy ? `Verified by ${app.decidedBy}` : 'Verified' }
+    : rejected ? { state: 'blocked', note: 'Not approved' }
+    : app?.status === 'info_requested' ? { state: 'current', note: 'More info requested' }
+    : submitted ? { state: 'current', note: 'Awaiting verification' }
+    : { state: 'waiting', note: '' }
   const cellStage = cellDone
     ? { state: 'done', note: `Signed off${signoff.by ? ` by ${signoff.by}` : ''}` }
-    : !submitted ? { state: 'waiting', note: '' }
+    : !approved ? { state: 'waiting', note: '' }
     : notReady ? { state: 'blocked', note: `Not ready yet${signoff.notes ? `: ${signoff.notes}` : ''}` }
     : req?.status === 'Requested' ? { state: 'current', note: `Sent to ${req.recipientName || req.cellLeaderName || 'the cell leader'}` }
     : { state: 'current', note: 'Cell leader not notified yet' }
-  const approvalStage = approved
-    ? { state: 'done', note: app.decidedBy ? `by ${app.decidedBy}` : 'Approved' }
-    : rejected ? { state: 'blocked', note: 'Not approved' }
-    : app?.status === 'info_requested' ? { state: 'current', note: 'More info requested' }
-    : submitted && cellDone ? { state: 'current', note: 'Awaiting review' }
-    : { state: 'waiting', note: '' }
-  const eventStage = linked
-    ? { state: 'done', note: ev ? [ev.batchCode, fmt(ev.date)].filter(Boolean).join(' · ') || 'Scheduled' : 'Linked to a batch' }
-    : approved ? { state: 'current', note: 'Not linked to a batch yet' }
+  const classStage = classDone
+    ? { state: 'done', note: app?.classAttended?.at ? ['Attended', fmt(app.classAttended.at)].filter(Boolean).join(' · ') : 'Attended' }
+    : approved && cellDone ? { state: 'current', note: 'Class not attended yet' }
     : { state: 'waiting', note: '' }
   const examStage = exam?.manual
     ? { state: 'done', note: `Marked passed${exam.manual.by ? ` by ${exam.manual.by}` : ''}` }
     : exam?.passed
     ? { state: 'done', note: `Passed ${exam.best.score}/${exam.best.total}` }
-    : !linked ? { state: 'waiting', note: '' }
+    : completed ? { state: 'done', note: 'Baptised' }
+    : classStage.state !== 'done' ? { state: 'waiting', note: '' }
     : exam ? { state: 'current', note: `Best ${exam.best.score}/${exam.best.total} · ${exam.attempts} attempt${exam.attempts === 1 ? '' : 's'}` }
     : { state: 'current', note: 'Not taken yet' }
   const doneStage = completed
     ? { state: 'done', note: fmt(ev.date) || 'Baptised' }
-    : linked && examStage.state === 'done'
-    ? { state: 'current', note: ev?.date ? `Baptism is in process · ${fmt(ev.date)}` : 'Baptism is in process' }
+    : examStage.state === 'done'
+    ? { state: 'current', note: linked ? (ev?.date ? `Baptism is in process · ${fmt(ev.date)}` : 'Baptism is in process') : 'Baptism date not set yet' }
     : { state: 'waiting', note: '' }
 
-  const byKey = { application: appStage, cellLeader: cellStage, approval: approvalStage, event: eventStage, exam: examStage, completed: doneStage }
+  const byKey = { application: appStage, approval: approvalStage, cellLeader: cellStage, class: classStage, exam: examStage, completed: doneStage }
   return BAPTISM_STAGES.map((s) => ({ ...s, ...byKey[s.key] }))
 }
 
-/** Application + Cell Leader sign-off done — approval (Stage 3) may go ahead. */
-export const baptismReadyForApproval = (app) => {
-  const [a, c] = resolveBaptismStages(app)
-  return a.state === 'done' && c.state === 'done'
-}
+/** Application submitted — Verification (Stage 2) may go ahead. */
+export const baptismReadyForApproval = (app) => resolveBaptismStages(app)[0].state === 'done'
 
 /** "Stage 3 of 6" / "All 6 stages complete". */
 export function baptismStageSummary(app, events = []) {

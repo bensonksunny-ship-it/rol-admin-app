@@ -890,9 +890,10 @@ service cloud.firestore {
     //    and submit their part exactly once: only the applicant fields may change,
     //    status must go pending → submitted, and only before expiry.
     //  - Caring / full access manage everything (create, list, notes, delete).
-    //  - Stage 2: the cell leader a "Notify Cell Leader" request was sent to answers it
+    //  - Stage 3: the cell leader a "Notify Cell Leader" request was sent to answers it
     //    once (ready → Completed, not ready → Declined): only the sign-off fields.
-    //  - Stage 5 (MCQ exam, Dec 2026 order): once linked to a baptism batch, holders of
+    //  - Stage 5 (Confirmation exam, Dec 2026 order): once the Baptism Class is marked
+    //    attended (or, older records, linked to a batch), holders of
     //    the link may read it until examOpenUntil and record MCQ attempts (only `exam`)
     //    until they pass.
     match /baptism_applications/{token} {
@@ -918,7 +919,7 @@ service cloud.firestore {
             && request.resource.data.cellLeaderRequest.status in ['Completed', 'Declined']
             && request.resource.data.cellLeaderSignoff.status in ['completed', 'not_ready'])
         || (resource.data.status in ['submitted', 'info_requested', 'approved']
-            && resource.data.get('linkedEventId', '') != ''
+            && (resource.data.get('classAttended', {}).get('at', '') != '' || resource.data.get('linkedEventId', '') != '')
             && resource.data.get('examOpenUntil', timestamp.value(0)) > request.time
             && resource.data.get('exam', {}).get('passed', false) != true
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['exam'])
@@ -1023,6 +1024,17 @@ service cloud.firestore {
             && request.resource.data.status == 'submitted'
             && request.resource.data.diff(resource.data).affectedKeys()
                  .hasOnly(['applicant', 'photoDataUrl', 'signatureDataUrl', 'documents', 'declarationResponse', 'status', 'revisionResponse']));
+    }
+
+    // Member-level shared documents (photo / ID proof / baptism certificate), one doc
+    // per PCS person, reused across their Baptism / Membership / Marriage applications
+    // (utils/sharedDocuments.js). Caring keeps it in sync; SP Office (who opens
+    // application links), Senior Pastor and First Lady may read it. Never public: the
+    // signed-out forms get a copy on their own application (sharedDocuments).
+    match /person_documents/{pcsEntryId} {
+      allow read, write: if isSignedIn() && (isFullAccess() || canAccessDept('Caring'));
+      allow read: if isSpOffice()
+        || (isSignedIn() && (getUserRole() == 'Senior Pastor' || canAccessDept('First Lady')));
     }
 
     // Founder / Senior Pastor / Admin — may see a baby dedication "surprise" name

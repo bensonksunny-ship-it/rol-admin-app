@@ -101,7 +101,7 @@ export function MarriageInProcessCard({ pcsEntryId, events = [], proposedDate = 
   )
 }
 
-/** Baptism is in process: the active baptism application (6 stages) and/or its scheduled batch. */
+/** Baptism is in process: the active baptism application (6 stages) and/or its scheduled baptism. */
 export function BaptismInProcessCard({ app, events = [], scheduledEvent = null, scheduledDate = '', person, onView, disabled = false, disabledTitle = '' }) {
   const stages = app ? resolveBaptismStages(app, events) : []
   const cur = stages.find((s) => s.state !== 'done') || null
@@ -114,11 +114,11 @@ export function BaptismInProcessCard({ app, events = [], scheduledEvent = null, 
     : app.status === 'approved' || ev ? { label: 'Approved', tone: 'ok' } : { label: 'Submitted', tone: 'ok' }
   const date = ev?.date || scheduledDate
   const detail = ev || scheduledDate
-    ? `Baptism scheduled${date ? ` · ${formatShortDate(date)}` : ''}${ev?.batchCode ? ` · ${ev.batchCode}` : ''} · Baptised once the event is marked Completed`
+    ? `Baptism scheduled${date ? ` · ${formatShortDate(date)}` : ''} · Baptised once the event is marked Completed`
     : app && app.status !== 'pending' ? 'Application submitted · eligible for membership application' : ''
   return (
     <InProcessCard title={BAPTISM_IN_PROCESS_LABEL} status={status}
-      stage={app ? { n: cur?.n || 0, total: stages.length, label: cur?.label.replace(' Sign-off', '') || '', done: stages.filter((s) => s.state === 'done').length } : null}
+      stage={app ? { n: cur?.n || 0, total: stages.length, label: cur?.label || '', done: stages.filter((s) => s.state === 'done').length } : null}
       detail={detail} onView={onView} viewLabel={app ? 'View Application' : 'Baptism Application'} disabled={disabled} disabledTitle={disabledTitle}
       trackContent={(app || ev) && (
         <div className="space-y-2">

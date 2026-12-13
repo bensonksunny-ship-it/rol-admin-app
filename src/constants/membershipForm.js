@@ -5,6 +5,7 @@
 // QR page (/membership-apply) and the printed A4 sheet all read from this file.
 
 import { hasValue } from './baptismForm'
+import { sharedDocOnFile } from '../utils/sharedDocuments'
 
 export { hasValue }
 
@@ -76,6 +77,7 @@ export const MEMBERSHIP_DOCUMENTS = [
  *  revision), or uploaded and since downloaded + deleted from storage (ID proof)? */
 export const membershipDocumentProvided = (app, d) => app?.applicant?.[d.key] === true || !!app?.documents?.[d.legacyKey]
   || app?.attachments?.[`${d.legacyKey}DeletedFromStorage`] === true
+  || sharedDocOnFile(app?.sharedDocuments?.[d.legacyKey])
 
 /** Effective value: the applicant's entry wins over the PCS pre-fill. */
 export const membershipFieldValue = (app, key) =>
