@@ -9,7 +9,8 @@
 //                             cellLeaderSignoff { status: 'completed' | 'not_ready' }.
 //   4. Baptism Class        — Caring ticks "Class attended" → classAttended { at, by };
 //                             this opens the exam link.
-//   5. Confirmation (Exam)  — /baptism-exam?token=… → exam { attempts: [...], passed }.
+//   5. Confirmation (Exam)  — /baptism-exam?token=… with one of three question sets →
+//                             submitted, result pending → Caring approves & releases it.
 //   6. Baptism              — linked to a baptism batch, done only when that event is
 //                             marked Completed; until then "Baptism is in process".
 //
@@ -17,7 +18,7 @@
 // order (…Approval → Batch → Exam → Baptised) land on these stages on their own. A
 // passed exam or a completed baptism counts as the class having been attended.
 // Stage 6 reads the Caring event: pass `events` where they're loaded.
-import { scoreBaptismExam } from '../constants/baptismExam'
+import { scoreLegacyExam } from '../constants/baptismExam'
 
 export const BAPTISM_STAGES = [
   { key: 'application', n: 1, label: 'Baptism Application' },
@@ -45,21 +46,35 @@ export function baptismEventFor(app, events) {
 /** Linked to a baptism batch (internal grouping used at Stage 6). */
 export const baptismBatchLinked = (app, events) => !!app && (!!app.linkedEventId || !!baptismEventFor(app, events))
 
-/** Best attempt, re-scored from its stored answers (never trusts a stored score). */
-// exam.manualPass = { by, at } — Caring marked it passed by hand (e.g. an oral or
-// paper exam) from the Baptism Applications ribbon on My Workspace.
+/**
+ * The exam as it stands, or null when nothing was submitted or marked.
+ *   app.exam = { attempts: [{ at, answers, setKey, score?, total?, passed? }], passed,
+ *                status: 'pending' | 'released' | 'retake', resultsReleased, result? }
+ * Submitting leaves status 'pending' with NO score on the record (the applicant's link
+ * can read it); Caring's Approve & Release writes the score. `best` covers released
+ * attempts only. Attempts without a setKey are from the earlier 10-question exam and
+ * are scored from their answers. exam.manualPass = { by, at }: Caring marked it passed
+ * by hand (e.g. an oral or paper exam).
+ */
 export function baptismExamResult(app) {
-  const attempts = Array.isArray(app?.exam?.attempts) ? app.exam.attempts : []
-  const manual = app?.exam?.manualPass?.at ? app.exam.manualPass : null
-  if (!attempts.length) {
-    return manual ? { attempts: 0, best: { score: '—', total: '—', answers: {} }, passed: true, passedAt: manual.at, manual } : null
-  }
-  const scored = attempts.map((a) => ({ ...a, ...scoreBaptismExam(a.answers) }))
-  const best = scored.reduce((b, a) => (a.score > b.score ? a : b), scored[0])
-  const firstPass = scored.find((a) => a.passed) || null
+  const exam = app?.exam || {}
+  const attempts = Array.isArray(exam.attempts) ? exam.attempts : []
+  const manual = exam.manualPass?.at ? exam.manualPass : null
+  if (!attempts.length && !manual) return null
+  const scored = attempts
+    .map((a) => (a.setKey ? a : { ...a, ...scoreLegacyExam(a.answers) }))
+    .filter((a) => Number.isFinite(a.score))
+  const best = scored.length
+    ? scored.reduce((b, a) => (a.score > b.score ? a : b), scored[0])
+    : { score: '—', total: '—', answers: {} }
+  const pass = scored.find((a) => a.passed) || null
+  const passed = !!pass || !!manual
   return {
-    attempts: scored.length, best, passed: !!firstPass || !!manual,
-    passedAt: firstPass?.at || manual?.at || '', manual: firstPass ? null : manual,
+    attempts: attempts.length, best, passed,
+    pending: !passed && exam.status === 'pending',
+    released: !passed && exam.status === 'released',
+    retake: !passed && exam.status === 'retake',
+    passedAt: pass?.at || manual?.at || '', manual: pass ? null : manual,
   }
 }
 
@@ -110,6 +125,9 @@ export function resolveBaptismStages(app, events = []) {
     ? { state: 'done', note: `Passed ${exam.best.score}/${exam.best.total}` }
     : completed ? { state: 'done', note: 'Baptised' }
     : classStage.state !== 'done' ? { state: 'waiting', note: '' }
+    : exam?.pending ? { state: 'current', note: 'Submitted · result awaiting approval' }
+    : exam?.released ? { state: 'current', note: `Result ${exam.best.score}/${exam.best.total} · below the pass mark` }
+    : exam?.retake ? { state: 'current', note: 'Retake allowed · not taken yet' }
     : exam ? { state: 'current', note: `Best ${exam.best.score}/${exam.best.total} · ${exam.attempts} attempt${exam.attempts === 1 ? '' : 's'}` }
     : { state: 'current', note: 'Not taken yet' }
   const doneStage = completed

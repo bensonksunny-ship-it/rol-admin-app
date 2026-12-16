@@ -26,6 +26,7 @@ import {
 import { isYesAnswer } from '../constants/applicationReviewTemplates'
 import { activeFormQuestions, normalizeCustomQuestion, FORM_KEYS } from '../constants/applicationFormQuestions'
 import { normalizeLayout } from '../constants/applicationFormLayout'
+import { EXAM_SET_KEYS, normalizeExamBank, normalizeExamSet, examSetComplete, pickExamSet, gradeExam } from '../constants/baptismExam'
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage'
 import { auth, db, storage, functions, httpsCallable } from '../lib/firebase'
 import { ROLES, deriveRoleFromPositions, departmentNameVariants } from '../constants/roles'
@@ -9119,6 +9120,8 @@ export async function updateBaptismApplication(token, data) {
 export async function deleteBaptismApplication(token) {
   if (!db || !token) return
   await deleteDoc(doc(db, BAPTISM_APPLICATIONS, token))
+  // Its exam answer key, if one was bound (staff without Caring access have none to remove).
+  await deleteDoc(doc(db, BAPTISM_EXAM_KEYS, token)).catch(() => {})
 }
 
 // ── Withhold / Continue / Cancel (Baptism, Dedication, Marriage ribbons) ─────
@@ -9167,6 +9170,9 @@ export async function cancelApplication(type, app) {
     updateDoc(d.ref, { status: 'cancelled', respondedAt: nowIso() })
       .catch((e) => console.error(`cancel ${type} notification:`, e))))
   await deleteDoc(doc(db, cfg[0], app.id))
+  if (type === 'baptism' && app.examSet?.key) {
+    await deleteDoc(doc(db, BAPTISM_EXAM_KEYS, app.id)).catch((e) => console.error('delete baptism exam key:', e))
+  }
 }
 
 export const withholdBaptismApplication = (app, opts) => withholdApplication('baptism', app, opts)
@@ -9181,6 +9187,7 @@ export const deleteBaptismApplicationFully = (app) => cancelApplication('baptism
 // 2026 order this is Stage 3; the exam link opens later, when Caring marks the
 // Baptism Class attended (markBaptismClassAttended), for BAPTISM_EXAM_DAYS (examOpenUntil).
 const BAPTISM_EXAM_DAYS = 60
+const baptismExamDeadline = () => Timestamp.fromDate(new Date(Date.now() + BAPTISM_EXAM_DAYS * 24 * 60 * 60 * 1000))
 
 export async function requestBaptismCellSignoff(app, { candidateName = '', cellName = '', cellGroup = null, cellLeaderName = '', leaderPersonId = '', phone = '', by = '' } = {}) {
   if (!db || !app?.id) throw new Error('Missing application')
@@ -9291,7 +9298,7 @@ export async function submitBaptismCellSignoff(notif, { ready, checks = {}, ques
 export async function extendBaptismExam(token) {
   if (!db || !token) return
   await updateDoc(doc(db, BAPTISM_APPLICATIONS, token), {
-    examOpenUntil: Timestamp.fromDate(new Date(Date.now() + BAPTISM_EXAM_DAYS * 24 * 60 * 60 * 1000)),
+    examOpenUntil: baptismExamDeadline(),
   })
 }
 
@@ -9347,27 +9354,147 @@ export async function markBaptismClassAttended(app, { by = '' } = {}) {
   const open = app.examOpenUntil instanceof Date && app.examOpenUntil > new Date()
   await updateDoc(doc(db, BAPTISM_APPLICATIONS, app.id), {
     classAttended: { at: nowIso(), by: by || 'Caring' },
-    ...(open ? {} : { examOpenUntil: Timestamp.fromDate(new Date(Date.now() + BAPTISM_EXAM_DAYS * 24 * 60 * 60 * 1000)) }),
+    ...(open ? {} : { examOpenUntil: baptismExamDeadline() }),
   })
 }
 
-/** Stage 5: Caring marks the MCQ exam passed by hand (attempts are kept). */
+/** Stage 5: Caring marks the exam passed by hand (attempts are kept). */
 export async function markBaptismExamPassed(app, { by = '' } = {}) {
   if (!db || !app?.id) throw new Error('Missing application')
   await updateDoc(doc(db, BAPTISM_APPLICATIONS, app.id), {
     'exam.manualPass': { by: by || 'Caring', at: nowIso() },
     'exam.passed': true,
+    'exam.status': 'released',
+    'exam.resultsReleased': true,
   })
 }
 
-// ── Baptism Stage 5: MCQ exam ────────────────────────────────────────────────
-/** Candidate's attempt from /baptism-exam (works signed-out; rules allow only `exam`). */
-export async function submitBaptismExamAttempt(app, { answers, passed }) {
-  if (!db || !app?.id) throw new Error('Missing link')
-  const attempts = [...(Array.isArray(app.exam?.attempts) ? app.exam.attempts : []), { at: nowIso(), answers: answers || {} }]
-  const exam = { attempts, passed: !!passed, ...(passed ? { passedAt: nowIso() } : {}) }
-  await updateDoc(doc(db, BAPTISM_APPLICATIONS, app.id), { exam })
-  return exam
+// ── Baptism Stage 5: Confirmation (Exam) ─────────────────────────────────────
+// Three question sets (constants/baptismExam.js). Answer keys stay in these two
+// staff-only collections; the application doc is readable through the exam link.
+const BAPTISM_EXAM_BANK_DOC = ['baptism_exam_bank', 'sets']
+const BAPTISM_EXAM_KEYS = 'baptism_exam_keys'
+
+/** Application Questions → Baptism Exam: the three sets, live ({ A, B, C }). */
+export function subscribeBaptismExamBank(onChange, onError) {
+  if (!db) { onChange(normalizeExamBank(null)); return () => {} }
+  return onSnapshot(
+    doc(db, ...BAPTISM_EXAM_BANK_DOC),
+    (snap) => onChange(normalizeExamBank(snap.exists() ? snap.data() : null)),
+    (err) => { console.error('subscribeBaptismExamBank:', err); onError?.(err) }
+  )
+}
+
+/** Save one or more sets ({ A?: set, … }). Unfinished sets may be saved; only complete ones are sent. */
+export async function saveBaptismExamSets(sets, updatedBy) {
+  if (!db) throw new Error('Database unavailable')
+  const keys = Object.keys(sets || {}).filter((k) => EXAM_SET_KEYS.includes(k))
+  if (!keys.length) return
+  const data = Object.fromEntries(keys.map((k) => [k, normalizeExamSet(sets[k])]))
+  await setDoc(doc(db, ...BAPTISM_EXAM_BANK_DOC),
+    { ...data, updatedBy: updatedBy || 'unknown', updatedAt: Timestamp.now() },
+    { mergeFields: [...keys, 'updatedBy', 'updatedAt'] })
+}
+
+/**
+ * Bind a question set to an applicant's exam link: a complete set picked at random,
+ * balanced across applicants (pickExamSet). Already bound → nothing changes, so
+ * re-sending a link keeps its questions. `retake`: after a released result below the
+ * pass mark, bind another set and open the link again.
+ */
+export async function assignBaptismExamSet(app, { displayName = '', by = '', retake = false } = {}) {
+  if (!db || !app?.id) throw new Error('Missing application')
+  if (app.examSet?.key && !retake) return
+  const bankSnap = await getDoc(doc(db, ...BAPTISM_EXAM_BANK_DOC))
+  const bank = normalizeExamBank(bankSnap.exists() ? bankSnap.data() : null)
+  const ready = EXAM_SET_KEYS.filter((k) => examSetComplete(bank[k]))
+  if (!ready.length) throw Object.assign(new Error('No complete exam question set'), { code: 'exam-sets-incomplete' })
+  const issued = await getDocs(collection(db, BAPTISM_EXAM_KEYS))
+  const used = issued.docs.flatMap((d) => d.data().usedSets || [])
+  const appRef = doc(db, BAPTISM_APPLICATIONS, app.id)
+  const keyRef = doc(db, BAPTISM_EXAM_KEYS, app.id)
+  await runTransaction(db, async (tx) => {
+    const cur = (await tx.get(appRef)).data()
+    if (!cur) throw new Error('Application not found')
+    const prevKey = (await tx.get(keyRef)).data()
+    // Someone else sent the link / allowed the retake a moment ago.
+    if (retake ? cur.exam?.status !== 'released' || cur.exam?.passed : cur.examSet?.key) return
+    const setKey = pickExamSet(ready, used, cur.examSet?.key || '')
+    const questions = bank[setKey].questions
+    const at = nowIso()
+    tx.update(appRef, {
+      examSet: {
+        key: setKey, assignedAt: at, displayName: String(displayName || '').trim(),
+        questions: questions.map((q) => ({ id: q.id, text: q.text.trim(), options: q.options.map((o) => o.trim()) })),
+      },
+      examOpenUntil: baptismExamDeadline(),
+      ...(retake ? { exam: { attempts: cur.exam.attempts || [], status: 'retake', resultsReleased: false, passed: false } } : {}),
+    })
+    tx.set(keyRef, {
+      setKey, answers: Object.fromEntries(questions.map((q) => [q.id, q.answer])),
+      usedSets: [...(prevKey?.usedSets || []), setKey],
+      assignedAt: at, assignedBy: by || '',
+    })
+  })
+}
+
+/** Staff: the answer key bound to one application ({ setKey, answers, releasedBy? }), live. */
+export function subscribeBaptismExamKey(applicationId, onChange, onError) {
+  if (!db || !applicationId) { onChange(null); return () => {} }
+  return onSnapshot(doc(db, BAPTISM_EXAM_KEYS, applicationId),
+    (snap) => onChange(snap.exists() ? snap.data() : null),
+    (err) => { console.error('subscribeBaptismExamKey:', err); onError?.(err) })
+}
+
+/** The exam page: one application by its token, live (works signed-out). */
+export function subscribeBaptismApplicationByToken(token, onChange, onError) {
+  if (!db || !token) { onChange(null); return () => {} }
+  return onSnapshot(doc(db, BAPTISM_APPLICATIONS, token),
+    (snap) => onChange(snap.exists() ? mapBaptismApplication(snap) : null),
+    (err) => { console.warn('subscribeBaptismApplicationByToken:', err?.code || err); onError?.(err) })
+}
+
+/**
+ * Applicant's answers from /baptism-exam (works signed-out; rules allow only `exam`,
+ * one submission at a time). Stored as pending approval with no score: the marks are
+ * worked out from the staff-only key wherever Caring reviews it.
+ */
+export async function submitBaptismExamAttempt(app, answers) {
+  if (!db || !app?.id || !app.examSet?.key) throw new Error('Missing link')
+  const attempts = [...(Array.isArray(app.exam?.attempts) ? app.exam.attempts : []), { at: nowIso(), answers: answers || {}, setKey: app.examSet.key }]
+  await updateDoc(doc(db, BAPTISM_APPLICATIONS, app.id), {
+    exam: { attempts, status: 'pending', resultsReleased: false, passed: false },
+  })
+}
+
+/**
+ * Caring: Approve & Release Result. Marks the pending attempt against its key, writes
+ * the score onto the application (the exam link shows it from then on) and keeps the
+ * link open so the applicant can see it. Returns { score, total, passCount, passed }.
+ */
+export async function releaseBaptismExamResult(app, { by = '' } = {}) {
+  if (!db || !app?.id) throw new Error('Missing application')
+  const appRef = doc(db, BAPTISM_APPLICATIONS, app.id)
+  const keyRef = doc(db, BAPTISM_EXAM_KEYS, app.id)
+  return runTransaction(db, async (tx) => {
+    const cur = (await tx.get(appRef)).data()
+    const key = (await tx.get(keyRef)).data()
+    const attempts = cur?.exam?.attempts || []
+    const last = attempts[attempts.length - 1]
+    if (cur?.exam?.status !== 'pending' || !last) throw Object.assign(new Error('Nothing to release'), { code: 'exam-not-pending' })
+    if (!key?.answers || key.setKey !== last.setKey) throw Object.assign(new Error('Answer key missing'), { code: 'exam-key-missing' })
+    const result = gradeExam(last.answers, key.answers)
+    const at = nowIso()
+    tx.update(appRef, {
+      exam: {
+        attempts: [...attempts.slice(0, -1), { ...last, score: result.score, total: result.total, passed: result.passed }],
+        status: 'released', resultsReleased: true, passed: result.passed, result, releasedAt: at,
+      },
+      examOpenUntil: baptismExamDeadline(),
+    })
+    tx.update(keyRef, { releasedAt: at, releasedBy: by || 'Caring' })
+    return result
+  })
 }
 
 // ─── Membership Applications ──────────────────────────────────────────────────

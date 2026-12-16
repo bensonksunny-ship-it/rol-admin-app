@@ -348,6 +348,20 @@ service cloud.firestore {
         || isSpOffice());
     }
 
+    // Baptism Confirmation (Exam): the three question sets WITH their answers. Not in
+    // /settings, which everyone signed in can read. Same people as Application Questions.
+    match /baptism_exam_bank/{docId} {
+      allow read, write: if isSignedIn() && (
+        getUserRole() in ['Senior Pastor', 'SeniorPastor', 'senior pastor', 'Senior pastor']
+        || canAccessDept('Caring')
+        || isFirstLady() || deptAccessNoFull('First Lady')
+        || isSpOffice());
+    }
+    // The answer key bound to one applicant's exam link (same id as the application).
+    match /baptism_exam_keys/{token} {
+      allow read, write: if isSignedIn() && canAccessDept('Caring');
+    }
+
     match /tasks/{taskId} {
       // Cell also needs read access to its own cellAssignConsult requests once they've moved
       // to department: 'D Light' — otherwise the Unassigned row status badge can't tell
@@ -894,9 +908,34 @@ service cloud.firestore {
     //    once (ready → Completed, not ready → Declined): only the sign-off fields.
     //  - Stage 5 (Confirmation exam, Dec 2026 order): once the Baptism Class is marked
     //    attended (or, older records, linked to a batch), holders of
-    //    the link may read it until examOpenUntil and record MCQ attempts (only `exam`)
-    //    until they pass.
+    //    the link may read it until examOpenUntil and submit the question set bound to
+    //    it once; again only after Caring allows a retake. See isExamSubmission.
+    // One exam submission from the link: appended to the attempts already there, for the
+    // question set bound to it, always left pending with no score. Only Caring
+    // (caringAppUpdate) can write a score, a pass or resultsReleased.
+    function isExamSubmission() {
+      let exam = request.resource.data.exam;
+      let before = resource.data.get('exam', {}).get('attempts', []);
+      let sent = exam.attempts[before.size()];
+      return exam.keys().hasOnly(['attempts', 'status', 'resultsReleased', 'passed'])
+        && exam.status == 'pending' && exam.resultsReleased == false && exam.passed == false
+        && exam.attempts.size() == before.size() + 1 && exam.attempts.size() <= 25
+        && (before.size() == 0 || exam.attempts[0:before.size()] == before)
+        && sent.keys().hasOnly(['at', 'answers', 'setKey'])
+        && sent.setKey == resource.data.examSet.key
+        && sent.answers.size() == resource.data.examSet.questions.size();
+    }
     match /baptism_applications/{token} {
+      // First, before any staff check: an applicant who is signed in to the app would
+      // otherwise run out of the 1000-expression limit before reaching it.
+      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['exam'])
+        && resource.data.get('exam', {}).get('status', '') in ['', 'retake']
+        && resource.data.get('exam', {}).get('passed', false) != true
+        && resource.data.get('examSet', {}).get('key', '') != ''
+        && resource.data.get('examOpenUntil', timestamp.value(0)) > request.time
+        && resource.data.status in ['submitted', 'info_requested', 'approved']
+        && (resource.data.get('classAttended', {}).get('at', '') != '' || resource.data.get('linkedEventId', '') != '')
+        && isExamSubmission();
       allow get, list: if isSpOffice();
       allow create: if isSpOffice() && request.resource.data.status == 'pending';
       allow delete: if isSpOffice() && resource.data.status == 'pending';
@@ -917,13 +956,7 @@ service cloud.firestore {
             && resource.data.cellLeaderRequest.get('status', '') == 'Requested'
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cellLeaderSignoff', 'cellLeaderRequest', 'examOpenUntil'])
             && request.resource.data.cellLeaderRequest.status in ['Completed', 'Declined']
-            && request.resource.data.cellLeaderSignoff.status in ['completed', 'not_ready'])
-        || (resource.data.status in ['submitted', 'info_requested', 'approved']
-            && (resource.data.get('classAttended', {}).get('at', '') != '' || resource.data.get('linkedEventId', '') != '')
-            && resource.data.get('examOpenUntil', timestamp.value(0)) > request.time
-            && resource.data.get('exam', {}).get('passed', false) != true
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['exam'])
-            && request.resource.data.exam.attempts.size() <= 25);
+            && request.resource.data.cellLeaderSignoff.status in ['completed', 'not_ready']);
       // First Lady: read-only, for My Workspace → Applications Progress (every
       // application's level-wise progress — utils/applicationProgress.js).
       allow list: if isSignedIn() && canAccessDept('First Lady');

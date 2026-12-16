@@ -21,7 +21,7 @@
 // Item ids: built-in `f:<field key | person base>`, added question `q:<key>`.
 
 import { BAPTISM_FIELDS, BAPTISM_DECLARATION_TEXT } from './baptismForm'
-import { BAPTISM_EXAM_QUESTIONS, BAPTISM_EXAM_PASS_PERCENT } from './baptismExam'
+import { EXAM_SET_KEYS, EXAM_QUESTIONS_PER_SET, BAPTISM_EXAM_PASS_PERCENT } from './baptismExam'
 import { MEMBERSHIP_PREFILL_FIELDS, MEMBERSHIP_APPLICANT_FIELDS, MEMBERSHIP_DOCUMENTS } from './membershipForm'
 import { VERIFICATION_CHECKLIST } from './membershipRevision'
 import {
@@ -76,8 +76,8 @@ function baptismSections() {
       X('declaration', BAPTISM_DECLARATION_TEXT.replace('{name}', '<name>'), 'declaration', 'required', 'applicant'),
       X('signature', 'Signature of the Applicant', 'signature', 'required', 'applicant'),
     ]),
-    S('exam', 'Baptism Exam (after the cell leader sign-off)', [
-      X('exam', `${BAPTISM_EXAM_QUESTIONS.length} multiple-choice questions`, 'mcq', 'required', 'applicant', `Pass mark ${BAPTISM_EXAM_PASS_PERCENT}%`),
+    S('exam', 'Baptism Exam (after the Baptism Class)', [
+      X('exam', `${EXAM_SET_KEYS.length} question sets of ${EXAM_QUESTIONS_PER_SET} multiple-choice questions, one set per applicant`, 'mcq', 'required', 'applicant', `Pass mark ${BAPTISM_EXAM_PASS_PERCENT}%. Edit the sets in the Baptism Exam tab above`),
     ]),
     S('office', 'Office', [X('batch', 'Batch No. / Serial No.', 'text', 'optional', 'office', 'Assigned by Caring when linking to a Baptism event')]),
   ]

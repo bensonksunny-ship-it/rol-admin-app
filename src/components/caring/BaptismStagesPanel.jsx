@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
-import { getAllCellGroupMembers, getCellGroups, requestBaptismCellSignoff, extendBaptismExam, interviewCoveredMessage } from '../../services/firestore'
+import { getAllCellGroupMembers, getCellGroups, requestBaptismCellSignoff, extendBaptismExam, assignBaptismExamSet, interviewCoveredMessage } from '../../services/firestore'
 import { findPcsCellMember } from '../../utils/pcsEngagement'
 import { baptismExamResult, baptismExamLink, baptismClassDone } from '../../utils/baptismProgress'
-import { BAPTISM_EXAM_QUESTIONS } from '../../constants/baptismExam'
+import { examSetLabel, examErrorText } from '../../constants/baptismExam'
+import { getMemberDisplayName } from '../../utils/displayName'
+import BaptismExamReview from './BaptismExamReview'
 import BaptismStageTracker from './BaptismStageTracker'
 
 const fmt = (d) => {
@@ -22,7 +24,6 @@ export default function BaptismStagesPanel({ app, entry, by }) {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const [copied, setCopied] = useState(false)
-  const [showAnswers, setShowAnswers] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -40,6 +41,7 @@ export default function BaptismStagesPanel({ app, entry, by }) {
   const cellDone = signoff?.status === 'completed'
   const exam = baptismExamResult(app)
   const link = baptismExamLink(app)
+  const name = getMemberDisplayName(entry)
   const examClosed = app.examOpenUntil && app.examOpenUntil < new Date()
 
   const notify = async () => {
@@ -60,6 +62,14 @@ export default function BaptismStagesPanel({ app, entry, by }) {
   }
 
   const copy = async () => {
+    // The link works only with a question set bound to it: the app picks one the first time.
+    if (!app.examSet?.key) {
+      setBusy(true); setMsg('')
+      try { await assignBaptismExamSet(app, { displayName: name, by }) } catch (e) {
+        console.error('assignBaptismExamSet', e); setMsg(examErrorText(e)); setBusy(false); return
+      }
+      setBusy(false)
+    }
     try { await navigator.clipboard.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 2000) } catch { window.prompt('Copy this link:', link) }
   }
 
@@ -80,7 +90,7 @@ export default function BaptismStagesPanel({ app, entry, by }) {
         ) : (
           <>
             {cell === null ? <p className="text-xs text-slate-400">Loading cell group…</p>
-              : cell === false ? <p className="text-sm text-amber-700">{entry.name} is not on any cell group roster.</p>
+              : cell === false ? <p className="text-sm text-amber-700">{name} is not on any cell group roster.</p>
               : <p className="text-sm text-slate-700">Cell: <b>{cell.cellName || '—'}</b> · Leader: <b>{cell.leader || 'Not set'}</b></p>}
             {signoff?.status === 'not_ready' && (
               <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
@@ -109,39 +119,27 @@ export default function BaptismStagesPanel({ app, entry, by }) {
           <p className="text-xs text-slate-400">Opens once the Baptism Class is marked attended.</p>
         ) : (
           <>
-            {exam ? (
-              <p className={`text-sm ${exam.passed ? 'text-emerald-800' : 'text-amber-800'}`}>
-                {exam.passed ? '✓ Passed' : 'Not passed yet'} — best {exam.best.score}/{exam.best.total} · {exam.attempts} attempt{exam.attempts === 1 ? '' : 's'}
-                {exam.passed && exam.passedAt ? ` · ${fmt(exam.passedAt)}` : ''}
+            {exam?.passed && (
+              <p className="text-sm text-emerald-800">
+                ✓ Passed{exam.manual ? ` · marked by ${exam.manual.by || 'Caring'}` : ` · ${exam.best.score}/${exam.best.total}`}
+                {exam.passedAt ? ` · ${fmt(exam.passedAt)}` : ''}
               </p>
-            ) : <p className="text-sm text-slate-600">Not taken yet.</p>}
-            {!exam?.passed && (
-              <div className="flex flex-wrap items-center gap-2">
-                <button type="button" onClick={copy} className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50">{copied ? 'Copied ✓' : 'Copy exam link'}</button>
-                <a href={link} target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50">Open exam</a>
-                <span className="text-[11px] text-slate-400">
-                  {examClosed ? 'Link expired' : app.examOpenUntil ? `Open till ${fmt(app.examOpenUntil)}` : ''}
-                </span>
-                {examClosed && <button type="button" onClick={() => extendBaptismExam(app.id).catch(() => setMsg('Could not extend the exam link.'))} className="text-xs font-bold text-amber-700">Extend by 60 days</button>}
-              </div>
             )}
-            {exam && (
-              <button type="button" onClick={() => setShowAnswers((v) => !v)} className="text-xs font-semibold text-slate-500 hover:text-slate-700">
-                {showAnswers ? 'Hide' : 'Show'} best attempt's answers
-              </button>
-            )}
-            {showAnswers && exam && (
-              <ol className="space-y-1 text-xs">
-                {BAPTISM_EXAM_QUESTIONS.map((q, i) => {
-                  const pick = exam.best.answers?.[q.id]
-                  const right = Number(pick) === q.answer
-                  return (
-                    <li key={q.id} className={right ? 'text-emerald-800' : 'text-red-700'}>
-                      {right ? '✓' : '✗'} {i + 1}. {q.text} — <i>{q.options[pick] ?? 'no answer'}</i>
-                    </li>
-                  )
-                })}
-              </ol>
+            <BaptismExamReview app={app} name={name} by={by} />
+            {!exam?.passed && !exam?.pending && !exam?.released && (
+              <>
+                <p className="text-sm text-slate-600">
+                  {exam?.retake ? 'Retake allowed. Not taken yet.' : exam ? `Not passed yet · best ${exam.best.score}/${exam.best.total}` : 'Not taken yet.'}
+                  {app.examSet?.key ? ` ${examSetLabel(app.examSet.key)} is on their link.` : ''}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" disabled={busy} onClick={copy} className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">{copied ? 'Copied ✓' : 'Copy exam link'}</button>
+                  <span className="text-[11px] text-slate-500">
+                    {examClosed ? 'Link expired' : app.examOpenUntil ? `Open till ${fmt(app.examOpenUntil)}` : ''}
+                  </span>
+                  {examClosed && <button type="button" onClick={() => extendBaptismExam(app.id).catch(() => setMsg('Could not extend the exam link.'))} className="text-xs font-bold text-amber-700">Extend by 60 days</button>}
+                </div>
+              </>
             )}
           </>
         )}

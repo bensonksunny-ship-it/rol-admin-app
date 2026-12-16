@@ -1,14 +1,26 @@
-// Baptism MCQ exam (Baptism Application, Stage 5) — taken by the candidate on
-// /baptism-exam?token=… once their Cell Leader has signed off (Stage 2).
+// Baptism Confirmation (Exam) — Baptism Application, Stage 5. The applicant takes it
+// on /baptism-exam?token=… after the Baptism Class.
 //
-// DRAFT QUESTIONS: edit the wording, options or answers here — the exam page, the
-// staff tracker and the scoring all read from this one file. `answer` is the index
-// of the correct option. Changing a question's answer re-scores earlier attempts
-// on the staff side (scores are always recomputed from the stored answers).
+// THREE QUESTION SETS (Dec 2026, user's call), 20 MCQs each, 1 mark per question.
+// Written in Application Questions → Baptism Exam and stored in
+// baptism_exam_bank/sets (staff only). Sending an exam link binds one complete set to
+// the applicant (assignBaptismExamSet in services/firestore.js):
+//   • baptism_applications/{token}.examSet — the questions WITHOUT the answers, because
+//     the applicant's browser can read that doc;
+//   • baptism_exam_keys/{token} — the answer key, staff only.
+// Never put a correct answer, or a score that isn't released yet, on the application.
 
 export const BAPTISM_EXAM_PASS_PERCENT = 70
+export const EXAM_SET_KEYS = ['A', 'B', 'C']
+export const examSetLabel = (key) => (EXAM_SET_KEYS.includes(key) ? `Set ${EXAM_SET_KEYS.indexOf(key) + 1}` : '')
+export const EXAM_QUESTIONS_PER_SET = 20 // = total marks
+export const EXAM_MIN_OPTIONS = 2
+export const EXAM_MAX_OPTIONS = 5
+export const examPassCount = (total) => Math.ceil((BAPTISM_EXAM_PASS_PERCENT / 100) * total)
 
-export const BAPTISM_EXAM_QUESTIONS = [
+// The earlier single 10-question exam. Kept to score attempts made on it (they have no
+// `setKey`) and as the starting point of Set 1 until that set is first saved.
+export const LEGACY_EXAM_QUESTIONS = [
   {
     id: 'q1',
     text: 'What does water baptism publicly declare?',
@@ -111,11 +123,75 @@ export const BAPTISM_EXAM_QUESTIONS = [
   },
 ]
 
-const PASS_COUNT = Math.ceil((BAPTISM_EXAM_PASS_PERCENT / 100) * BAPTISM_EXAM_QUESTIONS.length)
-
-/** Score one attempt's answers ({ [questionId]: optionIndex }) against the key. */
-export function scoreBaptismExam(answers = {}) {
-  const total = BAPTISM_EXAM_QUESTIONS.length
-  const score = BAPTISM_EXAM_QUESTIONS.filter((q) => Number(answers?.[q.id]) === q.answer).length
-  return { score, total, passed: score >= PASS_COUNT, passCount: PASS_COUNT }
+/** Score of an attempt on the earlier 10-question exam. */
+export function scoreLegacyExam(answers = {}) {
+  const key = Object.fromEntries(LEGACY_EXAM_QUESTIONS.map((q) => [q.id, q.answer]))
+  return gradeExam(answers, key)
 }
+
+/** Marks for answers ({ [questionId]: optionIndex }) against a key of the same shape. */
+export function gradeExam(answers = {}, key = {}) {
+  const ids = Object.keys(key || {})
+  const total = ids.length
+  const score = ids.filter((id) => answers?.[id] !== undefined && Number(answers[id]) === Number(key[id])).length
+  const passCount = examPassCount(total)
+  return { score, total, passCount, passed: total > 0 && score >= passCount }
+}
+
+// ── Question sets ────────────────────────────────────────────────────────────
+// A question: { id, text, options: [string], answer: index | null }.
+const blankQuestion = (i) => ({ id: `q${i + 1}`, text: '', options: ['', '', '', ''], answer: null })
+
+/** A set always has exactly 20 questions: missing ones are blank, extra ones dropped. */
+export function normalizeExamSet(set) {
+  const list = Array.isArray(set?.questions) ? set.questions : []
+  return {
+    questions: Array.from({ length: EXAM_QUESTIONS_PER_SET }, (_, i) => {
+      const q = list[i]
+      const blank = blankQuestion(i)
+      if (!q) return blank
+      const options = (Array.isArray(q.options) ? q.options : []).slice(0, EXAM_MAX_OPTIONS).map((o) => String(o ?? ''))
+      while (options.length < EXAM_MIN_OPTIONS) options.push('')
+      const answer = Number.isInteger(q.answer) && q.answer >= 0 && q.answer < options.length ? q.answer : null
+      return { id: blank.id, text: String(q.text || ''), options, answer }
+    }),
+  }
+}
+
+/** { A, B, C } from the stored doc; Set 1 starts with the earlier exam's questions. */
+export const normalizeExamBank = (data) => Object.fromEntries(EXAM_SET_KEYS.map((k) => [
+  k, normalizeExamSet(data?.[k] || (k === 'A' ? { questions: LEGACY_EXAM_QUESTIONS } : null)),
+]))
+
+/** What a question still needs ('' when it is ready). */
+export function examQuestionProblem(q) {
+  if (!q.text.trim()) return 'Add the question'
+  const opts = q.options.map((o) => o.trim().toLowerCase())
+  if (opts.some((o) => !o)) return 'Fill in or remove the empty options'
+  if (new Set(opts).size !== opts.length) return 'Two options are the same'
+  if (q.answer === null) return 'Mark the correct answer'
+  return ''
+}
+export const examSetReadyCount = (set) => set.questions.filter((q) => !examQuestionProblem(q)).length
+export const examSetComplete = (set) => examSetReadyCount(set) === EXAM_QUESTIONS_PER_SET
+
+/**
+ * Pick a set for one applicant: among the complete sets, the least used so far, with
+ * ties broken at random. `exclude` (retakes) is avoided unless it is the only one.
+ */
+export function pickExamSet(readyKeys, usedKeys = [], exclude = '') {
+  const others = readyKeys.filter((k) => k !== exclude)
+  const pool = others.length ? others : readyKeys
+  const uses = (k) => usedKeys.filter((u) => u === k).length
+  const least = Math.min(...pool.map(uses))
+  const tied = pool.filter((k) => uses(k) === least)
+  return tied[Math.floor(Math.random() * tied.length)] || ''
+}
+
+/** What to tell staff when assigning, releasing or re-opening an exam fails. */
+export const examErrorText = (e) => (e?.code === 'exam-sets-incomplete'
+  ? 'No question set is complete yet. Finish one in Application Questions → Baptism Exam, then send the link.'
+  : e?.code === 'exam-key-missing' ? 'The answer key for this exam is missing, so it can’t be marked.'
+  : e?.code === 'exam-not-pending' ? 'This result was already released.'
+  : e?.code === 'permission-denied' ? "You don't have permission for this step."
+  : 'Could not save. Please try again.')

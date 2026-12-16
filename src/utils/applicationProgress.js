@@ -102,6 +102,7 @@ export function applicationName(type, app) {
   if (type === 'marriage' && (p.applicantDisplayName || p.partnerDisplayName)) {
     return [p.applicantDisplayName || p.applicantName, p.partnerDisplayName || p.partnerName].filter(Boolean).join(' & ')
   }
+  if (type === 'baptism' && app.examSet?.displayName) return app.examSet.displayName
   return APPLICATION_TYPES[type]?.title(app) || p.legalName || p.fullName || p.name
     || [p.firstName, p.lastName].filter(Boolean).join(' ') || p.applicantName || 'Unnamed'
 }
