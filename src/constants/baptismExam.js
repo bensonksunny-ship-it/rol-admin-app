@@ -190,7 +190,7 @@ export function pickExamSet(readyKeys, usedKeys = [], exclude = '') {
 
 /** What to tell staff when assigning, releasing or re-opening an exam fails. */
 export const examErrorText = (e) => (e?.code === 'exam-sets-incomplete'
-  ? 'No question set is complete yet. Finish one in Application Questions → Baptism Exam, then send the link.'
+  ? 'No question set is complete yet. Finish one in Application Questions → Baptism Confirmation Exam, then send the link.'
   : e?.code === 'exam-key-missing' ? 'The answer key for this exam is missing, so it can’t be marked.'
   : e?.code === 'exam-not-pending' ? 'This result was already released.'
   : e?.code === 'permission-denied' ? "You don't have permission for this step."

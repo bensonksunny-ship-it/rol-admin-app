@@ -96,7 +96,7 @@ export default function BaptismExam() {
 
   const setId = app.examSet.assignedAt
   const answers = draft.set === setId ? draft.answers : {}
-  const pick = (id, i) => setDraft({ set: setId, answers: { ...answers, [id]: i } })
+  const pick = (id, i) => setDraft((d) => ({ set: setId, answers: { ...(d.set === setId ? d.answers : {}), [id]: i } }))
   const answered = questions.filter((q) => answers[q.id] !== undefined).length
   const allAnswered = answered === questions.length
 

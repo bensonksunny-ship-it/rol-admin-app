@@ -6643,9 +6643,16 @@ export async function getAllSecCoreSundayLeaderEntries() {
 // notification for a non-Founder caller (the original bug behind this fix).
 export async function getUserByName(name) {
   if (!db || !name) return null
-  const q = query(collection(db, USER_DIRECTORY), where('name', '==', name), limit(1))
-  const snap = await getDocs(q)
-  return snap.empty ? null : { id: snap.docs[0].id, ...snap.docs[0].data() }
+  return firstDirectoryAccount('name', name)
+}
+
+// A person can have two directory rows: the account they use, and a retired profile
+// (status 'inactive') that was linked to it and keeps the same name and email. The
+// account in use wins, or anything sent to them would go to the retired one.
+async function firstDirectoryAccount(field, value) {
+  const snap = await getDocs(query(collection(db, USER_DIRECTORY), where(field, '==', value)))
+  const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+  return list.find((u) => u.status !== 'inactive') || list[0] || null
 }
 
 // Every user_directory entry with a given app role (e.g. 'Founder', 'Senior Pastor') —
@@ -11586,8 +11593,8 @@ export async function findAccountForPerson({ email, name } = {}) {
   if (!db) return null
   const em = String(email || '').trim().toLowerCase()
   if (em) {
-    const snap = await getDocs(query(collection(db, USER_DIRECTORY), where('email', '==', em), limit(1))).catch(() => null)
-    if (snap && !snap.empty) return { id: snap.docs[0].id, ...snap.docs[0].data() }
+    const byEmail = await firstDirectoryAccount('email', em).catch((e) => { console.error('account by email:', e); return null })
+    if (byEmail && byEmail.status !== 'inactive') return byEmail
   }
   const nm = String(name || '').trim()
   if (nm) return getUserByName(nm).catch(() => null)
@@ -11710,8 +11717,8 @@ export async function findCellLeaderAccount({ cellGroup = null, cellLeaderName =
   if (!db) return null
   const em = String(leaderEmail || '').trim().toLowerCase()
   if (em) {
-    const snap = await getDocs(query(collection(db, USER_DIRECTORY), where('email', '==', em), limit(1))).catch(() => null)
-    if (snap && !snap.empty) return { id: snap.docs[0].id, ...snap.docs[0].data() }
+    const byEmail = await firstDirectoryAccount('email', em).catch((e) => { console.error('account by email:', e); return null })
+    if (byEmail && byEmail.status !== 'inactive') return byEmail
   }
   if (cellGroup) {
     const snap = await getDocs(query(collection(db, USER_DIRECTORY), where('isCellLeader', '==', true))).catch(() => null)
@@ -11722,7 +11729,7 @@ export async function findCellLeaderAccount({ cellGroup = null, cellLeaderName =
   const nm = String(cellLeaderName || '').trim()
   if (!nm) return null
   const exact = await getUserByName(nm).catch(() => null)
-  if (exact) return exact
+  if (exact && exact.status !== 'inactive') return exact
   const all = await getDocs(collection(db, USER_DIRECTORY)).then((s) => s.docs.map((d) => ({ id: d.id, ...d.data() }))).catch(() => [])
   const hits = all.filter((u) => u.status !== 'inactive' && namesMatch(u.name, nm))
   if (hits.length === 1) return hits[0]

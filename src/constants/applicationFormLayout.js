@@ -22,11 +22,11 @@
 
 import { BAPTISM_FIELDS, BAPTISM_DECLARATION_TEXT } from './baptismForm'
 import { EXAM_SET_KEYS, EXAM_QUESTIONS_PER_SET, BAPTISM_EXAM_PASS_PERCENT } from './baptismExam'
-import { MEMBERSHIP_PREFILL_FIELDS, MEMBERSHIP_APPLICANT_FIELDS, MEMBERSHIP_DOCUMENTS } from './membershipForm'
+import { MEMBERSHIP_PREFILL_FIELDS, MEMBERSHIP_APPLICANT_FIELDS, MEMBERSHIP_DOCUMENTS, MEMBERSHIP_TALENTS } from './membershipForm'
 import { VERIFICATION_CHECKLIST } from './membershipRevision'
 import {
   MARRIAGE_APPLICANT_EXTRA_FIELDS, MARRIAGE_PERSON_FIELDS, MARRIAGE_WEDDING_FIELDS, MARRIAGE_CELL_FIELDS,
-  MARRIAGE_DOCUMENTS, MARRIAGE_PERM_ADDRESS_LABEL,
+  MARRIAGE_DOCUMENTS, MARRIAGE_PERM_ADDRESS_LABEL, MARRIAGE_FORM_APPLICANT_RELATIONS,
 } from './marriageForm'
 
 export const EXTRA_SECTION = 'extra'
@@ -43,11 +43,11 @@ const inputOf = (f) => (f.type === 'date' ? 'date' : f.type === 'tel' ? 'tel' : 
 // Built-in keyed field.
 const K = (f, source, { core = false, note = '' } = {}) => ({
   kind: 'field', id: fieldItemId(layoutKeyOf(f)), key: layoutKeyOf(f), label: f.label, input: inputOf(f),
-  required: !!f.required, source, core, note,
+  required: !!f.required, source, core, note, options: f.options || [],
 })
 // Fixed block.
-const X = (key, label, input, required, source, note = '') => ({
-  kind: 'fixed', id: `x:${key}`, key, label, input, required, source, note,
+const X = (key, label, input, required, source, note = '', options = []) => ({
+  kind: 'fixed', id: `x:${key}`, key, label, input, required, source, note, options,
 })
 const S = (key, label, items, { accepts = false, note = '' } = {}) => ({ key, label, items, accepts, note })
 
@@ -70,14 +70,14 @@ function baptismSections() {
       ...body.filter((f) => f.section !== 'family').map(k),
     ], { accepts: true }),
     S('family', 'Family & Personal Details', body.filter((f) => f.section === 'family').map(k), { accepts: true }),
-    S('familyDetails', 'Spouse & Children', [X('family', 'Spouse & Children', 'text', 'conditional', 'pcs', 'Only when Married')]),
+    S('familyDetails', 'Spouse & Children', [X('family', 'Spouse & Children', 'text', 'conditional', 'pcs', 'Asked only when married')]),
     S(EXTRA_SECTION, 'Additional Questions', [], { accepts: true, note: 'Asked before the declaration.' }),
     S('declaration', 'Applicant Declaration', [
-      X('declaration', BAPTISM_DECLARATION_TEXT.replace('{name}', '<name>'), 'declaration', 'required', 'applicant'),
+      X('declaration', BAPTISM_DECLARATION_TEXT.replace('{name}', '(applicant’s name)'), 'declaration', 'required', 'applicant'),
       X('signature', 'Signature of the Applicant', 'signature', 'required', 'applicant'),
     ]),
-    S('exam', 'Baptism Exam (after the Baptism Class)', [
-      X('exam', `${EXAM_SET_KEYS.length} question sets of ${EXAM_QUESTIONS_PER_SET} multiple-choice questions, one set per applicant`, 'mcq', 'required', 'applicant', `Pass mark ${BAPTISM_EXAM_PASS_PERCENT}%. Edit the sets in the Baptism Exam tab above`),
+    S('exam', 'Baptism Confirmation Exam (after the Baptism Class)', [
+      X('exam', `${EXAM_SET_KEYS.length} question sets of ${EXAM_QUESTIONS_PER_SET} multiple-choice questions, one set per applicant`, 'mcq', 'required', 'applicant', `Pass mark ${BAPTISM_EXAM_PASS_PERCENT}%. Edit the questions in the Baptism Confirmation Exam tab above`),
     ]),
     S('office', 'Office', [X('batch', 'Batch No. / Serial No.', 'text', 'optional', 'office', 'Assigned by Caring when linking to a Baptism event')]),
   ]
@@ -93,18 +93,18 @@ function membershipSections() {
       X('nameMatchesId', 'My name matches my government ID', 'declaration', 'required', 'applicant'),
     ]),
     S('details', 'Personal Details', [
-      X('currentAddress', 'Current Address', 'address', 'required', 'applicant', 'Pre-filled from PCS when known; editable'),
+      X('currentAddress', 'Current Address', 'address', 'required', 'applicant', 'Filled in from the church record when known'),
       ...fields.map((f) => K(f, fromPcs.has(f.key) ? 'pcs' : 'applicant', { core: MEMBERSHIP_CORE.includes(f.key) })),
     ], { accepts: true }),
-    S('family', 'Spouse & Children', [X('family', 'Spouse & Children', 'text', 'conditional', 'pcs', 'Spouse only when PCS has them as Married')]),
+    S('family', 'Spouse & Children', [X('family', 'Spouse & Children', 'text', 'conditional', 'pcs', 'Spouse is asked only when married')]),
     S('talents', 'Talents / Gifts', [
-      X('talents', 'Talents / Gifts', 'multi', 'optional', 'applicant'),
+      X('talents', 'Talents / Gifts', 'multi', 'optional', 'applicant', '', MEMBERSHIP_TALENTS),
       X('talentsOther', 'Other talent', 'text', 'optional', 'applicant'),
     ]),
     S('waterBaptism', 'Water Baptism', [
       X('baptized', 'Baptised in water?', 'yesno', 'required', 'applicant', 'Must be Yes to apply'),
       X('hasCert', 'Have a baptism certificate?', 'yesno', 'required', 'applicant'),
-      X('selfDeclaration', 'Baptism Self-Declaration', 'declaration', 'conditional', 'applicant', 'Only without a certificate'),
+      X('selfDeclaration', 'Baptism Self-Declaration', 'declaration', 'conditional', 'applicant', 'Asked only when there is no certificate'),
     ]),
     S('documents', 'Handed to the church office', MEMBERSHIP_DOCUMENTS.map((d) => X(d.key, d.confirm, 'declaration',
       d.key === 'hasSubmittedPhysicalBaptismCertificate' ? 'conditional' : 'required', 'applicant'))),
@@ -121,18 +121,18 @@ function marriageSections() {
   }))
   return [
     S('applicant', 'Applicant & Photo', [
-      X('formApplicantRelation', 'Form filled by (Self / Parent / Others)', 'select', 'required', 'applicant'),
-      X('formApplicantName', 'Name of the Applicant', 'text', 'conditional', 'applicant', 'When not filled by the bride / groom'),
+      X('formApplicantRelation', 'Form filled by', 'select', 'required', 'applicant', '', MARRIAGE_FORM_APPLICANT_RELATIONS),
+      X('formApplicantName', 'Name of the Applicant', 'text', 'conditional', 'applicant', 'Asked only when someone else fills in the form'),
       X('photo', 'Photograph', 'file', 'optional', 'applicant'),
     ]),
     S('person', 'Bride & Groom Details (both sides)', [
-      X('officialName', 'Full Name (Official Name)', 'text', 'required', 'officialSuggest'),
+      X('officialName', 'Full Name', 'text', 'required', 'officialSuggest'),
       ...MARRIAGE_APPLICANT_EXTRA_FIELDS.map((f) => K(f, 'pcsSuggest', { core: MARRIAGE_CORE.includes(f.key), note: "Applicant's side only" })),
       ...person,
     ], { note: 'Each change applies to both the Bride and the Groom.' }),
     S('wedding', 'Marriage, Engagement & Counselling', MARRIAGE_WEDDING_FIELDS.map((f) => K(f, f.event ? 'event' : 'applicant', { core: MARRIAGE_CORE.includes(f.key) })), { accepts: true }),
     S('cell', 'Cell Meeting & Endorsement', [
-      ...MARRIAGE_CELL_FIELDS.map((f) => K(f, 'pcsSuggest', { note: 'From the PCS cell group' })),
+      ...MARRIAGE_CELL_FIELDS.map((f) => K(f, 'pcsSuggest', { note: 'From their cell group' })),
       X('endorsement', 'Cell Leader endorsement + signature', 'signature', 'required', 'office', 'Collected from the cell leader after submission'),
     ], { accepts: true }),
     S('family', 'Family', [X('children', 'Children (if any)', 'text', 'optional', 'pcs')]),

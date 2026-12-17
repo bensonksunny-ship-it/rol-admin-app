@@ -11,6 +11,16 @@ service cloud.firestore {
     function getUserRole() {
       return isSignedIn() ? getUserData().get('role', null) : null;
     }
+    // A request addressed to `email` is this user's: it matches the email on their own
+    // users/{uid} profile (set by the Founder; selfProfileUpdateIsSafe stops them
+    // changing it) or their verified login email. Accounts made by an admin are never
+    // email-verified, so the login email alone would miss nearly everyone.
+    function isMyEmail(email) {
+      return email != '' && (
+        getUserData().get('email', '').lower() == email
+        || (request.auth.token.email_verified == true && request.auth.token.email.lower() == email)
+      );
+    }
     function getGlobalRole() {
       return isSignedIn() ? getUserData().get('globalRole', null) : null;
     }
@@ -806,8 +816,7 @@ service cloud.firestore {
       allow update: if isSignedIn()
         && resource.data.get('membershipPipeline', {}).get('interview', {}).get('status', '') == 'Requested'
         && (resource.data.membershipPipeline.interview.get('recipientUid', '') == request.auth.uid
-            || (request.auth.token.email_verified == true
-                && resource.data.membershipPipeline.interview.get('recipientEmail', '') == request.auth.token.email.lower()))
+            || isMyEmail(resource.data.membershipPipeline.interview.get('recipientEmail', '')))
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['membershipPipeline'])
         && request.resource.data.membershipPipeline.diff(resource.data.membershipPipeline).affectedKeys().hasOnly(['interview'])
         && request.resource.data.membershipPipeline.interview.diff(resource.data.membershipPipeline.interview).affectedKeys()
@@ -820,8 +829,7 @@ service cloud.firestore {
       allow update: if isSignedIn()
         && resource.data.get('membershipPipeline', {}).get('interview', {}).get('status', '') in ['Accepted', 'Follow-up Required']
         && (resource.data.membershipPipeline.interview.get('recipientUid', '') == request.auth.uid
-            || (request.auth.token.email_verified == true
-                && resource.data.membershipPipeline.interview.get('recipientEmail', '') == request.auth.token.email.lower()))
+            || isMyEmail(resource.data.membershipPipeline.interview.get('recipientEmail', '')))
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['membershipPipeline'])
         && request.resource.data.membershipPipeline.diff(resource.data.membershipPipeline).affectedKeys().hasOnly(['interview', 'stages'])
         && request.resource.data.membershipPipeline.interview.diff(resource.data.membershipPipeline.interview).affectedKeys()
@@ -834,8 +842,7 @@ service cloud.firestore {
       allow update: if isSignedIn()
         && resource.data.get('membershipPipeline', {}).get('cellLeaderRequest', {}).get('status', '') == 'Requested'
         && (resource.data.membershipPipeline.cellLeaderRequest.get('recipientUid', '') == request.auth.uid
-            || (request.auth.token.email_verified == true
-                && resource.data.membershipPipeline.cellLeaderRequest.get('recipientEmail', '') == request.auth.token.email.lower()))
+            || isMyEmail(resource.data.membershipPipeline.cellLeaderRequest.get('recipientEmail', '')))
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['membershipPipeline'])
         && request.resource.data.membershipPipeline.diff(resource.data.membershipPipeline).affectedKeys().hasOnly(['stages', 'cellLeaderRequest'])
         && request.resource.data.membershipPipeline.get('stages', {}).diff(resource.data.membershipPipeline.get('stages', {})).affectedKeys().hasOnly(['cellLeaderApproval'])
@@ -845,8 +852,7 @@ service cloud.firestore {
       allow update: if isSignedIn()
         && resource.data.get('membershipPipeline', {}).get('cellLeaderRequest', {}).get('status', '') == 'Requested'
         && (resource.data.membershipPipeline.cellLeaderRequest.get('recipientUid', '') == request.auth.uid
-            || (request.auth.token.email_verified == true
-                && resource.data.membershipPipeline.cellLeaderRequest.get('recipientEmail', '') == request.auth.token.email.lower()))
+            || isMyEmail(resource.data.membershipPipeline.cellLeaderRequest.get('recipientEmail', '')))
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['membershipPipeline'])
         && request.resource.data.membershipPipeline.diff(resource.data.membershipPipeline).affectedKeys().hasOnly(['cellLeaderVerification']);
       // Stage 6: the Deacon schedules / reschedules the interview (pending or accepted):
@@ -854,8 +860,7 @@ service cloud.firestore {
       allow update: if isSignedIn()
         && resource.data.get('membershipPipeline', {}).get('interview', {}).get('status', '') in ['Requested', 'Accepted']
         && (resource.data.membershipPipeline.interview.get('recipientUid', '') == request.auth.uid
-            || (request.auth.token.email_verified == true
-                && resource.data.membershipPipeline.interview.get('recipientEmail', '') == request.auth.token.email.lower()))
+            || isMyEmail(resource.data.membershipPipeline.interview.get('recipientEmail', '')))
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['membershipPipeline'])
         && request.resource.data.membershipPipeline.diff(resource.data.membershipPipeline).affectedKeys().hasOnly(['deaconInterview', 'interview'])
         && request.resource.data.membershipPipeline.interview.diff(resource.data.membershipPipeline.interview).affectedKeys().hasOnly(['scheduledAt']);
@@ -936,6 +941,12 @@ service cloud.firestore {
         && resource.data.status in ['submitted', 'info_requested', 'approved']
         && (resource.data.get('classAttended', {}).get('at', '') != '' || resource.data.get('linkedEventId', '') != '')
         && isExamSubmission();
+      // Stage 3, the cell leader's answer: also before the staff checks, for the same limit.
+      allow update: if resource.data.get('cellLeaderRequest', {}).get('status', '') == 'Requested'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cellLeaderSignoff', 'cellLeaderRequest', 'examOpenUntil'])
+        && request.resource.data.cellLeaderRequest.status in ['Completed', 'Declined']
+        && request.resource.data.cellLeaderSignoff.status in ['completed', 'not_ready']
+        && isNotificationRecipient(resource.data.cellLeaderRequest);
       allow get, list: if isSpOffice();
       allow create: if isSpOffice() && request.resource.data.status == 'pending';
       allow delete: if isSpOffice() && resource.data.status == 'pending';
@@ -951,12 +962,7 @@ service cloud.firestore {
             && request.resource.data.status == 'submitted'
             && request.resource.data.declarationAccepted == true
             && request.resource.data.diff(resource.data).affectedKeys()
-                 .hasOnly(['applicant', 'photoDataUrl', 'signatureDataUrl', 'declarationAccepted', 'status', 'submittedAt']))
-        || (isNotificationRecipient(resource.data.get('cellLeaderRequest', {}))
-            && resource.data.cellLeaderRequest.get('status', '') == 'Requested'
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cellLeaderSignoff', 'cellLeaderRequest', 'examOpenUntil'])
-            && request.resource.data.cellLeaderRequest.status in ['Completed', 'Declined']
-            && request.resource.data.cellLeaderSignoff.status in ['completed', 'not_ready']);
+                 .hasOnly(['applicant', 'photoDataUrl', 'signatureDataUrl', 'declarationAccepted', 'status', 'submittedAt']));
       // First Lady: read-only, for My Workspace → Applications Progress (every
       // application's level-wise progress — utils/applicationProgress.js).
       allow list: if isSignedIn() && canAccessDept('First Lady');
@@ -1159,7 +1165,7 @@ service cloud.firestore {
     }
 
     // Workspace ribbon notifications (e.g. Membership interview requests to a Deacon).
-    // Pipeline managers create and see all; a recipient (by uid, or verified email)
+    // Pipeline managers create and see all; a recipient (by uid, or email: isMyEmail)
     // reads theirs and may only answer it (status / response fields).
     function isPipelineManager() {
       return isSignedIn() && (isFullAccess() || canAccessDept('Caring')
@@ -1167,10 +1173,12 @@ service cloud.firestore {
     }
     function isNotificationRecipient(data) {
       return isSignedIn() && (data.get('recipientUid', '') == request.auth.uid
-        || (request.auth.token.email_verified == true && data.get('recipientEmail', '') == request.auth.token.email.lower()));
+        || isMyEmail(data.get('recipientEmail', '')));
     }
     match /workspace_notifications/{notifId} {
-      allow read: if isPipelineManager() || isNotificationRecipient(resource.data);
+      // Recipient first: the cheap check, before the staff checks use up the
+      // 1000-expression limit for a cell leader or deacon.
+      allow read: if isNotificationRecipient(resource.data) || isPipelineManager();
       allow create, delete: if isPipelineManager();
       // SP Office: Withhold / Continue / Cancel a membership application — finds the
       // candidate's notifications and moves them to / from 'withheld' or 'cancelled'.

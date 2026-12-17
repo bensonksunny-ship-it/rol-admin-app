@@ -14,40 +14,31 @@
 export const FORM_KEYS = ['baptism', 'membership', 'marriage']
 
 export const FORM_META = {
-  baptism: { title: 'Baptism Application Form', short: 'Baptism', accent: 'sky', blurb: 'Candidate details, family, declaration and the Baptism exam.' },
-  membership: { title: 'Membership Application Form', short: 'Membership', accent: 'amber', blurb: 'Personal details, water baptism, documents handed over and office verification.' },
-  marriage: { title: 'Marriage Application Form', short: 'Marriage', accent: 'rose', blurb: 'Bride & Groom details, marriage / engagement / counselling, cell endorsement and documents.' },
+  baptism: { title: 'Baptism Application', short: 'Baptism', accent: 'sky', blurb: 'Candidate details, family, declaration and the Baptism exam.' },
+  membership: { title: 'Membership Application', short: 'Membership', accent: 'amber', blurb: 'Personal details, water baptism, documents handed over and office verification.' },
+  marriage: { title: 'Marriage Application', short: 'Marriage', accent: 'rose', blurb: 'Bride & Groom details, marriage / engagement / counselling, cell endorsement and documents.' },
 }
 
-// Where a field's value comes from.
-export const FIELD_SOURCES = {
-  pcs: { label: 'Auto-filled from PCS', hint: 'Locked when PCS has it; asked when blank', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  pcsSuggest: { label: 'Auto-filled from PCS · Suggest Change', hint: 'Locked; the applicant can only suggest a change for Caring to confirm', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  official: { label: 'Official Name', hint: 'Starts from the PCS name; the applicant matches it to their government ID', cls: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
-  officialSuggest: { label: 'Official Name · Suggest Change', hint: 'Locked from the Marriage event + PCS; the applicant can suggest a change', cls: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
-  event: { label: 'From Marriage event · Suggest Change', hint: 'Locked when the event has it; asked when blank', cls: 'bg-violet-50 text-violet-700 border-violet-200' },
-  applicant: { label: 'Applicant-Editable', hint: 'Always answered by the applicant', cls: 'bg-sky-50 text-sky-700 border-sky-200' },
-  office: { label: 'Church office', hint: 'Filled in by staff, not the applicant', cls: 'bg-slate-100 text-slate-600 border-slate-200' },
+// Where a standard field's answer comes from, as one plain sentence (shown in its editor).
+const CHURCH_RECORD = 'Filled in from the church record when we have it. Otherwise the applicant answers it.'
+export const FIELD_SOURCE_TEXT = {
+  pcs: CHURCH_RECORD,
+  pcsSuggest: `${CHURCH_RECORD} The applicant can suggest a correction.`,
+  event: 'Filled in from the marriage event when it is known. Otherwise the applicant answers it.',
+  applicant: 'The applicant answers this.',
 }
 
-// Badge text for a field's input type.
-export const INPUT_LABELS = {
-  text: 'Text', long: 'Paragraph', date: 'Date', tel: 'Phone', email: 'Email', select: 'Select', choice: 'Choice',
-  multi: 'Multi-select', yesno: 'Yes / No', file: 'File Upload', signature: 'Signature', declaration: 'Declaration',
-  address: 'Address', number: 'Number', mcq: 'MCQ', checklist: 'Checklist',
+// Plain name of every answer type.
+export const ANSWER_TYPE_LABELS = {
+  short: 'Short Text', text: 'Short Text', long: 'Long Text', address: 'Long Text', date: 'Date', select: 'Dropdown',
+  choice: 'Choose One', multi: 'Choose Several', yesno: 'Yes / No', tel: 'Phone Number', email: 'Email', number: 'Number',
+  file: 'Photo / File', signature: 'Signature', declaration: 'Tick to Agree', mcq: 'Multiple Choice', checklist: 'Ticked by the office',
 }
 
 // ── Additional (configurable) questions ─────────────────────────────────────
 
-export const CUSTOM_INPUT_TYPES = [
-  { value: 'short', label: 'Text' },
-  { value: 'long', label: 'Paragraph' },
-  { value: 'date', label: 'Date' },
-  { value: 'select', label: 'Select' },
-  { value: 'yesno', label: 'Yes / No' },
-  { value: 'file', label: 'File Upload' },
-  { value: 'declaration', label: 'Declaration' },
-]
+export const CUSTOM_INPUT_TYPES = ['short', 'long', 'select', 'date', 'yesno', 'file', 'declaration']
+  .map((value) => ({ value, label: ANSWER_TYPE_LABELS[value] }))
 export const MIN_SELECT_OPTIONS = 2
 
 export const newCustomQuestionKey = () => `fq_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
@@ -100,15 +91,11 @@ export const customAnswersFileChars = (questions, answers) =>
 export const customAnswersMap = (app) =>
   Object.fromEntries((app?.applicant?.customAnswers || []).map((a) => [a.key, a.type === 'declaration' ? true : a.answer]))
 
-/** Problems that block saving a form's questions. */
-export function customQuestionProblems(list) {
-  const out = []
-  ;(list || []).forEach((q, i) => {
-    if (!q.text.trim()) out.push(`Question ${i + 1} has no text.`)
-    if (q.type !== 'select') return
-    const opts = q.options.map((o) => o.trim().toLowerCase()).filter(Boolean)
-    if (opts.length < MIN_SELECT_OPTIONS) out.push(`Question ${i + 1} needs at least ${MIN_SELECT_OPTIONS} options.`)
-    else if (new Set(opts).size !== opts.length) out.push(`Question ${i + 1} has the same option twice.`)
-  })
-  return out
+/** What still has to be fixed before an added question can be saved ('' when it is fine). */
+export function customQuestionProblem(q) {
+  if (!q.text.trim()) return 'Type the question text.'
+  if (q.type !== 'select') return ''
+  const opts = q.options.map((o) => o.trim().toLowerCase()).filter(Boolean)
+  if (opts.length < MIN_SELECT_OPTIONS) return `Add at least ${MIN_SELECT_OPTIONS} dropdown options.`
+  return new Set(opts).size !== opts.length ? 'Two dropdown options are the same.' : ''
 }

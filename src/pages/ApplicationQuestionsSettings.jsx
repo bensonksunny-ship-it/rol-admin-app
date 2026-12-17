@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, ClipboardList, Eye, ListChecks, Pencil, Plus, Save, Trash2, X } from 'lucide-react'
+import { Check, Eye, ListChecks, Pencil, Plus, Save, Trash2, X } from 'lucide-react'
 import ApplicationFormsPanel from '../components/applications/ApplicationFormsPanel'
 import BaptismExamSetsPanel from '../components/applications/BaptismExamSetsPanel'
 import { useAuth } from '../context/AuthContext'
@@ -7,6 +7,7 @@ import { subscribeApplicationReviewTemplates, saveApplicationReviewTemplates } f
 import {
   TEMPLATE_KEYS, TEMPLATE_META, DEFAULT_TEMPLATES, MCQ_DEFAULT_OPTIONS, MIN_MCQ_OPTIONS, QUESTION_TYPES, MAX_ANSWER_LENGTH, normalizeTemplate, normalizeQuestion, fillInstructions,
 } from '../constants/applicationReviewTemplates'
+import { FORM_KEYS, FORM_META } from '../constants/applicationFormQuestions'
 import { canEditApplicationQuestions } from '../utils/access'
 import ReviewQuestionFields from '../components/ReviewQuestionFields'
 import FloatingToast from '../components/FloatingToast'
@@ -151,54 +152,64 @@ function QuestionView({ q, index }) {
   )
 }
 
-/**
- * /settings/application-questions — the instructions and questions shown to Cell
- * Leaders (Baptism sign-off, Membership call) and Deacons (Membership interview).
- * Saved to settings/application_review_templates; the reviewer forms read it live
- * (hooks/useApplicationReviewTemplate) and fall back to the built-in defaults.
- */
-const AREAS = [
-  { key: 'forms', label: 'Application Forms', hint: 'Baptism · Membership · Marriage form fields + additional questions' },
-  { key: 'exam', label: 'Baptism Exam', hint: 'Three sets of 20 multiple-choice questions' },
-  { key: 'review', label: 'Reviewer Questions', hint: 'What Cell Leaders and Deacons answer' },
+const TABS = [
+  ...FORM_KEYS.map((k) => ({ key: k, label: FORM_META[k].title, sub: 'Application form' })),
+  { key: 'exam', label: 'Baptism Confirmation Exam', sub: '3 question sets' },
+  { key: 'review', label: 'Reviewer Questions', sub: 'For Cell Leaders and Deacons' },
 ]
 
 /**
- * Application Questions: two areas — the application forms themselves (every field
- * of the Baptism / Membership / Marriage forms + the questions Caring adds), and the
- * reviewer questions (Cell Leader / Deacon).
+ * Application Questions: one tab per thing being edited — the three application forms,
+ * the Baptism Confirmation Exam (3 sets) and the reviewer questions (Cell Leader /
+ * Deacon). An opened tab stays mounted, so switching tabs never drops unsaved edits.
  */
 export default function ApplicationQuestionsSettings({ embedded = false }) {
   const { userProfile, isFounder, isSeniorPastor } = useAuth()
   const allowed = isFounder || isSeniorPastor || canEditApplicationQuestions(userProfile)
-  const [area, setArea] = useState('forms')
+  const [tab, setTab] = useState(FORM_KEYS[0])
+  const [form, setForm] = useState(FORM_KEYS[0]) // the form last shown
+  const [opened, setOpened] = useState({})
+  const [dirtyForms, setDirtyForms] = useState([])
+  const [dirtySets, setDirtySets] = useState([])
+  const [dirtyReview, setDirtyReview] = useState([])
   if (!allowed) return <ReviewerQuestions embedded={embedded} />
+  const openTab = (k) => {
+    setTab(k)
+    if (FORM_KEYS.includes(k)) setForm(k)
+    else setOpened((o) => ({ ...o, [k]: true }))
+  }
+  const isDirty = (k) => (k === 'exam' ? dirtySets.length > 0 : k === 'review' ? dirtyReview.length > 0 : dirtyForms.includes(k))
   return (
     <div className={`w-full space-y-5 ${embedded ? '' : 'mx-auto'}`}>
-      <div className="flex items-start gap-3">
-        <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white flex items-center justify-center shadow-md shadow-indigo-500/30 flex-shrink-0">
-          {area === 'forms' ? <ClipboardList size={22} /> : <ListChecks size={22} />}
-        </span>
-        <div className="min-w-0">
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">Application Questions</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">The Baptism, Membership and Marriage application forms, the Baptism exam, and the questions reviewers answer.</p>
-        </div>
+      <div>
+        <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">Application Questions</h1>
+        <p className="text-sm text-slate-600 dark:text-slate-300">Choose the form or exam you want to edit.</p>
       </div>
-      <div role="tablist" aria-label="Application Questions area" className="inline-flex max-w-full overflow-x-auto scrollbar-hide rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100/70 dark:bg-slate-800 p-1 gap-1">
-        {AREAS.map((a) => (
-          <button key={a.key} type="button" role="tab" aria-selected={area === a.key} title={a.hint} onClick={() => setArea(a.key)}
-            className={`flex-shrink-0 whitespace-nowrap min-h-[36px] px-4 rounded-lg text-sm font-bold transition-colors ${area === a.key ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'}`}>
-            {a.label}
-          </button>
-        ))}
+      <div role="tablist" aria-label="Form or exam to edit" className="grid grid-cols-2 lg:grid-cols-5 gap-2">
+        {TABS.map((t) => {
+          const on = tab === t.key
+          return (
+            <button key={t.key} type="button" role="tab" aria-selected={on} onClick={() => openTab(t.key)}
+              className={`min-h-[64px] rounded-xl border px-3 py-2.5 text-left transition-colors ${on
+                ? 'bg-indigo-600 border-indigo-600 text-white'
+                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800'}`}>
+              <span className="block text-sm font-bold leading-snug">{t.label}</span>
+              <span className={`block text-xs mt-0.5 ${on ? 'text-indigo-100' : isDirty(t.key) ? 'text-amber-700 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                {isDirty(t.key) ? 'Unsaved changes' : t.sub}
+              </span>
+            </button>
+          )
+        })}
       </div>
-      {area === 'forms' ? <ApplicationFormsPanel canEdit /> : area === 'exam' ? <BaptismExamSetsPanel /> : <ReviewerQuestions embedded={embedded} nested />}
+      <div hidden={!FORM_KEYS.includes(tab)}><ApplicationFormsPanel form={form} canEdit onDirtyChange={setDirtyForms} onShowForm={openTab} /></div>
+      {opened.exam && <div hidden={tab !== 'exam'}><BaptismExamSetsPanel onDirtyChange={setDirtySets} /></div>}
+      {opened.review && <div hidden={tab !== 'review'}><ReviewerQuestions embedded={embedded} nested onDirtyChange={setDirtyReview} /></div>}
     </div>
   )
 }
 
 /** Reviewer Questions: instructions + questions for Cell Leaders and Deacons. */
-function ReviewerQuestions({ embedded = false, nested = false }) {
+function ReviewerQuestions({ embedded = false, nested = false, onDirtyChange }) {
   const { userProfile, isFounder, isSeniorPastor } = useAuth()
   const allowed = isFounder || isSeniorPastor || canEditApplicationQuestions(userProfile)
   const [tab, setTab] = useState(TEMPLATE_KEYS[0])
@@ -227,6 +238,8 @@ function ReviewerQuestions({ embedded = false, nested = false }) {
   }, (err) => setLoadError(err?.code === 'permission-denied' ? 'You do not have access to these settings.' : 'Could not load the saved questions. Showing the defaults.')), [])
 
   const dirtyKeys = useMemo(() => (drafts && saved ? TEMPLATE_KEYS.filter((k) => !same(drafts[k], saved[k])) : []), [drafts, saved])
+
+  useEffect(() => { onDirtyChange?.(dirtyKeys) }, [dirtyKeys, onDirtyChange])
 
   if (!allowed) {
     return (

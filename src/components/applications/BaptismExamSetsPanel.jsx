@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, Plus, Save, X } from 'lucide-react'
+import { ClipboardPaste, Pencil, Plus, Save, X } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { subscribeBaptismExamBank, saveBaptismExamSets } from '../../services/firestore'
 import {
@@ -7,6 +7,7 @@ import {
   examSetLabel, examPassCount, examQuestionProblem, examSetReadyCount,
 } from '../../constants/baptismExam'
 import FloatingToast from '../FloatingToast'
+import BulkPasteQuestions, { ExamOptionList } from './BulkPasteQuestions'
 import useFloatingToast from '../../hooks/useFloatingToast'
 
 const clone = (v) => JSON.parse(JSON.stringify(v))
@@ -25,19 +26,20 @@ function QuestionRow({ q, index, open, onToggle, onChange }) {
   })
   return (
     <li className={TILE}>
-      <button type="button" onClick={onToggle} aria-expanded={open} className="w-full flex items-center gap-3 px-4 py-3 text-left">
+      <button type="button" onClick={onToggle} aria-expanded={open} className="w-full flex items-start gap-3 px-4 py-3 text-left">
         <span className={`w-7 h-7 flex-shrink-0 rounded-full flex items-center justify-center text-xs font-bold ${problem ? 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400' : 'bg-emerald-600 text-white'}`}>
-          {problem ? index + 1 : <Check size={14} aria-label="Ready" />}
+          {index + 1}
         </span>
         <span className="min-w-0 flex-1">
-          <span className={`block text-sm truncate ${q.text.trim() ? 'font-semibold text-slate-800 dark:text-slate-100' : 'text-slate-400'}`}>
-            {index + 1}. {q.text.trim() || 'Not written yet'}
+          <span className={`block text-sm break-words ${q.text.trim() ? 'font-semibold text-slate-800 dark:text-slate-100' : 'text-slate-400'}`}>
+            {q.text.trim() || 'Not written yet'}
           </span>
-          <span className={`block text-xs truncate ${problem ? 'text-amber-700 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'}`}>
-            {problem || `Answer: ${q.options[q.answer]}`}
-          </span>
+          {!open && q.options.some((o) => o.trim()) && <ExamOptionList q={q} />}
+          {problem && <span className="block mt-1 text-xs text-amber-700 dark:text-amber-400">{problem}</span>}
         </span>
-        <ChevronDown size={16} className={`flex-shrink-0 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden />
+        <span className="flex-shrink-0 inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-700 dark:text-indigo-300">
+          {open ? 'Close' : <><Pencil size={14} aria-hidden /> Edit</>}
+        </span>
       </button>
       {open && (
         <div className="px-4 pb-4 space-y-3">
@@ -71,17 +73,20 @@ function QuestionRow({ q, index, open, onToggle, onChange }) {
 }
 
 /**
- * Application Questions → Baptism Exam: the three question sets for the Baptism
+ * Application Questions → Baptism Confirmation Exam: the three question sets for the Baptism
  * Confirmation (Exam), 20 MCQs each for 1 mark. Unfinished sets can be saved; only
  * complete sets are given out, one per applicant, picked by the app when the exam link
  * is sent. Links already sent keep the questions they were sent with.
  */
-export default function BaptismExamSetsPanel() {
+export default function BaptismExamSetsPanel({ onDirtyChange }) {
   const { userProfile } = useAuth()
   const [saved, setSaved] = useState(null)
   const [drafts, setDrafts] = useState(null)
   const [tab, setTab] = useState(EXAM_SET_KEYS[0])
   const [openId, setOpenId] = useState('')
+  const [pasting, setPasting] = useState(false)
+  const [pasteText, setPasteText] = useState({}) // per set, so switching sets keeps it
+  const [pasteAnswers, setPasteAnswers] = useState({})
   const [saving, setSaving] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [toast, showToast] = useFloatingToast()
@@ -102,6 +107,8 @@ export default function BaptismExamSetsPanel() {
     : 'Could not load the question sets. Please check your connection.')), [])
 
   const dirtyKeys = useMemo(() => (drafts && saved ? EXAM_SET_KEYS.filter((k) => !same(drafts[k], saved[k])) : []), [drafts, saved])
+
+  useEffect(() => { onDirtyChange?.(dirtyKeys) }, [dirtyKeys, onDirtyChange])
 
   if (loadError) return <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">{loadError}</p>
   if (!drafts || !saved) return <p className="text-sm text-slate-400 py-10 text-center">Loading…</p>
@@ -130,7 +137,7 @@ export default function BaptismExamSetsPanel() {
   return (
     <div className="max-w-3xl mx-auto w-full space-y-4 pb-28">
       <div className="space-y-1">
-        <h2 className="text-base font-bold text-slate-900 dark:text-slate-50">Baptism Confirmation (Exam)</h2>
+        <h2 className="text-lg font-bold text-slate-900 dark:text-slate-50">Baptism Confirmation Exam</h2>
         <p className="text-sm text-slate-600 dark:text-slate-300">
           Each set has {EXAM_QUESTIONS_PER_SET} questions for {EXAM_QUESTIONS_PER_SET} marks; {examPassCount(EXAM_QUESTIONS_PER_SET)} marks ({BAPTISM_EXAM_PASS_PERCENT}%) is a pass.
           The app gives each applicant one complete set when their exam link is sent. Links already sent keep their questions.
@@ -167,7 +174,25 @@ export default function BaptismExamSetsPanel() {
         })}
       </div>
 
-      <ol className="space-y-2">
+      {pasting ? (
+        <BulkPasteQuestions key={tab} label={examSetLabel(tab)} questions={set.questions}
+          text={pasteText[tab] || ''} onText={(t) => setPasteText((p) => ({ ...p, [tab]: t }))}
+          answers={pasteAnswers[tab] || ''} onAnswers={(t) => setPasteAnswers((p) => ({ ...p, [tab]: t }))}
+          onClose={() => setPasting(false)}
+          onApply={(questions, message) => {
+            setDrafts((d) => ({ ...d, [tab]: { questions } }))
+            setPasteText((p) => ({ ...p, [tab]: '' })); setPasteAnswers((p) => ({ ...p, [tab]: '' }))
+            setPasting(false); setOpenId('')
+            showToast(message)
+          }} />
+      ) : (
+        <button type="button" onClick={() => setPasting(true)}
+          className="inline-flex items-center gap-2 min-h-[40px] px-4 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-bold text-indigo-700 dark:text-indigo-300 hover:bg-slate-50 dark:hover:bg-slate-800">
+          <ClipboardPaste size={16} aria-hidden /> Paste Questions (Bulk)
+        </button>
+      )}
+
+      <ol className="space-y-2" hidden={pasting}>
         {set.questions.map((q, i) => (
           <QuestionRow key={`${tab}-${q.id}`} q={q} index={i} open={openId === q.id}
             onToggle={() => setOpenId((v) => (v === q.id ? '' : q.id))} onChange={changeQuestion} />
