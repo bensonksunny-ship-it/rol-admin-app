@@ -7,6 +7,7 @@ import SplashScreen from './SplashScreen'
 function describeProfileError(code) {
   if (code === 'unavailable') return 'Could not reach the server — check this device\'s internet connection.'
   if (code === 'permission-denied') return 'The server refused to load this profile.'
+  if (code === 'device-cache') return 'Your account is set up, but this device could not load it. Tap “Clear this device’s saved data” below.'
   return `Profile could not be loaded (${code}).`
 }
 
@@ -17,6 +18,33 @@ const LINK_STATUS_TEXT = {
   'owned-by-other-login': 'The profile with this email belongs to another login — an administrator needs to fix it.',
   'needs-admin': 'This profile has full access, so an administrator must link it.',
   'no-email': 'This login has no email address.',
+  'several-cells': 'You are listed as leader of more than one cell — an administrator needs to confirm which.',
+}
+
+// Fixes a device whose saved app data is stale (the same login works elsewhere):
+// drops the Firestore offline cache, the service worker and its cached app files,
+// then reloads. The sign-in itself (firebaseLocalStorageDb) is kept.
+async function clearDeviceData() {
+  try {
+    if (indexedDB.databases) {
+      const dbs = await indexedDB.databases()
+      await Promise.all(dbs.filter((d) => d.name && d.name.startsWith('firestore/')).map((d) => new Promise((res) => {
+        const req = indexedDB.deleteDatabase(d.name)
+        req.onsuccess = req.onerror = req.onblocked = () => res()
+      })))
+    }
+    if (navigator.serviceWorker) {
+      const regs = await navigator.serviceWorker.getRegistrations()
+      await Promise.all(regs.map((r) => r.unregister()))
+    }
+    if (window.caches) {
+      const keys = await caches.keys()
+      await Promise.all(keys.map((k) => caches.delete(k)))
+    }
+  } catch (e) {
+    console.warn('Clearing device data failed:', e)
+  }
+  window.location.reload()
 }
 
 export default function ProtectedRoute({ children, permission }) {
@@ -75,6 +103,10 @@ export default function ProtectedRoute({ children, permission }) {
               Sign out
             </button>
           </div>
+          <button type="button" onClick={clearDeviceData}
+            className="mt-3 text-xs font-medium text-indigo-600 hover:underline">
+            Works on another device? Clear this device’s saved data
+          </button>
         </div>
       </div>
     )

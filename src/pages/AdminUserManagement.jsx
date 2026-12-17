@@ -442,9 +442,16 @@ export default function AdminUserManagement() {
 
   // "Assign role" — the Add User form, prefilled, creating the profile for this
   // existing login instead of a new one.
-  const openAssignForPending = (p) => {
+  // `cell` (from pending_logins.cellMatches): prefill the Cell Leader position for it.
+  const openAssignForPending = (p, cell = null) => {
     openAdd()
-    setForm((f) => ({ ...f, name: p.displayName || '', email: p.email || '', linkUid: p.id }))
+    setForm((f) => ({
+      ...f,
+      name: (cell && cell.leader) || p.displayName || '',
+      email: p.email || '',
+      linkUid: p.id,
+      ...(cell ? { positions: [{ department: 'Cell', position: 'Cell Leader' }], cellId: cell.id, cellGroup: cell.cellName || '' } : {}),
+    }))
   }
 
   const closeModal = () => {
@@ -492,6 +499,7 @@ export default function AdminUserManagement() {
                 'owned-by-other-login': 'Profile with this email belongs to another login',
                 'needs-admin': 'Full-access profile — needs your confirmation',
                 'no-email': 'Login has no email address',
+                'several-cells': 'Appointed leader of more than one cell — pick one',
               }[p.status] || 'Awaiting a profile'
               return (
                 <div key={p.id} className="bg-white rounded-lg border border-amber-100 p-3 space-y-2">
@@ -510,6 +518,13 @@ export default function AdminUserManagement() {
                         }}
                         className="px-2.5 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 disabled:opacity-50">
                         Link to {c.name || c.email}{c.role ? ` · ${c.role}` : ''}
+                      </button>
+                    ))}
+                    {(p.cellMatches || []).map((cell) => (
+                      <button key={cell.id} type="button" disabled={busy}
+                        onClick={() => openAssignForPending(p, cell)}
+                        className="px-2.5 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 disabled:opacity-50">
+                        Cell Leader of {cell.cellName || 'this cell'}
                       </button>
                     ))}
                     <button type="button" disabled={busy} onClick={() => openAssignForPending(p)}

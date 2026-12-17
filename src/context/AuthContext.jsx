@@ -4,7 +4,7 @@ import {
   signInWithEmailAndPassword,
   signOut as firebaseSignOut,
 } from 'firebase/auth'
-import { doc, getDoc, onSnapshot, updateDoc } from 'firebase/firestore'
+import { doc, getDoc, getDocFromServer, onSnapshot, updateDoc } from 'firebase/firestore'
 import { auth, db, functions, httpsCallable } from '../lib/firebase'
 import { ROLES, ROLE_PERMISSIONS, deriveRoleFromPositions, deriveDepartmentsFromPositions } from '../constants/roles'
 import { getDepartmentBySlug } from '../constants/departments'
@@ -92,6 +92,13 @@ export function AuthProvider({ children }) {
         try {
           const snap = await getDoc(profileRef)
           data = snap.exists() ? { id: snap.id, ...snap.data() } : null
+          // "Missing" may only be this device's saved copy (stale offline cache, or a
+          // read that fell back to it on a flaky connection) while other devices on the
+          // same login work — ask the server itself before saying "not set up".
+          if (!data) {
+            const fresh = await getDocFromServer(profileRef)
+            data = fresh.exists() ? { id: fresh.id, ...fresh.data() } : null
+          }
           setProfileError(null)
         } catch (e) {
           console.warn('Failed to load user profile:', e)
@@ -105,9 +112,16 @@ export function AuthProvider({ children }) {
             const status = res?.data?.status || 'unknown'
             setProfileLinkStatus(status)
             if (status === 'linked' || status === 'exists') {
-              const snap = await getDoc(profileRef)
-              data = snap.exists() ? { id: snap.id, ...snap.data() } : null
+              try {
+                const snap = await getDocFromServer(profileRef)
+                data = snap.exists() ? { id: snap.id, ...snap.data() } : null
+              } catch (e) {
+                console.warn('Profile re-read failed:', e)
+              }
               if (data) setProfileError(null)
+              // The server has the profile but this device can't load it: a device
+              // problem, not a missing account — say so (ProtectedRoute).
+              else setProfileError('device-cache')
             }
           } catch (e) {
             console.warn('linkProfileByEmail failed:', e)

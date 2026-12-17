@@ -1243,7 +1243,87 @@ async function findProfileCandidates(db, uid, email) {
     const full = await Promise.all(ids.map((id) => db.collection('users').doc(id).get()))
     byEmail = live(full.filter((d) => d.exists))
   }
+  // A retired duplicate (status 'inactive', left by an old merge or a re-created
+  // profile) must not make a single working profile "ambiguous".
+  if (byEmail.length > 1) {
+    const active = byEmail.filter((d) => d.data().status !== 'inactive')
+    if (active.length) byEmail = active
+  }
   return { via: 'email', candidates: byEmail }
+}
+
+// Docs in `col` whose email field normalises to `email`: exact query first, a
+// projected scan only when that misses (emails typed with capitals or spaces).
+async function docsByEmail(db, col, email, fields) {
+  const exact = await db.collection(col).where('email', '==', email).get()
+  if (!exact.empty) return exact.docs
+  const all = await db.collection(col).select('email', ...fields).get()
+  return all.docs.filter((d) => normEmail(d.data().email) === email)
+}
+
+// A cell leader appointed in Cell → Cell Groups (cell_groups.leaderPersonId = their
+// People id, or visitor id) whose person record carries this email, but who was never
+// given a users profile. Returns { cells, name, personId }: active cells they lead.
+async function findCellLeaderAppointment(db, email) {
+  const [people, visitors, pcs] = await Promise.all([
+    docsByEmail(db, 'people', email, ['name', 'visitorId']),
+    docsByEmail(db, 'delight_visitors', email, ['name']),
+    docsByEmail(db, 'caring_pcs', email, ['name', 'visitorId', 'personId', 'status']),
+  ])
+  const ids = new Set()
+  let name = ''
+  let personId = ''
+  people.forEach((d) => { ids.add(d.id); if (d.data().visitorId) ids.add(d.data().visitorId); name = name || d.data().name || ''; personId = personId || d.id })
+  visitors.forEach((d) => { ids.add(d.id); name = name || d.data().name || '' })
+  pcs.filter((d) => d.data().status !== 'inactive').forEach((d) => {
+    const x = d.data()
+    if (x.visitorId) ids.add(x.visitorId)
+    if (x.personId) { ids.add(x.personId); personId = personId || x.personId }
+    name = name || x.name || ''
+  })
+  const list = [...ids].filter(Boolean)
+  if (!list.length) return { cells: [], name, personId }
+  const snaps = []
+  for (let i = 0; i < list.length; i += 30) {
+    snaps.push(db.collection('cell_groups').where('leaderPersonId', 'in', list.slice(i, i + 30)).get())
+  }
+  const cells = (await Promise.all(snaps)).flatMap((s) => s.docs)
+    .filter((d) => d.data().status !== 'inactive')
+    .map((d) => ({ id: d.id, cellName: d.data().cellName || '', leader: d.data().leader || '' }))
+  return { cells: [...new Map(cells.map((c) => [c.id, c])).values()], name, personId }
+}
+
+// Gives a login with no profile the Cell Leader profile its cell appointment implies —
+// the same shape adminCreateUser writes for a Cell Leader position.
+async function provisionCellLeader(db, { uid, email, displayName, appointment }) {
+  const cell = appointment.cells[0]
+  const name = cell.leader || appointment.name || displayName || ''
+  const now = admin.firestore.FieldValue.serverTimestamp()
+  const batch = db.batch()
+  batch.set(db.collection('users').doc(uid), {
+    uid,
+    linkedUid: uid,
+    name,
+    displayName: displayName || name,
+    email,
+    phone: '',
+    membershipNumber: '',
+    personId: appointment.personId || '',
+    role: 'Coordinator',
+    globalRole: null,
+    department: 'Cell',
+    departments: ['Cell'],
+    positions: [{ department: 'Cell', position: 'Cell Leader' }],
+    cellGroup: cell.cellName,
+    cellId: cell.id,
+    status: 'active',
+    createdAt: now,
+    createdBy: 'auto:cell-leader-appointment',
+    linkedAt: now,
+  })
+  batch.set(db.collection('user_link_log').doc(), { uid, email, from: `cell_groups/${cell.id}`, at: now, by: 'self' })
+  batch.delete(db.collection('pending_logins').doc(uid))
+  await batch.commit()
 }
 
 // Copies profile doc `old` to users/{uid}, retires the old doc, clears the pending entry.
@@ -1280,13 +1360,14 @@ exports.linkProfileByEmail = onCall(async (request) => {
 
   // Anything short of a link lands in pending_logins, so User Management can show
   // the Founder who is waiting and offer a one-click link / role assignment.
-  const pending = async (status, candidates = []) => {
+  const pending = async (status, candidates = [], extra = {}) => {
     await db.collection('pending_logins').doc(uid).set({
       uid,
       email,
-      displayName,
+      displayName: displayName || extra.personName || '',
       status,
       candidateIds: candidates.map((d) => d.id),
+      cellMatches: extra.cellMatches || [],
       lastSeenAt: admin.firestore.FieldValue.serverTimestamp(),
     }, { merge: true })
     return { status, ...(candidates.length > 1 ? { count: candidates.length } : {}) }
@@ -1294,7 +1375,20 @@ exports.linkProfileByEmail = onCall(async (request) => {
 
   const { via, candidates } = await findProfileCandidates(db, uid, email)
   if (!email && via === 'email') return pending('no-email')
-  if (!candidates.length) return pending('not-found')
+  if (!candidates.length) {
+    // No profile at all: an appointed cell leader still gets in, as Cell Leader of
+    // the one cell they lead. Two or more cells → the Founder picks.
+    const appointment = await findCellLeaderAppointment(db, email)
+    if (appointment.cells.length === 1) {
+      await provisionCellLeader(db, { uid, email, displayName, appointment })
+      console.log(`linkProfileByEmail: ${email} -> users/${uid} as Cell Leader of cell_groups/${appointment.cells[0].id}`)
+      return { status: 'linked', from: `cell_groups/${appointment.cells[0].id}` }
+    }
+    if (appointment.cells.length > 1) {
+      return pending('several-cells', [], { cellMatches: appointment.cells, personName: appointment.name })
+    }
+    return pending('not-found', [], { personName: appointment.name })
+  }
   if (candidates.length > 1) return pending('ambiguous', candidates)
 
   const old = candidates[0]

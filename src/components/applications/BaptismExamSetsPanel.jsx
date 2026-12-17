@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { ClipboardPaste, Pencil, Plus, Save, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ClipboardPaste, Pencil, PlayCircle, Plus, Save, X } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { subscribeBaptismExamBank, saveBaptismExamSets } from '../../services/firestore'
 import {
@@ -8,6 +8,7 @@ import {
 } from '../../constants/baptismExam'
 import FloatingToast from '../FloatingToast'
 import BulkPasteQuestions, { ExamOptionList } from './BulkPasteQuestions'
+import BaptismExamPreview from './BaptismExamPreview'
 import useFloatingToast from '../../hooks/useFloatingToast'
 
 const clone = (v) => JSON.parse(JSON.stringify(v))
@@ -88,6 +89,8 @@ export default function BaptismExamSetsPanel({ onDirtyChange }) {
   const [pasteText, setPasteText] = useState({}) // per set, so switching sets keeps it
   const [pasteAnswers, setPasteAnswers] = useState({})
   const [saving, setSaving] = useState(false)
+  const [previewing, setPreviewing] = useState(false)
+  const closePreview = useCallback(() => setPreviewing(false), [])
   const [loadError, setLoadError] = useState('')
   const [toast, showToast] = useFloatingToast()
   const draftsRef = useRef(null)
@@ -186,10 +189,20 @@ export default function BaptismExamSetsPanel({ onDirtyChange }) {
             showToast(message)
           }} />
       ) : (
-        <button type="button" onClick={() => setPasting(true)}
-          className="inline-flex items-center gap-2 min-h-[40px] px-4 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-bold text-indigo-700 dark:text-indigo-300 hover:bg-slate-50 dark:hover:bg-slate-800">
-          <ClipboardPaste size={16} aria-hidden /> Paste Questions (Bulk)
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setPasting(true)}
+            className="inline-flex items-center gap-2 min-h-[40px] px-4 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-bold text-indigo-700 dark:text-indigo-300 hover:bg-slate-50 dark:hover:bg-slate-800">
+            <ClipboardPaste size={16} aria-hidden /> Paste Questions (Bulk)
+          </button>
+          <button type="button" onClick={() => setPreviewing(true)}
+            className="inline-flex items-center gap-2 min-h-[40px] px-4 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-bold text-emerald-700 dark:text-emerald-300 hover:bg-slate-50 dark:hover:bg-slate-800">
+            <PlayCircle size={16} aria-hidden /> Preview / Demo Exam
+          </button>
+        </div>
+      )}
+      {previewing && (
+        <BaptismExamPreview setKey={tab} set={saved[tab]} displayName={userProfile?.displayName || ''}
+          unsavedChanges={dirtyKeys.includes(tab)} onClose={closePreview} />
       )}
 
       <ol className="space-y-2" hidden={pasting}>
