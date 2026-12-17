@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ClipboardPaste, Pencil, PlayCircle, Plus, Save, X } from 'lucide-react'
+import { ClipboardPaste, ListChecks, Pencil, PlayCircle, Plus, Save, X } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { subscribeBaptismExamBank, saveBaptismExamSets } from '../../services/firestore'
 import {
@@ -8,6 +8,7 @@ import {
 } from '../../constants/baptismExam'
 import FloatingToast from '../FloatingToast'
 import BulkPasteQuestions, { ExamOptionList } from './BulkPasteQuestions'
+import BulkPasteAnswers from './BulkPasteAnswers'
 import BaptismExamPreview from './BaptismExamPreview'
 import useFloatingToast from '../../hooks/useFloatingToast'
 
@@ -85,9 +86,10 @@ export default function BaptismExamSetsPanel({ onDirtyChange }) {
   const [drafts, setDrafts] = useState(null)
   const [tab, setTab] = useState(EXAM_SET_KEYS[0])
   const [openId, setOpenId] = useState('')
-  const [pasting, setPasting] = useState(false)
+  const [pasting, setPasting] = useState('') // '' | 'questions' | 'answers'
   const [pasteText, setPasteText] = useState({}) // per set, so switching sets keeps it
   const [pasteAnswers, setPasteAnswers] = useState({})
+  const [pasteKey, setPasteKey] = useState({}) // Paste Answers (Bulk) text, per set
   const [saving, setSaving] = useState(false)
   const [previewing, setPreviewing] = useState(false)
   const closePreview = useCallback(() => setPreviewing(false), [])
@@ -177,22 +179,36 @@ export default function BaptismExamSetsPanel({ onDirtyChange }) {
         })}
       </div>
 
-      {pasting ? (
+      {pasting === 'answers' ? (
+        <BulkPasteAnswers key={tab} label={examSetLabel(tab)} questions={set.questions}
+          text={pasteKey[tab] || ''} onText={(t) => setPasteKey((p) => ({ ...p, [tab]: t }))}
+          onClose={() => setPasting('')}
+          onApply={(questions, message) => {
+            setDrafts((d) => ({ ...d, [tab]: { questions } }))
+            setPasteKey((p) => ({ ...p, [tab]: '' }))
+            setPasting(''); setOpenId('')
+            showToast(message)
+          }} />
+      ) : pasting ? (
         <BulkPasteQuestions key={tab} label={examSetLabel(tab)} questions={set.questions}
           text={pasteText[tab] || ''} onText={(t) => setPasteText((p) => ({ ...p, [tab]: t }))}
           answers={pasteAnswers[tab] || ''} onAnswers={(t) => setPasteAnswers((p) => ({ ...p, [tab]: t }))}
-          onClose={() => setPasting(false)}
+          onClose={() => setPasting('')}
           onApply={(questions, message) => {
             setDrafts((d) => ({ ...d, [tab]: { questions } }))
             setPasteText((p) => ({ ...p, [tab]: '' })); setPasteAnswers((p) => ({ ...p, [tab]: '' }))
-            setPasting(false); setOpenId('')
+            setPasting(''); setOpenId('')
             showToast(message)
           }} />
       ) : (
         <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => setPasting(true)}
+          <button type="button" onClick={() => setPasting('questions')}
             className="inline-flex items-center gap-2 min-h-[40px] px-4 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-bold text-indigo-700 dark:text-indigo-300 hover:bg-slate-50 dark:hover:bg-slate-800">
             <ClipboardPaste size={16} aria-hidden /> Paste Questions (Bulk)
+          </button>
+          <button type="button" onClick={() => setPasting('answers')}
+            className="inline-flex items-center gap-2 min-h-[40px] px-4 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-bold text-indigo-700 dark:text-indigo-300 hover:bg-slate-50 dark:hover:bg-slate-800">
+            <ListChecks size={16} aria-hidden /> Paste Answers (Bulk)
           </button>
           <button type="button" onClick={() => setPreviewing(true)}
             className="inline-flex items-center gap-2 min-h-[40px] px-4 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-bold text-emerald-700 dark:text-emerald-300 hover:bg-slate-50 dark:hover:bg-slate-800">
@@ -205,7 +221,7 @@ export default function BaptismExamSetsPanel({ onDirtyChange }) {
           unsavedChanges={dirtyKeys.includes(tab)} onClose={closePreview} />
       )}
 
-      <ol className="space-y-2" hidden={pasting}>
+      <ol className="space-y-2" hidden={!!pasting}>
         {set.questions.map((q, i) => (
           <QuestionRow key={`${tab}-${q.id}`} q={q} index={i} open={openId === q.id}
             onToggle={() => setOpenId((v) => (v === q.id ? '' : q.id))} onChange={changeQuestion} />

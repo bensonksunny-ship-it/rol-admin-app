@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { CheckCircle2, Eye, RotateCcw, X, XCircle } from 'lucide-react'
-import { Shell, Message, ExamQuestionForm, SubmittedText } from '../../pages/BaptismExam'
+import { BadgeCheck, CheckCircle2, Eye, RotateCcw, X, XCircle } from 'lucide-react'
+import { Shell, Message, ExamQuestionForm, SubmittedText, ResultMessage } from '../../pages/BaptismExam'
 import {
   EXAM_QUESTIONS_PER_SET, BAPTISM_EXAM_PASS_PERCENT, examSetLabel, examQuestionProblem, gradeExam,
 } from '../../constants/baptismExam'
@@ -10,7 +10,8 @@ const LETTERS = 'ABCDE'
 /**
  * Application Questions → Baptism Confirmation Exam → Preview / Demo Exam: the applicant's
  * own exam screens (BaptismExam.jsx pieces) run on one SAVED set, so staff can take the
- * exam, submit, and check the marks. Everything stays in this browser: no application,
+ * exam, submit, see the marks, approve & release as Caring would, and see the applicant's
+ * result screen. Everything stays in this browser: no application,
  * attempt or answer key is written. A partly filled set previews its ready questions.
  */
 export default function BaptismExamPreview({ setKey, set, displayName, unsavedChanges, onClose }) {
@@ -20,6 +21,7 @@ export default function BaptismExamPreview({ setKey, set, displayName, unsavedCh
   const [answers, setAnswers] = useState({})
   const [submitted, setSubmitted] = useState(false)
   const [showMarks, setShowMarks] = useState(false)
+  const [released, setReleased] = useState(false)
   const scrollRef = useRef(null)
   const toTop = () => scrollRef.current?.scrollTo({ top: 0 })
 
@@ -34,7 +36,7 @@ export default function BaptismExamPreview({ setKey, set, displayName, unsavedCh
   const key = Object.fromEntries(questions.map((q) => [q.id, q.answer]))
   const result = gradeExam(answers, key)
   const percent = result.total ? Math.round((result.score / result.total) * 100) : 0
-  const restart = () => { setAnswers({}); setSubmitted(false); setShowMarks(false); toTop() }
+  const restart = () => { setAnswers({}); setSubmitted(false); setShowMarks(false); setReleased(false); toTop() }
   const name = displayName || 'Demo Candidate'
   // What the applicant's link holds: questions and options, never the answers.
   const candidateQuestions = questions.map((q) => ({ id: q.id, text: q.text, options: q.options }))
@@ -72,14 +74,43 @@ export default function BaptismExamPreview({ setKey, set, displayName, unsavedCh
           </Shell>
         ) : (
           <Shell name={name}>
-            <Message title="Your exam has been submitted"><SubmittedText name={name} /></Message>
+            {released
+              ? <ResultMessage name={name} passed={result.passed} score={result.score} total={result.total} passCount={result.passCount} />
+              : <Message title="Your exam has been submitted"><SubmittedText name={name} /></Message>}
             <div className="px-5 pb-6 space-y-4">
-              <div className="rounded-xl border border-dashed border-amber-400 bg-amber-50 px-4 py-3 text-center">
-                <p className="text-xs text-amber-900 mb-2">Staff preview only. Applicants never see this button.</p>
-                <button type="button" onClick={() => setShowMarks((v) => !v)} aria-expanded={showMarks}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-indigo-600 text-white text-sm font-bold hover:bg-indigo-700">
-                  <Eye size={15} aria-hidden /> {showMarks ? 'Hide Auto-Calculated Marks' : 'View Auto-Calculated Marks'}
-                </button>
+              <div className="rounded-xl border border-dashed border-amber-400 bg-amber-50 px-4 py-4 space-y-3">
+                <p className="text-xs font-bold text-amber-900 text-center">
+                  {released
+                    ? 'Demo: this is what the applicant sees after Caring releases the result. Nothing was saved.'
+                    : 'Demo: Caring Department review. Applicants never see this part.'}
+                </p>
+                {!released && (
+                  <div className="rounded-lg bg-white border border-amber-200 px-4 py-3 text-center">
+                    <p className="text-xs text-slate-500">{name} · {examSetLabel(setKey)} · auto-calculated</p>
+                    <p className="text-3xl font-black tabular-nums text-slate-800 mt-1">{result.score} / {result.total}</p>
+                    <p className={`text-sm font-bold mt-1 ${result.passed ? 'text-emerald-700' : 'text-red-700'}`}>
+                      {percent}% · {result.passed ? 'Pass' : 'Not passed'} (pass mark {result.passCount})
+                    </p>
+                  </div>
+                )}
+                <div className="flex flex-wrap justify-center gap-2">
+                  {!released && (
+                    <button type="button" onClick={() => { setReleased(true); toTop() }}
+                      className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-emerald-600 text-white text-sm font-bold hover:bg-emerald-700">
+                      <BadgeCheck size={15} aria-hidden /> Approve &amp; Release Result
+                    </button>
+                  )}
+                  <button type="button" onClick={() => setShowMarks((v) => !v)} aria-expanded={showMarks}
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl border border-slate-300 bg-white text-sm font-bold text-indigo-700 hover:bg-slate-50">
+                    <Eye size={15} aria-hidden /> {showMarks ? 'Hide Answers' : 'View Answers'}
+                  </button>
+                  {released && (
+                    <button type="button" onClick={restart}
+                      className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-700 hover:bg-slate-50">
+                      <RotateCcw size={15} aria-hidden /> Take It Again
+                    </button>
+                  )}
+                </div>
               </div>
 
               {showMarks && (

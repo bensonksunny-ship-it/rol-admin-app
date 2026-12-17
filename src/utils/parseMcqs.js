@@ -229,3 +229,29 @@ export function parseMcqs(input, answerText = '') {
   const given = inOrder.length || Object.keys(byNumber).length
   return { questions, skipped: skipped.map(unbold).filter(Boolean), answers: { given, unused: given - used.size } }
 }
+
+/**
+ * Paste Answers (Bulk): match an answer key to a set's EXISTING questions.
+ * → { rows: [{ index, given, answer, note }], given, unused }. One row per question
+ * the key names; `answer` is the option index, or null with a `note` when it can't be read.
+ * Numbered keys go by question number; un-numbered ones by order (question 1 first).
+ */
+export function readAnswerKey(questions, text) {
+  const { byNumber, inOrder } = parseAnswerKey(text)
+  const rows = []
+  let unused = 0
+  const entries = inOrder.length
+    ? inOrder.map((raw, i) => [i + 1, raw])
+    : Object.entries(byNumber).map(([n, raw]) => [Number(n), raw]).sort((a, b) => a[0] - b[0])
+  for (const [no, raw] of entries) {
+    const q = questions[no - 1]
+    if (!q) { unused += 1; continue }
+    const options = q.options.map((o) => ({ text: o, letter: '' }))
+    const filled = q.options.filter((o) => o.trim()).length
+    const a = readAnswer(String(raw), options)
+    if (a.note) rows.push({ index: no - 1, given: String(raw).trim(), answer: null, note: a.note.replace(/^“Answer: /, '“') })
+    else if (!q.options[a.index]?.trim()) rows.push({ index: no - 1, given: String(raw).trim(), answer: null, note: filled ? `Option ${String.fromCharCode(65 + a.index)} is empty` : 'This question has no options yet' })
+    else rows.push({ index: no - 1, given: String(raw).trim(), answer: a.index, note: '' })
+  }
+  return { rows, given: entries.length, unused }
+}

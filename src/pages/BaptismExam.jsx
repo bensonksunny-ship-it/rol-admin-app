@@ -34,6 +34,22 @@ export const SubmittedText = ({ name }) => (
   <>Thank you{name ? `, ${name}` : ''}. Your results will be known soon. Once the church has reviewed your exam, open this same link to see your result.</>
 )
 
+/** The released result as the applicant sees it; shared with the staff preview. `score` null = a manual pass. */
+export function ResultMessage({ name, passed, score, total, passCount }) {
+  const shown = Number.isFinite(score)
+    ? <p className={`text-4xl font-black tabular-nums ${passed ? 'text-emerald-700' : 'text-slate-800'}`}>{score} / {total}</p>
+    : null
+  return passed ? (
+    <Message title="You passed!" score={shown}>
+      Congratulations{name ? `, ${name}` : ''}. The church office will contact you about your baptism.
+    </Message>
+  ) : (
+    <Message title="Your result" score={shown}>
+      The pass mark is {passCount}, so you haven&apos;t passed this time. The church office will talk to you about taking the exam again.
+    </Message>
+  )
+}
+
 /**
  * Public — Baptism Application Stage 5: the applicant's exam, opened from the link
  * Caring shares (/baptism-exam?token=<application token>). Shows the question set
@@ -59,10 +75,7 @@ export default function BaptismExam() {
   if (exam?.passed) {
     return (
       <Shell name={name}>
-        <Message title="You passed!" score={Number.isFinite(exam.best.score) && !exam.manual
-          ? <p className="text-4xl font-black tabular-nums text-emerald-700">{exam.best.score} / {exam.best.total}</p> : null}>
-          Congratulations{name ? `, ${name}` : ''}. The church office will contact you about your baptism.
-        </Message>
+        <ResultMessage name={name} passed score={exam.manual ? null : exam.best.score} total={exam.best.total} />
       </Shell>
     )
   }
@@ -84,9 +97,7 @@ export default function BaptismExam() {
     const r = app.exam.result || {}
     return (
       <Shell name={name}>
-        <Message title="Your result" score={<p className="text-4xl font-black tabular-nums text-slate-800">{r.score} / {r.total}</p>}>
-          The pass mark is {r.passCount}, so you haven&apos;t passed this time. The church office will talk to you about taking the exam again.
-        </Message>
+        <ResultMessage name={name} passed={false} score={r.score} total={r.total} passCount={r.passCount} />
       </Shell>
     )
   }
