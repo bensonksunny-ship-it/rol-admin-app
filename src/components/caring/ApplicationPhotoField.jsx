@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Camera, Upload, RotateCcw } from 'lucide-react'
+import { Camera, Upload, RotateCcw, SwitchCamera } from 'lucide-react'
 
 // Same size / quality as the public application form stores (BaptismApply).
 const MAX_SIDE = 480
@@ -34,28 +34,38 @@ function fileToDataUrl(file) {
   })
 }
 
-/** Live camera (front camera on phones) with Capture / Cancel. */
+/**
+ * Live camera with Capture / Cancel. Opens the back camera (staff photograph the
+ * candidate); Switch Camera flips to the front one and back. A device with a single
+ * camera just uses that one.
+ */
 function CameraCapture({ onCapture, onCancel, onUnavailable }) {
   const videoRef = useRef(null)
+  const [facing, setFacing] = useState('environment') // 'environment' = back, 'user' = front
+  const [canSwitch, setCanSwitch] = useState(false)
   const [ready, setReady] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
     let stream = null
     let live = true
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false })
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false })
       .then((s) => {
         if (!live) { s.getTracks().forEach((t) => t.stop()); return }
         stream = s
         const v = videoRef.current
         if (v) { v.srcObject = s; v.play().catch(() => {}) }
+        // Camera names / count are only listed once access is granted.
+        navigator.mediaDevices.enumerateDevices?.()
+          .then((list) => { if (live) setCanSwitch(list.filter((d) => d.kind === 'videoinput').length > 1) })
+          .catch(() => {})
       })
       .catch((e) => {
         console.warn('Camera', e)
         if (live) setError(e?.name === 'NotAllowedError' ? 'Camera access was blocked. Allow the camera for this site, or use Upload Photo.' : 'No camera is available. Use Upload Photo instead.')
       })
     return () => { live = false; if (stream) stream.getTracks().forEach((t) => t.stop()) }
-  }, [])
+  }, [facing])
 
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); onCancel() } }
@@ -74,8 +84,8 @@ function CameraCapture({ onCapture, onCancel, onUnavailable }) {
       <div role="dialog" aria-modal="true" aria-label="Retake photo" className="w-full max-w-md rounded-2xl bg-white overflow-hidden shadow-2xl">
         <div className="bg-[#1e3a5f] px-4 py-2.5 text-sm font-bold text-white">Retake Photo</div>
         <div className="relative bg-black aspect-[5/6]">
-          {/* Mirrored like a mirror while framing; the captured photo is not mirrored. */}
-          <video ref={videoRef} playsInline muted onLoadedMetadata={() => setReady(true)} className="absolute inset-0 w-full h-full object-cover -scale-x-100" />
+          {/* Front camera: mirrored like a mirror while framing. The captured photo is never mirrored. */}
+          <video ref={videoRef} playsInline muted onLoadedMetadata={() => setReady(true)} className={`absolute inset-0 w-full h-full object-cover ${facing === 'user' ? '-scale-x-100' : ''}`} />
           {!ready && !error && <p className="absolute inset-0 flex items-center justify-center text-sm text-white/80">Starting the camera…</p>}
           {error && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
@@ -84,7 +94,13 @@ function CameraCapture({ onCapture, onCancel, onUnavailable }) {
             </div>
           )}
         </div>
-        <div className="flex justify-end gap-2 px-4 py-3">
+        <div className="flex flex-wrap justify-end gap-2 px-4 py-3">
+          {canSwitch && !error && (
+            <button type="button" onClick={() => { setReady(false); setError(''); setFacing((f) => (f === 'user' ? 'environment' : 'user')) }}
+              className="mr-auto min-h-[40px] px-3 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5">
+              <SwitchCamera className="w-4 h-4" />{facing === 'user' ? 'Back Camera' : 'Front Camera'}
+            </button>
+          )}
           <button type="button" onClick={onCancel} className="min-h-[40px] px-4 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
           <button type="button" disabled={!ready || !!error} onClick={capture}
             className="min-h-[40px] px-4 rounded-xl bg-[#1e3a5f] text-sm font-bold text-white hover:bg-[#16304f] disabled:opacity-50 inline-flex items-center gap-1.5">
@@ -147,7 +163,7 @@ export default function ApplicationPhotoField({ value, original, onChange, name,
         </div>
         {value !== original && <p className="text-[11px] font-semibold text-amber-700">New photo — saved with Save Changes.</p>}
         {error && <p role="alert" className="text-[11px] font-semibold text-red-600">{error}</p>}
-        <input ref={fileRef} type="file" accept="image/jpeg,image/png" capture={hasCamera ? undefined : 'user'} onChange={pick} className="hidden" />
+        <input ref={fileRef} type="file" accept="image/jpeg,image/png" capture={hasCamera ? undefined : 'environment'} onChange={pick} className="hidden" />
       </div>
       {camera && (
         <CameraCapture
