@@ -43,6 +43,11 @@ const RELATION_LABEL_BOX = { x: 120, y: 659, width: 158, height: 24 }
 const RELATION_LABEL_END_X = 276
 const RELATION_LABEL_Y = 666
 const RELATION_LABEL_SIZE = 17.5
+// The template's printed "born in" (x 556.5–618, before the short blank). With a date
+// of birth it is whited out and redrawn as "born on", in the same style, and the
+// blank gets the DD/MM/YYYY date; without one the blank keeps the Native Place.
+const BORN_LABEL_BOX = { x: 554, y: 659, width: 66, height: 24 }
+const BORN_LABEL_X = 556.5
 
 /** "Son of" / "Daughter of" from gender; '' keeps the template's own "Son/Daughter of". */
 export function relationLabel(gender) {
@@ -55,12 +60,39 @@ export function parentsLine(fatherName, motherName) {
   return [fatherName, motherName].map((s) => String(s || '').trim()).filter(Boolean).join(' & ')
 }
 
+/** The parents' line printed on a certificate: father & mother, else `parents`. */
+export const certificateParents = (c) => parentsLine(c?.fatherName, c?.motherName) || String(c?.parents || '').trim()
+
 const ddmmyyyy = (v) => {
+  if (v && typeof v.toDate === 'function') v = v.toDate() // Firestore Timestamp
   const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/)
-  const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : (v instanceof Date ? v : null)
+  const dmy = !m && String(v || '').trim().match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/)
+  const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+    : dmy ? new Date(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]))
+    : (v instanceof Date ? v : null)
   if (!d || isNaN(d.getTime())) return ''
   return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`
 }
+/** Any stored date (yyyy-MM-dd, DD/MM/YYYY, Date, Timestamp) → yyyy-MM-dd, or ''. */
+export function certificateIsoDate(v) {
+  const s = ddmmyyyy(v)
+  return s ? `${s.slice(6)}-${s.slice(3, 5)}-${s.slice(0, 2)}` : ''
+}
+/** The number printed after "CERTIFICATE NO:": one entered by Caring, else the batch
+ *  serial ("BAP-2026-B3 / #05"). A batch code without a serial is not a number — ''. */
+export function certificateNumber(c) {
+  const entered = String(c?.certificateNo || '').trim()
+  if (entered) return entered
+  const reg = String(c?.regNo || '').trim()
+  return /#\d/.test(reg) ? reg : ''
+}
+
+/** What a certificate still lacks before it can be printed: { parents, dob, certificateNo, any }. */
+export function certificateMissing(c) {
+  const m = { parents: !certificateParents(c), dob: !certificateIsoDate(c?.dob), certificateNo: !certificateNumber(c) }
+  return { ...m, any: m.parents || m.dob || m.certificateNo }
+}
+
 const longDate = (v) => {
   const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/)
   if (!m) return String(v || '')
@@ -94,8 +126,11 @@ async function loadDefaultSignature() {
 
 /**
  * One certificate's data. Blank values leave the printed line empty for handwriting.
- * `gender` ('Male' | 'Female') picks "Son of" / "Daughter of".
- * @typedef {{ name: string, gender?: string, parents?: string, birthplace?: string, baptismDate?: string,
+ * `gender` ('Male' | 'Female') picks "Son of" / "Daughter of". `fatherName` / `motherName`
+ * make the parents' line ("Father & Mother"); `parents` is the fallback when both are blank.
+ * `dob` (yyyy-MM-dd) fills "born on DD/MM/YYYY"; without it the line reads "born in <birthplace>".
+ * @typedef {{ name: string, gender?: string, fatherName?: string, motherName?: string, parents?: string,
+ *   dob?: string, birthplace?: string, baptismDate?: string,
  *   officiant?: string, regNo?: string, issueDate?: string|Date }} BaptismCertificate
  */
 
@@ -197,8 +232,13 @@ export async function buildBaptismCertificatesPdf(certs) {
       const lw = fonts.label.widthOfTextAtSize(relation, RELATION_LABEL_SIZE)
       page.drawText(relation, { x: RELATION_LABEL_END_X - lw, y: RELATION_LABEL_Y, size: RELATION_LABEL_SIZE, font: fonts.label, color: LABEL })
     }
-    write('parents', c.parents)
-    write('birthplace', c.birthplace)
+    write('parents', certificateParents(c))
+    const born = ddmmyyyy(c.dob)
+    if (born) {
+      page.drawRectangle({ ...BORN_LABEL_BOX, color: rgb(1, 1, 1) })
+      page.drawText('born on', { x: BORN_LABEL_X, y: RELATION_LABEL_Y, size: RELATION_LABEL_SIZE, font: fonts.label, color: LABEL })
+      write('birthplace', born)
+    } else write('birthplace', c.birthplace)
     write('date', longDate(c.baptismDate))
     write('officiant', c.officiant)
     // Church registration number under the header, letter-spaced like the header.
@@ -218,7 +258,7 @@ export async function buildBaptismCertificatesPdf(certs) {
       const w = fonts.label.widthOfTextAtSize(CERT_LABEL.text, CERT_LABEL.size)
       page.drawText(CERT_LABEL.text, { x: CERT_LABEL.cx - w / 2, y: CERT_LABEL.y, size: CERT_LABEL.size, font: fonts.label, color: LABEL })
     }
-    write('regNo', c.certificateNo || c.regNo, NAVY)
+    write('regNo', certificateNumber(c), NAVY)
     // Sr. Pastor's signature above his printed name (when one is available).
     const sig = await embedSignature(c.signature || null) || (defaultSig ? await embedSignature(defaultSig) : null)
     if (sig) {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, Eye } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { createPortal } from 'react-dom'
 import { useAuth } from '../../context/AuthContext'
@@ -10,8 +10,10 @@ import {
   getMemberProfile, subscribeDelightVisitors, updateCaringEventParticipants, subscribeApplicationsByStatus,
 } from '../../services/firestore'
 import { renameEventParticipants, liveNameLookup } from '../../utils/caringEventNames'
-import { printOrDownloadBaptismCertificates, baptismRegNo, parentsLine } from '../../utils/baptismCertificate'
+import { printOrDownloadBaptismCertificates, downloadBaptismCertificates, baptismRegNo, certificateMissing } from '../../utils/baptismCertificate'
 import BaptismCertificatePreview from './BaptismCertificatePreview'
+import BaptismCertificateDetailsModal from './BaptismCertificateDetailsModal'
+import BaptismRecordActions from './BaptismRecordActions'
 import { dedicationFieldValue } from '../../constants/dedicationForm'
 import {
   CARING_EVENT_TYPES, caringEventType, suggestBatchCode, serialLabel, participantTitle, CARING_EVENT_DEFAULT_VENUE,
@@ -24,6 +26,7 @@ import { linkEventParticipants } from '../../utils/marriageCouple'
 import { formatShortDate } from '../../utils/date'
 import DateInput from '../DateInput'
 import EventApplicationProgress from './EventApplicationProgress'
+import { findApplication } from '../../utils/eventApplicationMatch'
 
 // Every status, so the event card can show where each participant's application is.
 const APP_STATUSES = ['pending', 'submitted', 'info_requested', 'declaration_requested', 'revision_requested', 'approved', 'rejected']
@@ -538,6 +541,7 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
   const [revealedNames, setRevealedNames] = useState({}) // participant key → name (this viewer only)
   const [certBusy, setCertBusy] = useState('') // event id or participant key being generated
   const [certPreview, setCertPreview] = useState(null) // { certs, filename } — Preview Certificate
+  const [certGate, setCertGate] = useState(null) // { certs, filename, action } — missing details before Print / Download
   const [marriageCerts, setMarriageCerts] = useState(null) // Certificate Of Marriage pages for one event
   // Application Form Progression on each expanded event card (live).
   const navigate = useNavigate()
@@ -565,7 +569,14 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
     return {
       inHouse: true, // a Caring Events baptism service is performed by ROLCC
       name: officialOf(pcs) || officialOf(p),
-      parents: parentsLine(profile?.fatherName, profile?.motherName) || (profile?.parents || []).map((x) => x?.name).filter(Boolean).join(' & '),
+      // Not printed: shown in the missing-details prompt / used to save it to PCS.
+      displayName: String(pcs?.displayName || '').trim() || pcs?.name || p.displayName || p.name || '',
+      pcsEntryId: pcs?.id || p.pcsEntryId || '', visitorId: vid || '',
+      certificateNo: profile?.baptismCertificateNo || '',
+      fatherName: profile?.fatherName || pcs?.fatherName || '',
+      motherName: profile?.motherName || pcs?.motherName || '',
+      parents: (profile?.parents || []).map((x) => x?.name).filter(Boolean).join(' & '),
+      dob: profile?.dob || pcs?.dob || '',
       gender: profile?.gender || '',
       birthplace: pcs?.nativity || '',
       baptismDate: ev.date,
@@ -578,7 +589,12 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
     try {
       const certs = await baptismCerts(ev, list)
       const filename = list.length > 1 ? `${ev.batchCode || 'Baptism'}_Baptism_Certificates.pdf` : undefined
-      if (action === 'preview') setCertPreview({ certs, filename })
+      // Print / Download: anyone missing parents, date of birth or a certificate number
+      // is asked for them first (BaptismCertificateDetailsModal saves them to PCS).
+      // 'preview-download' (a row's ⋮ menu): the preview offers just Download PDF.
+      if (action === 'preview' || action === 'preview-download') setCertPreview({ certs, filename, downloadOnly: action === 'preview-download' })
+      else if (certs.some((c) => certificateMissing(c).any)) setCertGate({ certs, filename, action })
+      else if (action === 'download') await downloadBaptismCertificates(certs, filename)
       else await printOrDownloadBaptismCertificates(certs, filename)
     } catch (e) {
       console.error('Baptism certificates', e)
@@ -833,57 +849,68 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
   const eventDetails = (ev, inPair = false) => {
     const t = caringEventType(ev.type)
     const warnings = ev.syncWarnings || []
+    const isBap = ev.type === 'baptism'
     return (
       <>
           <p className="text-xs text-slate-500">
             {t.label}{ev.officiant ? ` · Officiated by ${ev.officiant}` : ''}{ev.notes ? ` · ${ev.notes}` : ''}
           </p>
           <div className="overflow-x-auto -mx-4 px-4">
-            <table className="w-full text-sm min-w-[520px]">
+            {/* Baptism Service (Dec 2026, user's call): Serial · Name · Certificate · ⋮ only —
+                the batch is on the event header and PCS syncs silently (a problem still shows). */}
+            <table className={`w-full text-sm ${isBap ? 'min-w-[360px]' : 'min-w-[520px]'}`}>
               <thead>
                 <tr className="text-left text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-200">
                   <th className="py-1.5 pr-3">Serial</th>
                   <th className="py-1.5 pr-3">Name</th>
-                  <th className="py-1.5 pr-3">Membership No.</th>
-                  <th className="py-1.5 pr-3">Batch</th>
-                  <th className="py-1.5">Status</th>
-                  {ev.type === 'baptism' && <th className="py-1.5 pl-3">Certificate</th>}
+                  {!isBap && <th className="py-1.5 pr-3">Membership No.</th>}
+                  {!isBap && <th className="py-1.5 pr-3">Batch</th>}
+                  {!isBap && <th className="py-1.5">Status</th>}
+                  {isBap && <th className="py-1.5 pl-1 w-10"><span className="sr-only">Actions</span></th>}
                 </tr>
               </thead>
               <tbody>
-                {(ev.participants || []).map((p) => (
+                {(ev.participants || []).map((p) => {
+                  const shown = revealedNames[p.key] || participantTitle(ev.type, p)
+                  return (
                   <tr key={p.key} className="border-b border-slate-100 last:border-0">
                     <td className="py-2 pr-3 font-bold text-indigo-700">{p.serialNo ? serialLabel(p.serialNo) : '—'}</td>
                     <td className="py-2 pr-3 text-slate-800">
-                      {revealedNames[p.key] || participantTitle(ev.type, p)}
+                      {shown}
                       {p.isSurprise && !revealedNames[p.key] && <span className="ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-violet-100 text-violet-700 border border-violet-200">🔒 Surprise name</span>}
                       {p.isSurprise && canReveal && !revealedNames[p.key] && (
                         <button type="button" onClick={() => revealFor(p)} className="ml-2 text-xs font-bold text-violet-700 hover:underline">Reveal Confidential Name</button>
                       )}
+                      {isBap && warnings.includes(p.key) && <span className="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">No profile record</span>}
                       {ev.type === 'dedication' && (p.parents || []).length > 0 && <span className="block text-xs text-slate-400">Parents: {p.parents.map((x) => x.name).join(', ')}</span>}
                     </td>
-                    <td className="py-2 pr-3 text-slate-500">
-                      {(ev.type === 'dedication' ? (p.parents || []).map(memberNoLabel).filter(Boolean).join(', ')
-                        : isCoupleEvent(ev.type) ? [memberNoLabel(p), memberNoLabel(p.spouse)].filter(Boolean).join(' / ')
-                        : memberNoLabel(p)) || '—'}
-                    </td>
-                    <td className="py-2 pr-3 text-slate-500">{ev.batchCode || '—'}</td>
-                    <td className="py-2">
-                      {warnings.includes(p.key)
-                        ? <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">No profile record</span>
-                        : <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">PCS updated</span>}
-                    </td>
-                    {ev.type === 'baptism' && (
-                      <td className="py-2 pl-3 whitespace-nowrap">
-                        <button type="button" disabled={!!certBusy} onClick={() => runCerts(p.key, ev, [p], 'preview')}
-                          className="text-xs font-bold text-[#1e3a5f] hover:underline disabled:opacity-50">{certBusy === p.key ? '…' : 'Preview Certificate'}</button>
-                        <span className="text-slate-300 mx-1.5">|</span>
-                        <button type="button" disabled={!!certBusy} onClick={() => runCerts(p.key, ev, [p], 'print')}
-                          className="text-xs font-bold text-[#1e3a5f] hover:underline disabled:opacity-50">Print / Download PDF</button>
+                    {!isBap && (
+                      <td className="py-2 pr-3 text-slate-500">
+                        {(ev.type === 'dedication' ? (p.parents || []).map(memberNoLabel).filter(Boolean).join(', ')
+                          : isCoupleEvent(ev.type) ? [memberNoLabel(p), memberNoLabel(p.spouse)].filter(Boolean).join(' / ')
+                          : memberNoLabel(p)) || '—'}
+                      </td>
+                    )}
+                    {!isBap && <td className="py-2 pr-3 text-slate-500">{ev.batchCode || '—'}</td>}
+                    {!isBap && (
+                      <td className="py-2">
+                        {warnings.includes(p.key)
+                          ? <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">No profile record</span>
+                          : <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">PCS updated</span>}
+                      </td>
+                    )}
+                    {isBap && (
+                      <td className="py-2 pl-1 text-right">
+                        <BaptismRecordActions variant="menu" name={shown} canEdit={canEdit}
+                          app={findApplication(ev, p, eventApps.baptism, new Set()).app}
+                          extraItems={[
+                            { label: 'Preview Certificate', icon: <Eye className="w-4 h-4" />, onClick: () => runCerts(p.key, ev, [p], 'preview-download'), disabled: !!certBusy, busy: certBusy === p.key },
+                          ]} />
                       </td>
                     )}
                   </tr>
-                ))}
+                  )
+                })}
               </tbody>
             </table>
           </div>
@@ -1091,7 +1118,20 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
         />
       )}
       {certPreview && (
-        <BaptismCertificatePreview certs={certPreview.certs} filename={certPreview.filename} onClose={() => setCertPreview(null)} />
+        <BaptismCertificatePreview certs={certPreview.certs} filename={certPreview.filename} downloadOnly={!!certPreview.downloadOnly} onClose={() => setCertPreview(null)} />
+      )}
+      {certGate && (
+        <BaptismCertificateDetailsModal
+          certs={certGate.certs}
+          onCancel={() => setCertGate(null)}
+          onSaved={async (updated) => {
+            const { filename, action } = certGate
+            setCertGate(null)
+            setCertBusy('gate')
+            try { await (action === 'download' ? downloadBaptismCertificates : printOrDownloadBaptismCertificates)(updated, filename) } catch (e) { console.error('Baptism certificates', e); alert('Could not create the certificate. Please try again.') }
+            setCertBusy('')
+          }}
+        />
       )}
       {marriageCerts && <MarriageCertificatePreview certificates={marriageCerts} onClose={() => setMarriageCerts(null)} />}
     </div>

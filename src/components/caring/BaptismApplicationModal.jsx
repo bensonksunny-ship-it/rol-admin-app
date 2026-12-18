@@ -225,9 +225,9 @@ export default function BaptismApplicationModal({ entry, prefill, userEmail, onC
                   processing, so only once the applicant has submitted. */}
               {app.status === 'submitted' && <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-2">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Assign Batch &amp; Serial No.</p>
-                {(hasValue(app.applicant?.preferredBatchDate) || hasValue(app.applicant?.baptismPlace)) && (
+                {hasValue(app.applicant?.baptismPlace) && (
                   <p className="text-xs text-slate-500">
-                    Applicant prefers: {[app.applicant?.preferredBatchDate && fmt(app.applicant.preferredBatchDate), app.applicant?.baptismPlace].filter(Boolean).join(' · ')}
+                    Applicant prefers: {app.applicant.baptismPlace}
                   </p>
                 )}
                 <div className="flex items-end gap-2">

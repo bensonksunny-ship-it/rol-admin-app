@@ -22,6 +22,7 @@ export const PCS_SYNC_CATEGORY = {
   occupation: 'Contact & Personal', education: 'Contact & Personal', legalName: 'Contact & Personal',
   maritalStatus: 'Personal', spouseName: 'Personal', fatherName: 'Personal', motherName: 'Personal',
   baptised: 'Spiritual', baptismDate: 'Spiritual', baptismChurch: 'Spiritual', baptismPlace: 'Spiritual',
+  photoUrl: 'Contact & Personal',
 }
 
 export const PCS_SYNC_LABEL = {
@@ -29,7 +30,7 @@ export const PCS_SYNC_LABEL = {
   permanentAddress: 'Permanent Address', gender: 'Gender', occupation: 'Occupation', education: 'Education',
   legalName: 'Official Name', maritalStatus: 'Marital Status', spouseName: 'Spouse Name', fatherName: "Father's Name",
   motherName: "Mother's Name", baptised: 'Baptised', baptismDate: 'Baptism Date', baptismChurch: 'Baptism Church',
-  baptismPlace: 'Baptism Place',
+  baptismPlace: 'Baptism Place', photoUrl: 'Photo',
 }
 
 const s = (v) => String(v ?? '').trim()
@@ -119,4 +120,14 @@ export function describeSyncedFields(fields) {
   const byCat = {}
   for (const f of fields) (byCat[PCS_SYNC_CATEGORY[f] || 'Profile'] ||= []).push(PCS_SYNC_LABEL[f] || f)
   return Object.entries(byCat).map(([cat, labels]) => `${cat}: ${labels.join(', ')}`).join(' · ')
+}
+
+/** "Saved · PCS updated: Personal: Father's Name" — the note shown after a save. */
+export function baptismEditResultNote(result) {
+  if (!result?.changed?.length) return result?.notesChanged ? 'Notes saved.' : 'No changes to save.'
+  const parts = ['Changes saved.']
+  if (result.synced?.length) parts.push(`PCS updated — ${describeSyncedFields(result.synced)}.`)
+  if (result.photoError) parts.push(result.photoError)
+  if (result.kept?.length) parts.push(`PCS kept its own ${describeSyncedFields(result.kept)} (different from the application) — change it in PCS if needed.`)
+  return parts.join(' ')
 }

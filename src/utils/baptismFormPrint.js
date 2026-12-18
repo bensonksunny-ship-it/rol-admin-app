@@ -6,6 +6,9 @@ import {
 const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const fmtDate = (d) => {
   if (!d) return ''
+  const iso = typeof d === 'string' && d.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}` // DD/MM/YYYY, no timezone shift
+  if (typeof d?.toDate === 'function') d = d.toDate()
   const dt = d instanceof Date ? d : new Date(d)
   return isNaN(dt.getTime()) ? String(d) : dt.toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })
 }
@@ -20,13 +23,28 @@ export const examApplicantName = (app) => (app ? app.examSet?.displayName || app
 
 /** A4 print sheet for one application — opened in a new window and printed / saved as PDF. */
 export function openBaptismFormPrint(app) {
+  const win = window.open('', '_blank', 'width=900,height=900')
+  if (win) { win.document.write(baptismFormHtml(app, { autoPrint: true })); win.document.close() }
+}
+
+/** The single-page A4 application sheet as a full HTML document (all inline styles). */
+export function baptismFormHtml(app, { autoPrint = false } = {}) {
   const fields = visibleBaptismFields(app)
   const val = (f) => {
     const v = baptismFieldValue(app, f.key)
     return f.type === 'date' ? fmtDate(v) : v
   }
   const name = applicantFullName(app) || '____________________'
-  const fieldRows = fields.map((f) => `
+  // Display name (the everyday name) beside the official one — never an internal id.
+  const displayName = String(app.prefill?.displayName || '').trim()
+  const showDisplay = displayName && displayName.toLowerCase() !== applicantFullName(app).trim().toLowerCase()
+  const cell = (label, value, wide) => `
+    <div style="padding:6px 0;border-bottom:1px solid #e2e8f0;${wide ? 'grid-column:1 / -1;' : ''}">
+      <div style="font-size:7.5px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:#64748b">${esc(label)}</div>
+      <div style="font-size:11px;color:#0f172a;min-height:14px">${esc(value) || '&nbsp;'}</div>
+    </div>`
+  const headRows = cell('Full Name (as on government ID)', applicantFullName(app), !showDisplay) + (showDisplay ? cell('Display Name', displayName) : '')
+  const fieldRows = headRows + fields.filter((f) => !['firstName', 'middleName', 'lastName'].includes(f.key)).map((f) => `
     <div style="padding:6px 0;border-bottom:1px solid #e2e8f0;${f.wide ? 'grid-column:1 / -1;' : ''}">
       <div style="font-size:7.5px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:#64748b">${esc(f.label)}</div>
       <div style="font-size:11px;color:#0f172a;min-height:14px">${esc(val(f)) || '&nbsp;'}</div>
@@ -87,9 +105,7 @@ export function openBaptismFormPrint(app) {
       </div>
     </div>
   </div>
-  <script>window.onload=function(){window.print()}</script>
+  ${autoPrint ? '<script>window.onload=function(){window.print()}</script>' : ''}
   </body></html>`
-
-  const win = window.open('', '_blank', 'width=900,height=900')
-  if (win) { win.document.write(html); win.document.close() }
+  return html
 }

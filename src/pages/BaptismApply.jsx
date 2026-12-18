@@ -117,6 +117,12 @@ export default function BaptismApply() {
     if (!nameConfirmed) { setError('Please confirm that your name matches your government ID.'); return }
     if (!hasValue(value('gender'))) { setGenderError(true); setError(GENDER_REQUIRED_MESSAGE); return }
     if (missingRequired.length) { setError(`Please fill: ${missingRequired.map((f) => f.label).join(', ')}`); return }
+    // A complete date of birth (day, month and year) — it is printed on the certificate.
+    if (!locked('dob') && hasValue(answers.dob)) {
+      const m = String(answers.dob).match(/^(\d{4})-(\d{2})-(\d{2})$/)
+      const d = m && new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+      if (!d || d.getDate() !== Number(m[3]) || d > new Date() || Number(m[1]) < 1900) { setError('Please enter your full date of birth (DD/MM/YYYY).'); return }
+    }
     const extraMissing = missingCustomAnswers(formQuestions, extra)
     if (extraMissing.length) { setError(`Please answer: ${extraMissing.join(', ')}`); return }
     if (customAnswersFileChars(formQuestions, extra) + (photo?.length || 0) + (signature?.length || 0) > 850_000) { setError('The attached files are too large. Please attach smaller photos.'); return }

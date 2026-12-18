@@ -1,10 +1,12 @@
 import { useState } from 'react'
-import { participantTitle, couplePartnerOf } from '../../constants/caringEvents'
+import { participantTitle } from '../../constants/caringEvents'
+import { findApplication } from '../../utils/eventApplicationMatch'
 import { applicationLevels, currentLevel, applicationFinished } from '../../utils/applicationProgress'
 import { stageText } from '../../utils/applicationRow'
 import { StageProgress, StageList } from '../workspace/applicationRowParts'
 import MarriagePipelineTracker from './MarriagePipelineTracker'
 import MarriageChangeReview from './MarriageChangeReview'
+import BaptismRecordActions from './BaptismRecordActions'
 import useMembershipInProcessLive from '../../hooks/useMembershipInProcessLive'
 
 // Caring > Events → expanded event card: each participant's application, live
@@ -15,23 +17,8 @@ import useMembershipInProcessLive from '../../hooks/useMembershipInProcessLive'
 const EVENT_APP_TYPE = { baptism: 'baptism', dedication: 'dedication', marriage: 'marriage', engagement: 'marriage' }
 
 const pendingChanges = (app) => (app?.changeRequests || []).filter((r) => r.status === 'pending').length
-const newest = (a, b) => (b.submittedAt?.getTime?.() || b.createdAt?.getTime?.() || 0) - (a.submittedAt?.getTime?.() || a.createdAt?.getTime?.() || 0)
 const fmt = (d) => (d instanceof Date && !isNaN(d.getTime()) ? d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '')
 
-/** The participant's application: the one the event row links, else one linked to
- *  this event, else the person's newest open one of the event's type. */
-function findApplication(ev, p, apps, taken) {
-  if (p.applicationId) return { app: apps.find((a) => a.id === p.applicationId) || null, missing: !apps.some((a) => a.id === p.applicationId) }
-  const partner = couplePartnerOf(ev, p)
-  const owners = [p.pcsEntryId, partner?.pcsEntryId, ...(p.parents || []).map((x) => x.pcsEntryId)].filter(Boolean)
-  if (!owners.length) return { app: null }
-  const linkField = ev.type === 'engagement' ? 'linkedEngagementEventId' : 'linkedEventId'
-  const mine = apps.filter((a) => owners.includes(a.pcsEntryId) && (!taken.has(a.id) || isCouple(ev)))
-  const linked = mine.find((a) => a[linkField] === ev.id)
-  const open = mine.filter((a) => a.status !== 'rejected' && (!a[linkField] || a[linkField] === ev.id)).sort(newest)[0]
-  return { app: linked || open || null }
-}
-const isCouple = (ev) => ev.type === 'marriage' || ev.type === 'engagement'
 
 /** { label, cls, detail } — the one status line for a participant. */
 function statusOf(app, levels, cur, finished, missing) {
@@ -90,7 +77,9 @@ export default function EventApplicationProgress({ ev, apps = [], events = [], b
                 <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border whitespace-nowrap ${r.status.cls}`}>{r.status.label}</span>
                 {r.levels.length > 0 && <span className="min-w-0 flex-1"><StageProgress levels={r.levels} cur={r.cur} /></span>}
                 {!r.levels.length && r.status.detail && <span className="text-xs text-slate-500 flex-1">{r.status.detail}</span>}
-                <span className="flex items-center gap-3 ml-auto">
+                <span className="flex flex-wrap items-center gap-3 ml-auto">
+                  {/* Baptism: ⋮ menu — Application Form, Exam Paper (each opens with Download). */}
+                  {appType === 'baptism' && r.app && <BaptismRecordActions variant="menu" app={r.app} name={r.name} canEdit={!!rights.canCaring} />}
                   {r.levels.length > 0 && (
                     <button type="button" aria-expanded={open} onClick={() => setOpenKey(open ? null : r.key)}
                       className="text-xs font-bold text-indigo-700 hover:underline whitespace-nowrap">{open ? 'Hide stages ▴' : 'View stages ▾'}</button>

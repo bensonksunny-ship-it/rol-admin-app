@@ -76,8 +76,9 @@ import { findMarriageEventFor, coupleForApplication, personPrefillFromPcs } from
 import { Pencil, Download, CheckCircle2, Trash2, ChevronLeft, ChevronDown } from 'lucide-react'
 import { downloadPastoralClosureLetter } from '../../utils/pastoralClosureLetter'
 import DeaconOfficeCard from './DeaconOfficeCard'
-import { baptismCertificateEligibility, inHouseBaptism, parentsLine, baptismRegNo, printOrDownloadBaptismCertificates } from '../../utils/baptismCertificate'
+import { baptismCertificateEligibility, inHouseBaptism, baptismRegNo, printOrDownloadBaptismCertificates, certificateMissing, certificateIsoDate } from '../../utils/baptismCertificate'
 import BaptismCertificatePreview from './BaptismCertificatePreview'
+import BaptismCertificateDetailsModal from './BaptismCertificateDetailsModal'
 import BaptismEntryProgress from './BaptismEntryProgress'
 import { MarriageInProcessCard, BaptismInProcessCard, MembershipInProcessCard } from './InProcessApplications'
 import { hasMembershipPipeline, resolveMembershipStages, isMembershipWithheld, membershipHoldRights, isBaptismInProcess, BAPTISM_IN_PROCESS_LABEL, baptismOnRecord, isChurchMember, isChurchMembershipInProcess } from '../../utils/membershipPipeline'
@@ -227,6 +228,16 @@ export default function PcsTab({
   const [pcsCertBusy, setPcsCertBusy] = useState(false)
   // Certificate of Baptism preview (the filled official template).
   const [pcsCertPreview, setPcsCertPreview] = useState(null)
+  const [pcsCertGate, setPcsCertGate] = useState(null) // { entryId, certs } — missing details before Print / Download
+  // Details just saved from the certificate prompt (already in PCS) → the open profile form.
+  const applyCertDetails = (c) => {
+    if (!c) return
+    setPcsExpandedForm((f) => ({
+      ...f,
+      fatherName: c.fatherName || f.fatherName, motherName: c.motherName || f.motherName,
+      dob: certificateIsoDate(c.dob) || f.dob, baptismCertificateNo: c.certificateNo || f.baptismCertificateNo,
+    }))
+  }
   // Spiritual → green "Baptised" badge: the PCS entry id whose baptism details are open.
   const [pcsBaptismOpenId, setPcsBaptismOpenId] = useState(null)
   const [pcsAppViewing, setPcsAppViewing] = useState(null) // { type, app }
@@ -379,6 +390,7 @@ export default function PcsTab({
             baptismDate: p.baptismDate || '', baptismPlace: p.baptismPlace || '',
             baptismChurch: p.baptismChurch || '',
             baptismBatch: p.baptismBatch || '', baptismSerialNo: p.baptismSerialNo || '',
+            baptismCertificateNo: p.baptismCertificateNo || '',
             baptismChurchIsOther: !!p.baptismChurch && p.baptismChurch !== 'River Of Life Christian Church',
             gender: p.gender || '',
             fatherName: p.fatherName || '', motherName: p.motherName || '',
@@ -1454,7 +1466,21 @@ export default function PcsTab({
             )
           })()}
           {pcsCertPreview?.entryId === entry.id && (
-            <BaptismCertificatePreview certs={pcsCertPreview.certs} onClose={() => setPcsCertPreview(null)} />
+            <BaptismCertificatePreview certs={pcsCertPreview.certs} onClose={() => setPcsCertPreview(null)}
+              onDetailsSaved={([c]) => applyCertDetails(c)} />
+          )}
+          {pcsCertGate?.entryId === entry.id && (
+            <BaptismCertificateDetailsModal
+              certs={pcsCertGate.certs}
+              onCancel={() => setPcsCertGate(null)}
+              onSaved={async (updated) => {
+                setPcsCertGate(null)
+                applyCertDetails(updated[0])
+                setPcsCertBusy(true)
+                try { await printOrDownloadBaptismCertificates(updated) } catch (e) { console.error('Baptism certificate', e); alert('Could not create the certificate. Please try again.') }
+                setPcsCertBusy(false)
+              }}
+            />
           )}
           {pcsMarriageOpenFor === entry.id && hasActiveCellGroup && marriageCouple && (() => {
             // Pre-fill the applicant from PCS; the partner and wedding details are asked.
@@ -1778,8 +1804,13 @@ export default function PcsTab({
                               const cert = () => [{
                                 inHouse: true,
                                 name: getOfficialName({ ...entry, ...f, legalName: entry.legalName }),
+                                // Not printed: shown in the missing-details prompt / used to save it.
+                                displayName: getMemberDisplayName(entry), pcsEntryId: entry.id, visitorId: entry.visitorId || '',
+                                certificateNo: f.baptismCertificateNo || '',
                                 // Father & mother from the profile; else linked parent profiles
-                                parents: parentsLine(f.fatherName, f.motherName) || (pcsExpandedProfile?.parents || []).map(x => x?.name).filter(Boolean).join(' & '),
+                                fatherName: f.fatherName || '', motherName: f.motherName || '',
+                                parents: (pcsExpandedProfile?.parents || []).map(x => x?.name).filter(Boolean).join(' & '),
+                                dob: f.dob || '',
                                 gender: f.gender || '',
                                 birthplace: f.nativity || '',
                                 baptismDate: f.baptismDate || '',
@@ -1797,7 +1828,11 @@ export default function PcsTab({
                                     className="flex-1 min-h-[40px] rounded-xl bg-[#1e3a5f] text-white text-sm font-bold hover:bg-[#16304f] disabled:opacity-60">
                                     Preview Certificate
                                   </button>
-                                  <button type="button" disabled={pcsCertBusy} onClick={() => run(printOrDownloadBaptismCertificates)}
+                                  <button type="button" disabled={pcsCertBusy} onClick={() => {
+                                    const certs = cert()
+                                    if (certificateMissing(certs[0]).any) setPcsCertGate({ entryId: entry.id, certs })
+                                    else run(printOrDownloadBaptismCertificates)
+                                  }}
                                     className="min-h-[40px] px-4 rounded-xl border-2 border-[#1e3a5f] text-[#1e3a5f] text-sm font-bold hover:bg-slate-50 disabled:opacity-60">
                                     {pcsCertBusy ? 'Preparing…' : 'Print / Download PDF'}
                                   </button>

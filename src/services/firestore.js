@@ -43,7 +43,7 @@ import { splitNames } from '../utils/programPeople'
 import { TEMP_ACCESS_COLLECTION, TEMP_ACCESS_LOG_COLLECTION, TEMP_ACCESS_GRANTEE_DEPARTMENT, MAX_TEMP_ACCESS_HOURS, isGrantableDepartment } from '../utils/tempAccess'
 import { normalizeMemberName, cellConflictMessage } from '../utils/cellDuplicates'
 import { couplePartnerOf } from '../constants/caringEvents'
-import { extractApplicationDocuments, sharedDocsFingerprint, mergeIntoVault, vaultToSharedDocuments, applicationDisplayName } from '../utils/sharedDocuments'
+import { extractApplicationDocuments, sharedDocsFingerprint, mergeIntoVault, vaultToSharedDocuments, applicationDisplayName, sharedDocTypeLabel } from '../utils/sharedDocuments'
 
 // Firestore's writes reject any `undefined` field value, including ones nested inside
 // array elements (e.g. one row of a dynamically-built assignments array). Recursively
@@ -7368,6 +7368,8 @@ export async function getMemberProfile(visitorId) {
     // Written by a Caring Events baptism record (not edited on the PCS form).
     baptismBatch:     d.baptismBatch     || '',
     baptismSerialNo:  d.baptismSerialNo  || '',
+    // Entered by Caring at Print / Download when no batch serial exists.
+    baptismCertificateNo: d.baptismCertificateNo || '',
     baptismOfficiant: d.baptismOfficiant || '',
     // Set when that Caring Events baptism was marked Completed (an in-house baptism).
     baptismEventId:   d.baptismEventId   || '',
@@ -7428,6 +7430,7 @@ export async function upsertMemberProfile(visitorId, data, updatedBy = '') {
     'isDirector','directorOf','directorSince','leaderSince','leaderUntil','ministryNotes',
     'ministryHistory','membershipStatus','membershipDocs','permanentAddress','photoUrl',
     'hasKids','children','parents','isFirstChurch','previousChurchName','previousChurchPlace',
+    'baptismCertificateNo',
   ]
   for (const k of allowed) {
     if (data[k] !== undefined) payload[k] = data[k]
@@ -9238,7 +9241,6 @@ export async function requestBaptismCellSignoff(app, { candidateName = '', cellN
     candidateName: candidateName || '',
     candidateCell: cellName || '',
     candidatePhone: phone || '',
-    preferredBatchDate: app.applicant?.preferredBatchDate || '',
     cellLeaderName: cellLeaderName || '',
     recipientName: request.recipientName,
     recipientUid: request.recipientUid,
@@ -10869,6 +10871,46 @@ async function markSharedIdProofPurged(token, url) {
 
 /** Office decision on any application type (status, notes, linked event, …).
  *  Approving also syncs the applicant's Family Details back to their profile. */
+/**
+ * Certificate of Baptism — details Caring fills in at Print / Download when they are
+ * missing: Father's / Mother's Name, Date of Birth (yyyy-MM-dd) and the Certificate
+ * Number. Saved to member_profiles (and the PCS entry's dob), and onto the person's
+ * latest Baptism application (applicant.* + certificateNo). Blank values are skipped,
+ * so nothing already recorded is cleared. Returns the values written.
+ */
+export async function saveBaptismCertificateDetails({ pcsEntryId = '', visitorId = '', fatherName, motherName, dob, certificateNo }, updatedBy = '') {
+  if (!db) throw new Error('Database not available')
+  const clean = (v) => String(v ?? '').trim()
+  const values = {}
+  if (clean(fatherName)) values.fatherName = clean(fatherName)
+  if (clean(motherName)) values.motherName = clean(motherName)
+  if (/^\d{4}-\d{2}-\d{2}$/.test(clean(dob))) values.dob = clean(dob)
+  if (clean(certificateNo)) values.baptismCertificateNo = clean(certificateNo)
+  if (!Object.keys(values).length) return values
+  let vid = visitorId
+  if (!vid && pcsEntryId) vid = (await getDoc(doc(db, CARING_PCS_COLLECTION, pcsEntryId)).catch(() => null))?.data()?.visitorId || ''
+  if (!vid) throw new Error('This person has no PCS profile to save to.')
+  await upsertMemberProfile(vid, values, updatedBy)
+  if (pcsEntryId && values.dob) await updatePCSEntry(pcsEntryId, { dob: values.dob }).catch((e) => console.warn('PCS dob', e))
+  // The Baptism application record (latest one that was not cancelled).
+  if (pcsEntryId) {
+    try {
+      const snap = await getDocs(query(collection(db, BAPTISM_APPLICATIONS), where('pcsEntryId', '==', pcsEntryId)))
+      const ms = (d) => d.data().submittedAt?.toMillis?.() || d.data().createdAt?.toMillis?.() || 0
+      const app = snap.docs.filter((d) => !['cancelled', 'rejected'].includes(d.data().status)).sort((a, b) => ms(b) - ms(a))[0]
+      if (app) {
+        const upd = {}
+        if (values.fatherName) upd['applicant.fatherName'] = values.fatherName
+        if (values.motherName) upd['applicant.motherName'] = values.motherName
+        if (values.dob) upd['applicant.dob'] = values.dob
+        if (values.baptismCertificateNo) upd.certificateNo = values.baptismCertificateNo
+        if (Object.keys(upd).length) await updateDoc(app.ref, upd)
+      }
+    } catch (e) { console.warn('Baptism application certificate details', e) }
+  }
+  return values
+}
+
 export async function updateApplication(type, token, data) {
   const cfg = APPLICATION_COLLECTIONS[type]
   if (!db || !cfg || !token) return
@@ -11634,6 +11676,104 @@ export async function deleteDirectoryProfile(entry) {
  * filled, e.g. gender and parents' names, which the Certificate of Baptism prints.
  * Kept for the existing callers; running it again changes nothing.
  */
+// Fields an edited Baptism application carries to the PCS profile (member_profiles;
+// dob / email also onto the PCS entry). Phone and Cell Group are left to PCS itself:
+// phone keys People lookups, and a cell is a roster move (one-cell rule).
+const BAPTISM_EDIT_PCS_FIELDS = ['fatherName', 'motherName', 'dob', 'gender', 'maritalStatus', 'spouseName', 'email']
+
+/**
+ * Caring edits a submitted Baptism application (typos / missing details).
+ * `values` = the full edited set (BAPTISM_FIELDS keys incl. first/middle/last name);
+ * only fields that differ from what the application showed are written, onto
+ * applicant.* (a cleared field also clears its PCS pre-fill copy). `officeNotes` too.
+ * Changed identity fields then go to PCS, overwriting a PCS value only when it is
+ * blank or still the application's old value — anything PCS recorded on its own is
+ * kept and reported in `kept`. Official Name: PCS legalName follows only when it was
+ * this application's old name. Returns { changed, synced, kept }.
+ */
+export async function saveBaptismApplicationEdits(app, { values = {}, officeNotes, photoDataUrl } = {}, by = '') {
+  if (!db || !app?.id) throw new Error('Application not found')
+  const s = (v) => String(v ?? '').trim()
+  const old = (k) => (s(app.applicant?.[k]) ? s(app.applicant[k]) : s(app.prefill?.[k]))
+  const changed = Object.keys(values).filter((k) => s(values[k]) !== old(k))
+  const upd = {}
+  for (const k of changed) {
+    upd[`applicant.${k}`] = s(values[k])
+    if (!s(values[k]) && s(app.prefill?.[k])) upd[`prefill.${k}`] = ''
+  }
+  const nameKeys = ['firstName', 'middleName', 'lastName']
+  const oldOfficial = s(app.applicant?.legalFullName) || nameKeys.map(old).filter(Boolean).join(' ')
+  const newOfficial = nameKeys.map((k) => (k in values ? s(values[k]) : old(k))).filter(Boolean).join(' ')
+  if (changed.some((k) => nameKeys.includes(k))) upd['applicant.legalFullName'] = newOfficial
+  if (officeNotes !== undefined && s(officeNotes) !== s(app.officeNotes)) upd.officeNotes = String(officeNotes)
+  // Retake / Upload Photo: a JPEG data URL, like the public form stores.
+  const newPhoto = typeof photoDataUrl === 'string' && /^data:image\//.test(photoDataUrl) && photoDataUrl !== app.photoDataUrl ? photoDataUrl : ''
+  if (newPhoto) { upd.photoDataUrl = newPhoto; changed.push('photo') }
+  if (!Object.keys(upd).length) return { changed: [], synced: [], kept: [] }
+  upd.lastEditedAt = Timestamp.now()
+  upd.lastEditedBy = by || ''
+  await updateDoc(doc(db, BAPTISM_APPLICATIONS, app.id), upd)
+
+  // PCS sync of the changed identity fields.
+  const synced = []; const kept = []
+  if (!app.pcsEntryId) return { changed, synced, kept }
+  const pcsRef = doc(db, CARING_PCS_COLLECTION, app.pcsEntryId)
+  const pcsSnap = await getDoc(pcsRef)
+  if (!pcsSnap.exists()) return { changed, synced, kept }
+  const pcs = pcsSnap.data()
+  const visitorId = pcs.visitorId || app.visitorId || ''
+  const profile = visitorId ? await getDoc(doc(db, MEMBER_PROFILES_COLLECTION, visitorId)).then((d) => (d.exists() ? d.data() : {})).catch(() => ({})) : {}
+  const current = (f) => s(profile[f]) || (PCS_ENTRY_CONTACT_FIELDS.includes(f) ? s(pcs[f]) : '')
+  const profilePatch = {}; const pcsPatch = {}
+  for (const f of BAPTISM_EDIT_PCS_FIELDS.filter((k) => changed.includes(k))) {
+    const now = current(f)
+    if (now && now.toLowerCase() !== old(f).toLowerCase()) { kept.push(f); continue }
+    profilePatch[f] = s(values[f])
+    if (['dob', 'email'].includes(f) && s(values[f])) pcsPatch[f] = f === 'dob' ? s(values[f]).slice(0, 10) : s(values[f])
+    synced.push(f)
+  }
+  if (Object.keys(profilePatch).length && visitorId) {
+    await setDoc(doc(db, MEMBER_PROFILES_COLLECTION, visitorId), { ...profilePatch, updatedAt: Timestamp.now(), updatedBy: by || 'Baptism application' }, { merge: true })
+  }
+  // New photo → PCS profile photo (Storage member_photos, as PcsTab saves it) and the
+  // person's shared document vault, whose copy then reaches their other open applications.
+  let photoError = ''
+  if (newPhoto) {
+    try {
+      if (visitorId) {
+        const blob = await (await fetch(newPhoto)).blob()
+        const url = await uploadMemberPhoto(visitorId, new File([blob], 'photo.jpg', { type: blob.type || 'image/jpeg' }))
+        if (url) {
+          await setDoc(doc(db, MEMBER_PROFILES_COLLECTION, visitorId), { photoUrl: url, updatedAt: Timestamp.now(), updatedBy: by || 'Baptism application' }, { merge: true })
+          if (pcs.personId) await updateDoc(doc(db, PEOPLE_COLLECTION, pcs.personId), { photoUrl: url, updatedAt: Timestamp.now() }).catch(() => {})
+        }
+      }
+      const vault = (await readPersonDocuments(app.pcsEntryId).catch(() => null))?.documents || {}
+      const documents = { ...vault, photo: { url: newPhoto, source: { type: 'baptism', label: sharedDocTypeLabel('baptism') }, at: nowIso() } }
+      await setDoc(doc(db, PERSON_DOCUMENTS, app.pcsEntryId), { pcsEntryId: app.pcsEntryId, documents, updatedAt: nowIso() }, { merge: true })
+      await linkSharedDocumentsToApplications(app.pcsEntryId, documents).catch((e) => console.warn('link photo', e))
+      synced.push('photoUrl')
+    } catch (e) {
+      console.error('Baptism application photo → PCS', e)
+      photoError = 'The photo was saved on the application, but could not be copied to PCS.'
+    }
+  }
+  if (newOfficial && newOfficial !== oldOfficial && s(pcs.legalName).toLowerCase() === oldOfficial.toLowerCase() && oldOfficial) {
+    const parts = { firstName: k0(values, 'firstName', old), middleName: k0(values, 'middleName', old), lastName: k0(values, 'lastName', old) }
+    Object.assign(pcsPatch, { legalName: newOfficial, legalNameParts: parts, legalNameSource: 'Baptism application (edited by Caring)' })
+    synced.push('legalName')
+  }
+  if (synced.length) {
+    pcsPatch.changeHistory = arrayUnion({
+      at: new Date().toISOString(), kind: 'verified', ref: `baptism:${app.id}:edit:${Date.now()}`, by: by || '',
+      label: 'Baptism Application edited', summary: describeSyncedFields(synced),
+    })
+  }
+  if (Object.keys(pcsPatch).length) await updateDoc(pcsRef, { ...pcsPatch, updatedAt: Timestamp.now() })
+  return { changed, synced, kept, photoError }
+}
+const k0 = (values, k, old) => (k in values ? String(values[k] ?? '').trim() : old(k))
+
 export async function syncApplicationToProfile(type, app, by = '') {
   if (!app?.id) return
   await syncVerifiedApplicationToPcs(type, app.id, { stage: 'approved', by })

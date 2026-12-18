@@ -57,10 +57,12 @@ const MARRIAGE_CORE = ['gender', 'maritalStatus', 'dob', 'phone', 'currentAddres
 
 function baptismSections() {
   const body = BAPTISM_FIELDS.filter((f) => !LEGAL_NAME.includes(f.key) && f.key !== 'spouseName')
-  const applicantOnly = ['baptismPlace', 'preferredBatchDate']
+  const applicantOnly = ['baptismPlace']
   const k = (f) => K(f, applicantOnly.includes(f.key) ? 'applicant' : 'pcs', {
     core: BAPTISM_CORE.includes(f.key),
-    note: f.key === 'gender' ? 'Decides “Son of / Daughter of” on the certificate' : '',
+    note: f.key === 'gender' ? 'Decides “Son of / Daughter of” on the certificate'
+      : ['fatherName', 'motherName'].includes(f.key) ? 'Printed on the certificate after “Son / Daughter of”'
+      : f.key === 'dob' ? 'Full date (DD/MM/YYYY) — printed on the certificate as “born on”' : '',
   })
   return [
     S('intro', 'Photo', [X('photo', 'Photograph', 'file', 'optional', 'applicant')]),

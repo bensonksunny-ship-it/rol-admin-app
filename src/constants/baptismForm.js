@@ -20,8 +20,9 @@ export const BAPTISM_DECLARATION_TEXT =
 
 export const BAPTISM_PASTOR_SIGNOFF = ['S/d Pr. Benson K Sunny', 'Senior Pastor, ROLCC']
 
-// Set true if the pastoral office wants the mother's name to be mandatory too.
-export const MOTHER_NAME_REQUIRED = false
+// Father's & Mother's Name and the full Date of Birth are printed on the Certificate
+// of Baptism ("Son/Daughter of … born on …"), so all three are required (Dec 2026).
+export const MOTHER_NAME_REQUIRED = true
 export const GENDER_REQUIRED_MESSAGE = 'Gender selection is required to generate your official Certificate of Baptism.'
 
 // Candidate Information fields, in form order. `required` fields left blank in
@@ -47,10 +48,10 @@ export const BAPTISM_FIELDS = [
   { key: 'altPhone',      label: 'Alternate Phone', required: false, type: 'tel' },
   { key: 'email',         label: 'Email',           required: false, type: 'email' },
   { key: 'cellName',      label: 'Cell Group',      required: false },
-  // Asked of the applicant (never pre-filled). Caring assigns the formal Batch No. /
+  // Asked of the applicant (never pre-filled). The batch / service date is not asked:
+  // it comes from the baptism event the applicant is added to. Caring assigns the Batch No. /
   // Serial No. when reviewing the submitted application.
   { key: 'baptismPlace',  label: 'Baptism Place',   required: false, placeholder: 'e.g. Church baptistry, Bangalore' },
-  { key: 'preferredBatchDate', label: 'Preferred Batch / Service Date', required: false, type: 'date' },
 ]
 
 export const hasValue = (v) => v !== null && v !== undefined && String(v).trim() !== ''

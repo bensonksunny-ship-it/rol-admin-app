@@ -12,7 +12,7 @@ const optionText = (q, i) => (Number.isInteger(i) && i >= 0 && q.options[i] != n
  * paper = { name, questions: [{ id, text, options }], answers: { id: index },
  *           answerKey: { id: index } | null, score, total, passCount, passed, submittedAt }
  */
-export async function downloadBaptismExamPaper(paper) {
+export async function downloadBaptismExamPaper(paper, { onePage = false } = {}) {
   const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
   const doc = new jsPDF({ unit: 'mm', format: 'a4' })
   const W = doc.internal.pageSize.getWidth()
@@ -32,10 +32,11 @@ export async function downloadBaptismExamPaper(paper) {
   const when = paper.submittedAt ? new Date(paper.submittedAt) : null
   doc.setTextColor(15, 23, 42)
   doc.setFont('helvetica', 'bold'); doc.setFontSize(22)
-  doc.text(`${paper.score} / ${paper.total}`, M, 44)
+  const scored = Number.isFinite(paper.score)
+  doc.text(scored ? `${paper.score} / ${paper.total}` : 'Answer sheet', M, 44)
   doc.setFontSize(11)
-  doc.setTextColor(...(paper.passed ? [4, 120, 87] : [185, 28, 28]))
-  doc.text(`${pct}%  ·  ${paper.passed ? 'PASSED' : 'NOT PASSED'}`, M, 51)
+  doc.setTextColor(...(!scored ? [71, 85, 105] : paper.passed ? [4, 120, 87] : [185, 28, 28]))
+  doc.text(scored ? `${pct}%  ·  ${paper.passed ? 'PASSED' : 'NOT PASSED'}` : 'Score not available', M, 51)
   doc.setTextColor(71, 85, 105); doc.setFont('helvetica', 'normal'); doc.setFontSize(9)
   doc.text(`Pass mark ${paper.passCount} of ${paper.total} (${BAPTISM_EXAM_PASS_PERCENT}%)${when && !Number.isNaN(when.getTime()) ? `  ·  Submitted ${when.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}` : ''}`, M, 57)
 
@@ -43,7 +44,7 @@ export async function downloadBaptismExamPaper(paper) {
   autoTable(doc, {
     startY: 63,
     margin: { left: M, right: M },
-    head: [keyed ? ['#', 'Question', 'Your answer', 'Correct answer', ''] : ['#', 'Question', 'Your answer']],
+    head: [keyed ? ['#', 'Question', paper.answerLabel || 'Your answer', 'Correct answer', ''] : ['#', 'Question', paper.answerLabel || 'Your answer']],
     body: paper.questions.map((q, i) => {
       const mine = paper.answers?.[q.id]
       const right = keyed && Number(mine) === Number(paper.answerKey[q.id])
@@ -51,7 +52,8 @@ export async function downloadBaptismExamPaper(paper) {
         ? [i + 1, q.text, optionText(q, mine), optionText(q, paper.answerKey[q.id]), right ? 'Correct' : 'Wrong']
         : [i + 1, q.text, optionText(q, mine)]
     }),
-    styles: { fontSize: 8.5, cellPadding: 2, valign: 'top', overflow: 'linebreak' },
+    // onePage (staff Download): smaller type so all 20 questions fit one A4 sheet.
+    styles: { fontSize: onePage ? 7 : 8.5, cellPadding: onePage ? 1.2 : 2, valign: 'top', overflow: 'linebreak' },
     headStyles: { fillColor: NAVY, textColor: 255, fontStyle: 'bold' },
     columnStyles: keyed
       ? { 0: { cellWidth: 8 }, 1: { cellWidth: 70 }, 4: { cellWidth: 16, fontStyle: 'bold' } }
