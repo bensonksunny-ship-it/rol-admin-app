@@ -16,7 +16,7 @@ import {
   ENGAGEMENT_TYPES,
 } from '../../utils/pcsEngagement'
 import { deaconStatusOf, deaconSummary, canManageDeacons, logDeaconGuard } from '../../utils/deaconOffice'
-import {
+import { withApplicationCertificateFields,
   getPerson,
   getDelightVisitorById,
   getMemberProfileWithContext,
@@ -76,7 +76,7 @@ import { findMarriageEventFor, coupleForApplication, personPrefillFromPcs } from
 import { Pencil, Download, CheckCircle2, Trash2, ChevronLeft, ChevronDown } from 'lucide-react'
 import { downloadPastoralClosureLetter } from '../../utils/pastoralClosureLetter'
 import DeaconOfficeCard from './DeaconOfficeCard'
-import { baptismCertificateEligibility, inHouseBaptism, baptismRegNo, printOrDownloadBaptismCertificates, certificateMissing, certificateIsoDate } from '../../utils/baptismCertificate'
+import { baptismCertificateEligibility, inHouseBaptism, baptismRegNo, printOrDownloadBaptismCertificates, certificateIsoDate } from '../../utils/baptismCertificate'
 import BaptismCertificatePreview from './BaptismCertificatePreview'
 import BaptismCertificateDetailsModal from './BaptismCertificateDetailsModal'
 import BaptismEntryProgress from './BaptismEntryProgress'
@@ -1801,7 +1801,9 @@ export default function PcsTab({
                                   </div>
                                 )
                               }
-                              const cert = () => [{
+                              // Parents / date of birth / certificate number: the Baptism application
+                              // first, then this profile (withApplicationCertificateFields).
+                              const cert = () => withApplicationCertificateFields([{
                                 inHouse: true,
                                 name: getOfficialName({ ...entry, ...f, legalName: entry.legalName }),
                                 // Not printed: shown in the missing-details prompt / used to save it.
@@ -1816,23 +1818,14 @@ export default function PcsTab({
                                 baptismDate: f.baptismDate || '',
                                 officiant: pcsExpandedProfile?.baptismOfficiant || '',
                                 regNo: baptismRegNo(f.baptismBatch, f.baptismSerialNo),
-                              }]
-                              const run = async (fn) => {
-                                setPcsCertBusy(true)
-                                try { await fn(cert()) } catch (e) { console.error('Baptism certificate', e); alert('Could not create the certificate. Please try again.') }
-                                setPcsCertBusy(false)
-                              }
+                              }]).catch(() => null)
                               return (
                                 <div className="pt-1 flex gap-2">
-                                  <button type="button" disabled={pcsCertBusy} onClick={() => setPcsCertPreview({ entryId: entry.id, certs: cert() })}
+                                  <button type="button" disabled={pcsCertBusy} onClick={async () => { const certs = await cert(); if (certs) setPcsCertPreview({ entryId: entry.id, certs }) }}
                                     className="flex-1 min-h-[40px] rounded-xl bg-[#1e3a5f] text-white text-sm font-bold hover:bg-[#16304f] disabled:opacity-60">
                                     Preview Certificate
                                   </button>
-                                  <button type="button" disabled={pcsCertBusy} onClick={() => {
-                                    const certs = cert()
-                                    if (certificateMissing(certs[0]).any) setPcsCertGate({ entryId: entry.id, certs })
-                                    else run(printOrDownloadBaptismCertificates)
-                                  }}
+                                  <button type="button" disabled={pcsCertBusy} onClick={async () => { const certs = await cert(); if (certs) setPcsCertGate({ entryId: entry.id, certs }) }}
                                     className="min-h-[40px] px-4 rounded-xl border-2 border-[#1e3a5f] text-[#1e3a5f] text-sm font-bold hover:bg-slate-50 disabled:opacity-60">
                                     {pcsCertBusy ? 'Preparing…' : 'Print / Download PDF'}
                                   </button>

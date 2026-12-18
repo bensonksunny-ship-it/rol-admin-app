@@ -102,11 +102,11 @@ function CameraCapture({ onCapture, onCancel, onUnavailable }) {
  * with Retake Photo (live camera) and Upload Photo (JPG / PNG), and Restore original
  * while a replacement is unsaved. `value` = data URL shown; `original` = the saved one.
  */
-export default function ApplicationPhotoField({ value, original, onChange, name }) {
-  const [camera, setCamera] = useState(false)
+export default function ApplicationPhotoField({ value, original, onChange, name, startCamera = false }) {
+  const hasCamera = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
+  const [camera, setCamera] = useState(() => startCamera && hasCamera) // "Retake Photo" from the row opens straight to the camera
   const [error, setError] = useState('')
   const fileRef = useRef(null)
-  const hasCamera = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
 
   const pick = async (e) => {
     const file = e.target.files?.[0]

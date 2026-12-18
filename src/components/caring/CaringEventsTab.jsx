@@ -7,10 +7,10 @@ import { canMakeCaringDecisions } from '../../utils/access'
 import {
   subscribeCaringEvents, saveCaringEvent, deleteCaringEvent, getPCSEntries, getDepartmentChildren,
   setCaringEventStatus, subscribeSubmittedDedicationApplications, revealDedicationApplication, getDedicationSecretName,
-  getMemberProfile, subscribeDelightVisitors, updateCaringEventParticipants, subscribeApplicationsByStatus,
+  getMemberProfile, withApplicationCertificateFields, subscribeDelightVisitors, updateCaringEventParticipants, subscribeApplicationsByStatus,
 } from '../../services/firestore'
 import { renameEventParticipants, liveNameLookup } from '../../utils/caringEventNames'
-import { printOrDownloadBaptismCertificates, downloadBaptismCertificates, baptismRegNo, certificateMissing } from '../../utils/baptismCertificate'
+import { printOrDownloadBaptismCertificates, downloadBaptismCertificates, baptismRegNo } from '../../utils/baptismCertificate'
 import BaptismCertificatePreview from './BaptismCertificatePreview'
 import BaptismCertificateDetailsModal from './BaptismCertificateDetailsModal'
 import BaptismRecordActions from './BaptismRecordActions'
@@ -562,7 +562,9 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
   // Certificate of Baptism data for baptism-event participants: name/serial from the
   // event, Native Place from PCS, parents from linked parent profiles (adult-child
   // links on member_profiles). Unknown values leave the template's line blank.
-  const baptismCerts = async (ev, list) => Promise.all(list.map(async (p) => {
+  // Parents, date of birth and certificate number: the Baptism application first,
+  // then profile / PCS (withApplicationCertificateFields → resolveCertificateFields).
+  const baptismCerts = async (ev, list) => withApplicationCertificateFields(await Promise.all(list.map(async (p) => {
     const pcs = pcsEntries.find((e) => e.id === p.pcsEntryId)
     const vid = pcs?.visitorId || p.visitorId
     const profile = vid ? await getMemberProfile(vid).catch(() => null) : null
@@ -583,19 +585,18 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
       officiant: ev.officiant || '',
       regNo: baptismRegNo(ev.batchCode, p.serialNo),
     }
-  }))
+  })), list.map((p) => findApplication(ev, p, eventApps.baptism, new Set()).app || null))
   const runCerts = async (busyKey, ev, list, action) => {
     setCertBusy(busyKey)
     try {
       const certs = await baptismCerts(ev, list)
       const filename = list.length > 1 ? `${ev.batchCode || 'Baptism'}_Baptism_Certificates.pdf` : undefined
-      // Print / Download: anyone missing parents, date of birth or a certificate number
-      // is asked for them first (BaptismCertificateDetailsModal saves them to PCS).
+      // Print / Download: always "Complete the certificate" first — parents, date of birth
+      // and certificate number confirmed (pre-filled from the Baptism application, then
+      // PCS) and saved back to both (BaptismCertificateDetailsModal), then the PDF.
       // 'preview-download' (a row's ⋮ menu): the preview offers just Download PDF.
       if (action === 'preview' || action === 'preview-download') setCertPreview({ certs, filename, downloadOnly: action === 'preview-download' })
-      else if (certs.some((c) => certificateMissing(c).any)) setCertGate({ certs, filename, action })
-      else if (action === 'download') await downloadBaptismCertificates(certs, filename)
-      else await printOrDownloadBaptismCertificates(certs, filename)
+      else setCertGate({ certs, filename, action })
     } catch (e) {
       console.error('Baptism certificates', e)
       alert('Could not create the certificate. Please try again.')
@@ -855,18 +856,41 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
           <p className="text-xs text-slate-500">
             {t.label}{ev.officiant ? ` · Officiated by ${ev.officiant}` : ''}{ev.notes ? ` · ${ev.notes}` : ''}
           </p>
-          <div className="overflow-x-auto -mx-4 px-4">
+          {/* Baptism Service (Dec 2026, user's call): ONE list per candidate — Serial · Name +
+              application progress · View stages / Open application · ⋮ (certificate, form,
+              exam) — the participant table and Application Form Progression merged. */}
+          {isBap && (
+            <EventApplicationProgress merged ev={ev} apps={eventApps.baptism} events={events || []} baptismApps={baptismInProcess}
+              rights={{ canCaring: canEdit, canDecide: canDelete, by: savedBy }} onOpenProfile={openApplicationProfile}
+              serialOf={(p) => (p.serialNo ? serialLabel(p.serialNo) : '—')}
+              loadCert={(p) => baptismCerts(ev, [p]).then(([c]) => c)}
+              nameOf={(p) => revealedNames[p.key] || participantTitle(ev.type, p)}
+              badgesOf={(p) => (
+                <>
+                  {p.isSurprise && !revealedNames[p.key] && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-violet-100 text-violet-700 border border-violet-200">🔒 Surprise name</span>}
+                  {p.isSurprise && canReveal && !revealedNames[p.key] && (
+                    <button type="button" onClick={() => revealFor(p)} className="text-xs font-bold text-violet-700 hover:underline">Reveal Confidential Name</button>
+                  )}
+                  {warnings.includes(p.key) && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">No profile record</span>}
+                </>
+              )}
+              menuItems={(p) => [
+                { label: 'Preview Certificate', icon: <Eye className="w-4 h-4" />, onClick: () => runCerts(p.key, ev, [p], 'preview-download'), disabled: !!certBusy, busy: certBusy === p.key },
+              ]} />
+          )}
+          {!isBap && (
+          <div className="overflow-x-auto -mx-3 px-3 sm:-mx-5 sm:px-5">
             {/* Baptism Service (Dec 2026, user's call): Serial · Name · Certificate · ⋮ only —
                 the batch is on the event header and PCS syncs silently (a problem still shows). */}
-            <table className={`w-full text-sm ${isBap ? 'min-w-[360px]' : 'min-w-[520px]'}`}>
+            <table className={`w-full text-sm ${isBap ? 'table-fixed' : 'min-w-[520px]'}`}>
               <thead>
                 <tr className="text-left text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-200">
-                  <th className="py-1.5 pr-3">Serial</th>
+                  <th className={`py-1.5 pr-3 ${isBap ? 'w-20' : ''}`}>Serial</th>
                   <th className="py-1.5 pr-3">Name</th>
                   {!isBap && <th className="py-1.5 pr-3">Membership No.</th>}
                   {!isBap && <th className="py-1.5 pr-3">Batch</th>}
                   {!isBap && <th className="py-1.5">Status</th>}
-                  {isBap && <th className="py-1.5 pl-1 w-10"><span className="sr-only">Actions</span></th>}
+                  {isBap && <th className="py-1.5 pl-1 w-11"><span className="sr-only">Actions</span></th>}
                 </tr>
               </thead>
               <tbody>
@@ -875,7 +899,7 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
                   return (
                   <tr key={p.key} className="border-b border-slate-100 last:border-0">
                     <td className="py-2 pr-3 font-bold text-indigo-700">{p.serialNo ? serialLabel(p.serialNo) : '—'}</td>
-                    <td className="py-2 pr-3 text-slate-800">
+                    <td className="py-2 pr-3 text-slate-800 min-w-0 break-words">
                       {shown}
                       {p.isSurprise && !revealedNames[p.key] && <span className="ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-violet-100 text-violet-700 border border-violet-200">🔒 Surprise name</span>}
                       {p.isSurprise && canReveal && !revealedNames[p.key] && (
@@ -900,7 +924,7 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
                       </td>
                     )}
                     {isBap && (
-                      <td className="py-2 pl-1 text-right">
+                      <td className="py-2 pl-1 w-11 text-right align-middle">
                         <BaptismRecordActions variant="menu" name={shown} canEdit={canEdit}
                           app={findApplication(ev, p, eventApps.baptism, new Set()).app}
                           extraItems={[
@@ -914,22 +938,20 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
               </tbody>
             </table>
           </div>
+          )}
           {/* Inside a Marriage & Engagement pair the wedding shows the couple's application once. */}
-          {EVENT_APP_TYPE[ev.type] && !(inPair && ev.type === 'engagement') && (
+          {!isBap && EVENT_APP_TYPE[ev.type] && !(inPair && ev.type === 'engagement') && (
             <EventApplicationProgress ev={ev} apps={eventApps[EVENT_APP_TYPE[ev.type]]} events={events || []} baptismApps={baptismInProcess}
               rights={{ canCaring: canEdit, canDecide: canDelete, by: savedBy }} onOpenProfile={openApplicationProfile} />
           )}
           <div className="flex flex-wrap items-center gap-2">
             {ev.type === 'baptism' && (ev.participants || []).length > 0 ? (
               <>
-                {/* Official Certificate of Baptism template — one page per participant */}
+                {/* Official Certificate of Baptism template — one page per participant.
+                    Print / Download is offered inside the preview only (Dec 2026, user's call). */}
                 <button type="button" disabled={!!certBusy} onClick={() => runCerts(ev.id, ev, ev.participants, 'preview')}
                   className="px-2.5 py-1 text-xs rounded-lg font-bold bg-[#1e3a5f] text-white hover:bg-[#16304f] disabled:opacity-60">
                   {certBusy === ev.id ? 'Preparing…' : 'Preview Certificates'}
-                </button>
-                <button type="button" disabled={!!certBusy} onClick={() => runCerts(ev.id, ev, ev.participants, 'print')}
-                  className="px-2.5 py-1 text-xs rounded-lg font-bold border border-[#1e3a5f] text-[#1e3a5f] hover:bg-slate-50 disabled:opacity-60">
-                  Print / Download PDF
                 </button>
               </>
             ) : churchRoleOf(ev) === 'participating' ? (
@@ -984,7 +1006,7 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
   )
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-5">
+    <div className="w-full space-y-5 pb-24 lg:pb-0">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-slate-800">Pastoral Events & Lifecycle Registry</h2>
@@ -1082,15 +1104,16 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
               <div key={row.key} className={`bg-white rounded-2xl border border-slate-200 border-l-4 ${theme.accent} shadow-sm overflow-hidden`}>
                 {header(row.key, open, theme, t.short, ev.batchCode)}
                 {open && (
-                  <div className={`border-t border-slate-100 ${theme.tint} p-4 sm:p-5 space-y-4`}>
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-                      {tile('Status', statusPill(ev.status === 'completed'))}
-                      {tile('Date & time', when(ev) || '—')}
-                      {tile('Participants', countLabel(ev.participants?.length || 0))}
-                      {roleSideTile(ev)}
-                      {tile('Venue', ev.venue, true)}
+                  <div className={`border-t border-slate-100 ${theme.tint} p-2 sm:p-5 space-y-3 sm:space-y-4`}>
+                    {/* One summary line (Dec 2026, user's call): Status · Date & time · Participants · Venue */}
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-1 text-sm text-slate-700">
+                      {statusPill(ev.status === 'completed')}
+                      {[when(ev), countLabel(ev.participants?.length || 0), ev.venue].filter(Boolean).map((s) => (
+                        <span key={s} className="min-w-0 break-words"><span className="text-slate-300" aria-hidden>· </span>{s}</span>
+                      ))}
+                      {(churchRoleOf(ev) || churchSideOf(ev)) && <span className="flex flex-wrap gap-1.5">{roleSideBadges(ev)}</span>}
                     </div>
-                    <div className="rounded-2xl bg-white border border-slate-200 p-4 sm:p-5 space-y-3 shadow-sm">
+                    <div className="rounded-2xl bg-white border border-slate-200 p-3 sm:p-5 space-y-3 shadow-sm">
                       {eventDetails(ev)}
                     </div>
                   </div>

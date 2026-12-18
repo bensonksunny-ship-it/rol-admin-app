@@ -85,6 +85,41 @@ export function couplePartnerOf(ev, p) {
 // so stale or per-batch numbers can't offset it. `baptismSerialRenumbering`
 // re-indexes every stored serial the same way.
 
+// ── One row per person in a baptism batch (Dec 2026) ─────────────────────────
+// "Add to Batch" once appended someone already on the batch (BAP-2026-B10: Priya
+// twice). Two rows are the same person when they share the application, PCS entry,
+// D-Light visitor or person record — or have the same name and one row has none of
+// those (a typed-in name). Two different people who merely share a name are kept.
+const normName = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ')
+const personKeys = (p) => [
+  p?.applicationId && `a:${p.applicationId}`, p?.pcsEntryId && `p:${p.pcsEntryId}`,
+  p?.visitorId && `v:${p.visitorId}`, p?.personId && `x:${p.personId}`,
+].filter(Boolean)
+export function sameEventPerson(a, b) {
+  const ka = personKeys(a)
+  const kb = personKeys(b)
+  if (ka.some((k) => kb.includes(k))) return true
+  return (!ka.length || !kb.length) && !!normName(a?.name) && normName(a?.name) === normName(b?.name)
+}
+const LINK_FIELDS = ['applicationId', 'pcsEntryId', 'visitorId', 'personId', 'membershipNumber']
+/**
+ * Baptism rows with repeats removed: the first row (lowest serial) is kept and takes
+ * any link it lacks from the dropped one. Returns null when there is nothing to drop.
+ */
+export function dedupeBaptismParticipants(participants) {
+  const out = []
+  let dropped = 0
+  for (const p of participants || []) {
+    const i = out.findIndex((q) => sameEventPerson(q, p))
+    if (i < 0) { out.push(p); continue }
+    dropped++
+    const fill = Object.fromEntries(LINK_FIELDS.filter((f) => !out[i][f] && p[f]).map((f) => [f, p[f]]))
+    out[i] = { ...out[i], ...fill }
+  }
+  return dropped ? out : null
+}
+const uniqueBaptismRows = (participants) => dedupeBaptismParticipants(participants) || participants || []
+
 const baptismBatchOrder = (a, b) =>
   String(a.date || '').localeCompare(String(b.date || ''))
   || String(a.batchCode || '').localeCompare(String(b.batchCode || ''))
@@ -97,7 +132,7 @@ const baptismBatchOrder = (a, b) =>
 export function baptismSerialStart(events, batch) {
   const before = (events || []).filter((e) => e.type === 'baptism' && e.id !== batch?.id
     && baptismBatchOrder(e, { createdAt: null, ...batch }) < 0)
-  return before.reduce((sum, e) => sum + (e.participants?.length || 0), 0) + 1
+  return before.reduce((sum, e) => sum + uniqueBaptismRows(e.participants).length, 0) + 1
 }
 
 /** Baptism participants of one batch numbered start, start+1, … in row order. */
@@ -108,14 +143,18 @@ export function numberBaptismBatch(participants, events, batch) {
 
 /**
  * Re-index every baptism serial in batch order (oldest batch first, row order within
- * a batch). Returns only the events whose numbers change: [{ event, participants }].
+ * a batch), dropping repeated people. Returns only the events whose rows change:
+ * [{ event, participants }].
  */
 export function baptismSerialRenumbering(events) {
   let n = 0
   const out = []
   for (const ev of (events || []).filter((e) => e.type === 'baptism').sort(baptismBatchOrder)) {
-    const participants = (ev.participants || []).map((p) => ({ ...p, serialNo: ++n }))
-    if (participants.some((p, i) => Number(ev.participants[i].serialNo) !== p.serialNo)) out.push({ event: ev, participants })
+    // Repeated people are dropped here too, so the batch shows (and is re-saved) once each.
+    const rows = uniqueBaptismRows(ev.participants)
+    const participants = rows.map((p) => ({ ...p, serialNo: ++n }))
+    if (rows.length !== (ev.participants || []).length
+      || participants.some((p, i) => Number(ev.participants[i].serialNo) !== p.serialNo)) out.push({ event: ev, participants })
   }
   return out
 }

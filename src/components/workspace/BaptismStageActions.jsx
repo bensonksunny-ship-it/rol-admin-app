@@ -11,7 +11,7 @@ import { getMemberDisplayName } from '../../utils/displayName'
 import BaptismExamReview from '../caring/BaptismExamReview'
 import { eventForApplication } from '../../utils/pastoralApplications'
 import { applicationName } from '../../utils/applicationProgress'
-import { baptismSerialStart } from '../../constants/caringEvents'
+import { baptismSerialStart, sameEventPerson } from '../../constants/caringEvents'
 
 const fmtD = (d) => {
   const dt = d instanceof Date ? d : typeof d?.toDate === 'function' ? d.toDate() : d ? new Date(d) : null
@@ -323,7 +323,13 @@ export default function BaptismStageActions({ app, cur, events = [], rights }) {
               const person = pcs
                 ? { pcsEntryId: pcs.id, visitorId: pcs.visitorId || '', personId: pcs.personId || '', name: pcs.name || '', membershipNumber: pcs.membershipNumber || '' }
                 : { name: officialName }
-              await saveCaringEvent({ ...ev, participants: [...(ev.participants || []), { key: newKey(), ...person, applicationId: app.id, serialNo }] }, { previous: ev, savedBy: by })
+              // Already on this batch (added from PCS earlier): link that row, never add a second one.
+              const row = { ...person, applicationId: app.id }
+              const at = (ev.participants || []).findIndex((p) => sameEventPerson(p, row))
+              const participants = at >= 0
+                ? ev.participants.map((p, i) => (i === at ? { ...p, applicationId: p.applicationId || app.id, pcsEntryId: p.pcsEntryId || row.pcsEntryId || '' } : p))
+                : [...(ev.participants || []), { key: newKey(), ...row, serialNo }]
+              await saveCaringEvent({ ...ev, participants }, { previous: ev, savedBy: by })
               await updateApplication('baptism', app.id, { status: 'approved', linkedEventId: ev.id, decidedBy: app.decidedBy || by, decidedAt: app.decidedAt || new Date() })
               await syncApplicationToProfile('baptism', app, by).catch(() => {})
             }, `Added to the baptism on ${fmtD(ev?.date) || 'the chosen date'}. Mark it completed once baptised.`)}>

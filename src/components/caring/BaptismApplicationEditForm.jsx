@@ -27,7 +27,7 @@ function nameParts(app) {
  * (saveBaptismApplicationEdits); `onSaved(patchedApp, result)` lets the opener show
  * the refreshed A4 sheet straight away. Names only — never internal ids.
  */
-export default function BaptismApplicationEditForm({ app, onCancel, onSaved }) {
+export default function BaptismApplicationEditForm({ app, onCancel, onSaved, startCamera = false }) {
   const { userProfile } = useAuth()
   const [values, setValues] = useState(() => ({
     ...nameParts(app),
@@ -86,7 +86,7 @@ export default function BaptismApplicationEditForm({ app, onCancel, onSaved }) {
         <section>
           <h3 className="text-[11px] font-extrabold uppercase tracking-[.15em] text-blue-700 border-b-2 border-blue-700 pb-1">Candidate Information</h3>
           <div className="mt-3">
-            <ApplicationPhotoField value={photo} original={app?.photoDataUrl || ''} onChange={setPhoto}
+            <ApplicationPhotoField startCamera={startCamera} value={photo} original={app?.photoDataUrl || ''} onChange={setPhoto}
               name={app?.prefill?.displayName || [values.firstName, values.lastName].filter(Boolean).join(' ')} />
           </div>
           <div className="mt-3">

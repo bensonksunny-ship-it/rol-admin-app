@@ -78,13 +78,67 @@ export function certificateIsoDate(v) {
   const s = ddmmyyyy(v)
   return s ? `${s.slice(6)}-${s.slice(3, 5)}-${s.slice(0, 2)}` : ''
 }
-/** The number printed after "CERTIFICATE NO:": one entered by Caring, else the batch
- *  serial ("BAP-2026-B3 / #05"). A batch code without a serial is not a number — ''. */
+/** The number printed after "CERTIFICATE NO:" — only one entered by Caring
+ *  (baptismCertificateNo / the application's certificateNo). The batch code and ROL
+ *  serial ("BAP-2026-B10 / #44", `regNo`) are NOT a certificate number (user's call,
+ *  Dec 2026) and are never printed there. */
 export function certificateNumber(c) {
-  const entered = String(c?.certificateNo || '').trim()
-  if (entered) return entered
-  const reg = String(c?.regNo || '').trim()
-  return /#\d/.test(reg) ? reg : ''
+  return String(c?.certificateNo || '').trim()
+}
+
+// The keys each certificate field may be saved under (application form, PCS, profile).
+const CERT_FIELD_KEYS = {
+  fatherName: ['fatherName', 'father', 'fathersName'],
+  motherName: ['motherName', 'mother', 'mothersName'],
+  dob: ['dob', 'dateOfBirth', 'birthDate'],
+  certificateNo: ['certificateNo', 'baptismCertificateNo'],
+}
+// An added application question that asks for the same thing (applicant.customAnswers).
+const CERT_FIELD_QUESTION = {
+  fatherName: /father/i,
+  motherName: /mother/i,
+  dob: /date of birth|birth ?date|\bd\.?o\.?b\b/i,
+  certificateNo: /certificate\s*(no|number|#)/i,
+}
+
+/**
+ * The ONE resolver for a Certificate of Baptism's four details: { fatherName,
+ * motherName, dob (yyyy-MM-dd), certificateNo }, '' where nothing is saved. Each field
+ * is taken from the first source that has it:
+ *   the Baptism application (the applicant's answers, its added questions, its PCS
+ *   pre-fill, its certificateNo) → member profile → PCS entry → `cert` (the values a
+ *   certificate was already built with).
+ * Used by the candidate's status line, "Complete the certificate" and the PDF, so
+ * saved data never shows as missing in one place and present in another.
+ */
+export function resolveCertificateFields({ application = null, profile = null, pcs = null, cert = null } = {}) {
+  const app = application || {}
+  const fromRecord = (rec, field) => {
+    if (!rec) return ''
+    for (const k of CERT_FIELD_KEYS[field]) {
+      const v = rec[k]
+      if (v !== null && v !== undefined && (typeof v.toDate === 'function' || String(v).trim())) return v
+    }
+    return ''
+  }
+  const fromAnswers = (field) => {
+    const hit = (app.applicant?.customAnswers || []).find((a) => CERT_FIELD_QUESTION[field].test(String(a?.question || a?.label || ''))
+      && String(a?.answer ?? '').trim() && typeof a.answer !== 'boolean')
+    return hit ? hit.answer : ''
+  }
+  const candidates = (field) => [
+    fromRecord(app.applicant, field), fromAnswers(field), fromRecord(app.prefill, field),
+    field === 'certificateNo' ? app.certificateNo : '',
+    fromRecord(profile, field), fromRecord(pcs, field), fromRecord(cert, field),
+  ]
+  const text = (field) => String(candidates(field).find((v) => String(v ?? '').trim()) ?? '').trim()
+  return {
+    fatherName: text('fatherName'),
+    motherName: text('motherName'),
+    // The first date that reads as a full date (a half-typed one doesn't hide a good one).
+    dob: candidates('dob').map(certificateIsoDate).find(Boolean) || '',
+    certificateNo: text('certificateNo'),
+  }
 }
 
 /** What a certificate still lacks before it can be printed: { parents, dob, certificateNo, any }. */

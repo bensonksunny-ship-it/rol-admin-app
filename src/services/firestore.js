@@ -42,9 +42,9 @@ import { SCHEDULER_FIELDS, schedulerFields, schedulerStamp } from '../utils/song
 import { splitNames } from '../utils/programPeople'
 import { TEMP_ACCESS_COLLECTION, TEMP_ACCESS_LOG_COLLECTION, TEMP_ACCESS_GRANTEE_DEPARTMENT, MAX_TEMP_ACCESS_HOURS, isGrantableDepartment } from '../utils/tempAccess'
 import { normalizeMemberName, cellConflictMessage } from '../utils/cellDuplicates'
-import { couplePartnerOf } from '../constants/caringEvents'
+import { couplePartnerOf, dedupeBaptismParticipants } from '../constants/caringEvents'
 import { extractApplicationDocuments, sharedDocsFingerprint, mergeIntoVault, vaultToSharedDocuments, applicationDisplayName, sharedDocTypeLabel } from '../utils/sharedDocuments'
-
+import { resolveCertificateFields } from '../utils/baptismCertificate'
 // Firestore's writes reject any `undefined` field value, including ones nested inside
 // array elements (e.g. one row of a dynamically-built assignments array). Recursively
 // drops them so payloads assembled from loosely-typed UI state can't fail the write.
@@ -9981,6 +9981,9 @@ export async function saveCaringEvent(event, { previous = null, savedBy = '' } =
   if (previous) await undoCaringEventSync(previous)
   const ref = event.id ? doc(db, CARING_EVENTS, event.id) : doc(collection(db, CARING_EVENTS))
   const full = plain({ ...event, id: ref.id })
+  // A baptism batch holds each person once (the first row is kept; serials are
+  // re-indexed by the Events tab's baptismSerialRenumbering).
+  if (full.type === 'baptism') full.participants = dedupeBaptismParticipants(full.participants) || full.participants || []
   full.participants = await attachEventApplications(full.type, ref.id, full.participants || [])
   const { log, warnings } = await syncCaringEvent(full)
   delete full.id
@@ -10878,6 +10881,38 @@ async function markSharedIdProofPurged(token, url) {
  * latest Baptism application (applicant.* + certificateNo). Blank values are skipped,
  * so nothing already recorded is cleared. Returns the values written.
  */
+/** The person's latest Baptism application (not cancelled / rejected) as a snapshot, or null. */
+async function latestBaptismApplicationDoc(pcsEntryId) {
+  if (!db || !pcsEntryId) return null
+  const snap = await getDocs(query(collection(db, BAPTISM_APPLICATIONS), where('pcsEntryId', '==', pcsEntryId)))
+  const ms = (d) => d.data().submittedAt?.toMillis?.() || d.data().createdAt?.toMillis?.() || 0
+  return snap.docs.filter((d) => !['cancelled', 'rejected'].includes(d.data().status)).sort((a, b) => ms(b) - ms(a))[0] || null
+}
+
+/**
+ * Certificate fields as the person's Baptism application has them (the applicant's
+ * answer, else its PCS pre-fill): { fatherName, motherName, dob, certificateNo } —
+ * '' where the application has nothing. Used to pre-fill "Complete the certificate".
+ */
+export async function getBaptismApplicationCertificateFields(pcsEntryId) {
+  const d = await latestBaptismApplicationDoc(pcsEntryId).catch(() => null)
+  return resolveCertificateFields({ application: d?.data() || null })
+}
+
+/**
+ * Certificates with their four details (parents, date of birth, certificate number)
+ * resolved from the person's Baptism application first, then what each certificate
+ * already carries from the member profile / PCS (resolveCertificateFields). `apps[i]`
+ * = an application already in hand for certs[i]; otherwise the latest one is read.
+ * The status line, "Complete the certificate" and the PDF all start from this.
+ */
+export async function withApplicationCertificateFields(certs, apps = []) {
+  return Promise.all((certs || []).map(async (c, i) => {
+    const application = apps[i] || (c?.pcsEntryId ? (await latestBaptismApplicationDoc(c.pcsEntryId).catch(() => null))?.data() || null : null)
+    return { ...c, ...resolveCertificateFields({ application, cert: c }) }
+  }))
+}
+
 export async function saveBaptismCertificateDetails({ pcsEntryId = '', visitorId = '', fatherName, motherName, dob, certificateNo }, updatedBy = '') {
   if (!db) throw new Error('Database not available')
   const clean = (v) => String(v ?? '').trim()
@@ -10895,9 +10930,7 @@ export async function saveBaptismCertificateDetails({ pcsEntryId = '', visitorId
   // The Baptism application record (latest one that was not cancelled).
   if (pcsEntryId) {
     try {
-      const snap = await getDocs(query(collection(db, BAPTISM_APPLICATIONS), where('pcsEntryId', '==', pcsEntryId)))
-      const ms = (d) => d.data().submittedAt?.toMillis?.() || d.data().createdAt?.toMillis?.() || 0
-      const app = snap.docs.filter((d) => !['cancelled', 'rejected'].includes(d.data().status)).sort((a, b) => ms(b) - ms(a))[0]
+      const app = await latestBaptismApplicationDoc(pcsEntryId)
       if (app) {
         const upd = {}
         if (values.fatherName) upd['applicant.fatherName'] = values.fatherName

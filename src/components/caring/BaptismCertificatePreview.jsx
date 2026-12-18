@@ -42,7 +42,7 @@ export default function BaptismCertificatePreview({ certs: initialCerts, filenam
     try { await fn(list, filename) } catch (e) { console.error('Baptism certificate', e); setError('Could not create the certificate. Please try again.') }
     setBusy(false)
   }
-  const run = (action) => (missingCount ? setGate(action) : make(action))
+  const run = (action) => setGate(action) // always confirm the certificate details first
 
   return createPortal(
     <div className="fixed inset-0 z-[95] bg-black/60 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={gate ? undefined : onClose}>
