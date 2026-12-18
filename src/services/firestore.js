@@ -9039,6 +9039,7 @@ function mapBaptismApplication(d) {
     expiresAt: toDate(data.expiresAt),
     submittedAt: toDate(data.submittedAt),
     examOpenUntil: toDate(data.examOpenUntil),
+    examRequestedAt: toDate(data.examRequestedAt),
   }
 }
 
@@ -9404,6 +9405,19 @@ export async function saveBaptismExamSets(sets, updatedBy) {
 }
 
 /**
+ * attempts with the paper of the LAST one stored on it (its questions + answer key), so
+ * a released paper stays readable after a re-examination binds another set. Only
+ * written once the result is released, never before.
+ */
+function withPaperOnLastAttempt(cur, keyDoc) {
+  const attempts = [...(cur?.exam?.attempts || [])]
+  const last = attempts[attempts.length - 1]
+  if (!last || last.questions || !keyDoc?.answers || keyDoc.setKey !== last.setKey) return attempts
+  attempts[attempts.length - 1] = { ...last, questions: cur.examSet?.questions || [], answerKey: keyDoc.answers }
+  return attempts
+}
+
+/**
  * Bind a question set to an applicant's exam link: a complete set picked at random,
  * balanced across applicants (pickExamSet). Already bound → nothing changes, so
  * re-sending a link keeps its questions. `retake`: after a released result below the
@@ -9435,7 +9449,9 @@ export async function assignBaptismExamSet(app, { displayName = '', by = '', ret
         questions: questions.map((q) => ({ id: q.id, text: q.text.trim(), options: q.options.map((o) => o.trim()) })),
       },
       examOpenUntil: baptismExamDeadline(),
-      ...(retake ? { exam: { attempts: cur.exam.attempts || [], status: 'retake', resultsReleased: false, passed: false } } : {}),
+      // Approve Exam Start (or a retake): the questions open in the application link.
+      examStartApproved: true, examStartApprovedAt: at, examStartApprovedBy: by || '',
+      ...(retake ? { exam: { attempts: withPaperOnLastAttempt(cur, prevKey), status: 'retake', resultsReleased: false, passed: false } } : {}),
     })
     tx.set(keyRef, {
       setKey, answers: Object.fromEntries(questions.map((q) => [q.id, q.answer])),
@@ -9462,6 +9478,16 @@ export function subscribeBaptismApplicationByToken(token, onChange, onError) {
 }
 
 /**
+ * Stage 5, from the applicant's own Baptism Application link: "Proceed to Exam".
+ * Only asks; Caring's Approve Exam Start (assignBaptismExamSet) binds a question set
+ * and opens the questions. Rules allow just these two fields, once, at Stage 5.
+ */
+export async function requestBaptismExamStart(app) {
+  if (!db || !app?.id) throw new Error('Missing link')
+  await updateDoc(doc(db, BAPTISM_APPLICATIONS, app.id), { examRequested: true, examRequestedAt: serverTimestamp() })
+}
+
+/**
  * Applicant's answers from /baptism-exam (works signed-out; rules allow only `exam`,
  * one submission at a time). Stored as pending approval with no score: the marks are
  * worked out from the staff-only key wherever Caring reviews it.
@@ -9483,6 +9509,16 @@ export async function releaseBaptismExamResult(app, { by = '' } = {}) {
   if (!db || !app?.id) throw new Error('Missing application')
   const appRef = doc(db, BAPTISM_APPLICATIONS, app.id)
   const keyRef = doc(db, BAPTISM_EXAM_KEYS, app.id)
+  // First exam (Dec 2026, user's call): a fail opens the Re-examination straight away
+  // with another set, so read the bank now (outside the transaction, as when sending).
+  const firstExam = (app.exam?.attempts || []).length === 1
+  let bank = null; let ready = []; let used = []
+  if (firstExam) {
+    const bankSnap = await getDoc(doc(db, ...BAPTISM_EXAM_BANK_DOC))
+    bank = normalizeExamBank(bankSnap.exists() ? bankSnap.data() : null)
+    ready = EXAM_SET_KEYS.filter((k) => examSetComplete(bank[k]))
+    used = (await getDocs(collection(db, BAPTISM_EXAM_KEYS))).docs.flatMap((d) => d.data().usedSets || [])
+  }
   return runTransaction(db, async (tx) => {
     const cur = (await tx.get(appRef)).data()
     const key = (await tx.get(keyRef)).data()
@@ -9492,10 +9528,36 @@ export async function releaseBaptismExamResult(app, { by = '' } = {}) {
     if (!key?.answers || key.setKey !== last.setKey) throw Object.assign(new Error('Answer key missing'), { code: 'exam-key-missing' })
     const result = gradeExam(last.answers, key.answers)
     const at = nowIso()
+    if (!result.passed && attempts.length === 1 && ready.length) {
+      // Re-examination: result kept on the attempt (with its paper), another set bound,
+      // status 'retake' so the link can submit again (firestore.rules → baptism_applications).
+      const setKey = pickExamSet(ready, used, last.setKey)
+      const questions = bank[setKey].questions
+      const scored = { ...last, score: result.score, total: result.total, passed: false, passCount: result.passCount, releasedAt: at }
+      tx.update(appRef, {
+        examSet: {
+          key: setKey, assignedAt: at, displayName: String(cur.examSet?.displayName || '').trim(),
+          questions: questions.map((q) => ({ id: q.id, text: q.text.trim(), options: q.options.map((o) => o.trim()) })),
+        },
+        exam: { attempts: withPaperOnLastAttempt({ ...cur, exam: { ...cur.exam, attempts: [...attempts.slice(0, -1), scored] } }, key), status: 'retake', resultsReleased: false, passed: false },
+        examOpenUntil: baptismExamDeadline(),
+        examStartApproved: true, examStartApprovedAt: at, examStartApprovedBy: by || '',
+      })
+      tx.set(keyRef, {
+        setKey, answers: Object.fromEntries(questions.map((q) => [q.id, q.answer])),
+        usedSets: [...(key.usedSets || []), setKey],
+        assignedAt: at, assignedBy: by || 'Caring', reexamOf: { setKey: last.setKey, releasedAt: at, releasedBy: by || 'Caring' },
+      })
+      return { ...result, reexam: true }
+    }
     tx.update(appRef, {
       exam: {
         attempts: [...attempts.slice(0, -1), { ...last, score: result.score, total: result.total, passed: result.passed }],
         status: 'released', resultsReleased: true, passed: result.passed, result, releasedAt: at,
+        // Dec 2026, user's call: once released, the applicant sees their answer sheet
+        // (and can download it), so the key for THIS set goes onto the application —
+        // only now, never before release. A retake replaces `exam`, dropping it.
+        answerKey: key.answers,
       },
       examOpenUntil: baptismExamDeadline(),
     })

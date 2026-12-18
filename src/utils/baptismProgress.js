@@ -8,8 +8,9 @@
 //                             readiness from their My Workspace ribbon →
 //                             cellLeaderSignoff { status: 'completed' | 'not_ready' }.
 //   4. Baptism Class        — Caring ticks "Class attended" → classAttended { at, by };
-//                             this opens the exam link.
-//   5. Confirmation (Exam)  — /baptism-exam?token=… with one of three question sets →
+//                             this opens Stage 5 in the applicant's own link.
+//   5. Confirmation (Exam)  — inside /baptism-apply?token=…: Proceed to Exam → Caring
+//                             approves the start → one of three question sets →
 //                             submitted, result pending → Caring approves & releases it.
 //   6. Baptism              — linked to a baptism batch, done only when that event is
 //                             marked Completed; until then "Baptism is in process".
@@ -126,9 +127,11 @@ export function resolveBaptismStages(app, events = []) {
     : completed ? { state: 'done', note: 'Baptised' }
     : classStage.state !== 'done' ? { state: 'waiting', note: '' }
     : exam?.pending ? { state: 'current', note: 'Submitted · result awaiting approval' }
-    : exam?.released ? { state: 'current', note: `Result ${exam.best.score}/${exam.best.total} · below the pass mark` }
-    : exam?.retake ? { state: 'current', note: 'Retake allowed · not taken yet' }
+    : exam?.released ? { state: 'current', note: `Result ${exam.best.score}/${exam.best.total} · below the pass mark${exam.attempts >= 2 ? ` · failed ${exam.attempts} times` : ''}` }
+    : exam?.retake ? { state: 'current', note: `Re-examination ${exam.attempts} open · last ${exam.best.score}/${exam.best.total}` }
     : exam ? { state: 'current', note: `Best ${exam.best.score}/${exam.best.total} · ${exam.attempts} attempt${exam.attempts === 1 ? '' : 's'}` }
+    : app?.examSet?.key ? { state: 'current', note: 'Exam started · not submitted yet' }
+    : app?.examRequested ? { state: 'current', note: 'Waiting for approval to start the exam' }
     : { state: 'current', note: 'Not taken yet' }
   const doneStage = completed
     ? { state: 'done', note: fmt(ev.date) || 'Baptised' }
@@ -150,5 +153,5 @@ export function baptismStageSummary(app, events = []) {
   return cur ? `Stage ${cur.n} of ${stages.length}` : `All ${stages.length} stages complete`
 }
 
-/** Public exam link for an application. */
-export const baptismExamLink = (app) => (app?.id ? `${window.location.origin}/baptism-exam?token=${app.id}` : '')
+/** The applicant's link for the exam: their own Baptism Application link (Stage 5 runs inside it). */
+export const baptismExamLink = (app) => (app?.id ? `${window.location.origin}/baptism-apply?token=${app.id}` : '')

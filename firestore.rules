@@ -941,6 +941,17 @@ service cloud.firestore {
         && resource.data.status in ['submitted', 'info_requested', 'approved']
         && (resource.data.get('classAttended', {}).get('at', '') != '' || resource.data.get('linkedEventId', '') != '')
         && isExamSubmission();
+      // Stage 5 from the applicant's own application link: "Proceed to Exam" (asks only;
+      // Caring's Approve Exam Start binds the question set). Once, before any set is bound.
+      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['examRequested', 'examRequestedAt'])
+        && request.resource.data.examRequested == true
+        && request.resource.data.examRequestedAt == request.time
+        && resource.data.get('examRequested', false) != true
+        && resource.data.get('examSet', {}).get('key', '') == ''
+        && resource.data.get('exam', {}).get('passed', false) != true
+        && resource.data.get('examOpenUntil', timestamp.value(0)) > request.time
+        && resource.data.status in ['submitted', 'info_requested', 'approved']
+        && (resource.data.get('classAttended', {}).get('at', '') != '' || resource.data.get('linkedEventId', '') != '');
       // Stage 3, the cell leader's answer: also before the staff checks, for the same limit.
       allow update: if resource.data.get('cellLeaderRequest', {}).get('status', '') == 'Requested'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cellLeaderSignoff', 'cellLeaderRequest', 'examOpenUntil'])

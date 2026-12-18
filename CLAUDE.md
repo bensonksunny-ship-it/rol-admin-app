@@ -67,7 +67,7 @@ Levels for every application made through the app (Baptism, Baby Dedication, Mar
 | `sunday_reports` | Sunday service reports; `sundayCellAttendance[cellId]` holds member name arrays |
 | `sunday_service_attendance` | Sunday attendance by member doc ID |
 | `caring_pcs` | PCS care entries |
-| `baptism_exam_bank` / `baptism_exam_keys` | Baptism exam: the 3 question sets with answers, and the answer key bound to each exam link. Staff only. Never copy answers or an unreleased score onto `baptism_applications` (the applicant's link can read it) |
+| `baptism_exam_bank` / `baptism_exam_keys` | Baptism exam: the 3 question sets with answers, and the answer key bound to each exam link. Staff only. Never copy answers or a score onto `baptism_applications` before Caring releases the result (the applicant's link can read it); release then copies that set's key to `exam.answerKey` so the applicant sees their answer sheet + PDF (Dec 2026, user's call) |
 | `tasks` | Cross-department tasks |
 | `department_assignments` | Per-slug assignment data (Worship, D Light, etc.) |
 | `dismissed_notifications` | Per-user "Ignore" state for My Workspace's notification bell; doc id `{uid}_{notificationId}` |

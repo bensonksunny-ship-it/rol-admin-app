@@ -5,7 +5,7 @@ import {
   updateApplication, syncApplicationToProfile, saveCaringEvent, setCaringEventStatus,
 } from '../../services/firestore'
 import { findPcsCellMember } from '../../utils/pcsEngagement'
-import { baptismExamLink, baptismExamResult } from '../../utils/baptismProgress'
+import { baptismExamResult } from '../../utils/baptismProgress'
 import { examErrorText } from '../../constants/baptismExam'
 import { getMemberDisplayName } from '../../utils/displayName'
 import BaptismExamReview from '../caring/BaptismExamReview'
@@ -14,7 +14,7 @@ import { applicationName } from '../../utils/applicationProgress'
 import { baptismSerialStart } from '../../constants/caringEvents'
 
 const fmtD = (d) => {
-  const dt = d instanceof Date ? d : d ? new Date(d) : null
+  const dt = d instanceof Date ? d : typeof d?.toDate === 'function' ? d.toDate() : d ? new Date(d) : null
   return dt && !isNaN(dt.getTime()) ? dt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : ''
 }
 const tenDigits = (p) => String(p || '').replace(/\D/g, '').slice(-10)
@@ -41,8 +41,9 @@ async function copyText(text) {
  *   2 Verification         → Approve · Request Info (Approve held back from the Caring Assistant)
  *   3 Cell Leader Sign Off → cell selector + Assign & Notify Cell Leader · Sign Off / Approve
  *   4 Baptism Class        → Mark Class Attended (opens the exam)
- *   5 Confirmation (Exam)  → Send Exam Link (binds a question set) · Approve & Release
- *                            Result · Allow Retake · Mark Exam Passed
+ *   5 Confirmation (Exam)  → the applicant presses Proceed to Exam in their application
+ *                            link → Approve Exam Start (binds a question set) · Approve &
+ *                            Release Result · Allow Retake · Mark Exam Passed
  *   6 Baptism              → batch selector + Add to Batch, then Mark Completed / Baptised
  *                            (the batch is an internal grouping, not a stage)
  *
@@ -177,14 +178,36 @@ export default function BaptismStageActions({ app, cur, events = [], rights }) {
   }
 
   if (key === 'exam') {
-    const link = baptismExamLink(app)
+    // The exam runs inside the applicant's own Baptism Application link: they press
+    // Proceed to Exam (examRequested), Caring approves the start (binds a question set),
+    // the questions open there, and the released result shows there too.
+    const link = `${window.location.origin}/baptism-apply?token=${app.id}`
     const exam = baptismExamResult(app)
     const closed = app.examOpenUntil instanceof Date && app.examOpenUntil < new Date()
-    // The link works only with a question set bound to it: the app picks one the first time.
-    const prepare = async () => {
-      if (!app.examSet?.key) await assignBaptismExamSet(app, { displayName: name, by })
-      else if (closed) await extendBaptismExam(app.id)
-    }
+    const started = !!app.examSet?.key
+    const waiting = !!app.examRequested && !started
+    const approveStart = (label, cls) => (
+      <button type="button" disabled={!!busy} className={cls}
+        onClick={() => (waiting || window.confirm(`Start ${name}'s exam now? They haven't pressed Proceed to Exam yet. The questions will open in their application link.`))
+          && run('start', () => assignBaptismExamSet(app, { displayName: name, by }),
+            `Exam started. ${name} can now answer the questions in their application link.`)}>
+        {busy === 'start' ? 'Starting…' : label}
+      </button>
+    )
+    const send = (
+      <>
+        <button type="button" disabled={!!busy} className={phone.length === 10 ? WA : PRIMARY}
+          onClick={() => run('send', async () => {
+            if (closed) await extendBaptismExam(app.id)
+            sendLink(link, started
+              ? `Hi ${name}, your Baptism Confirmation (Exam) is open. Please answer the questions here:`
+              : `Hi ${name}, you can now take your Baptism Confirmation (Exam). Open your application and press Proceed to Exam:`)
+          }, closed ? 'Link re-opened for 60 days.' : null)}>
+          Send Application Link {sendLabel}
+        </button>
+        <button type="button" className={GHOST} onClick={() => copyText(link).then((ok) => ok && setMsg({ ok: true, text: 'Application link copied.' }))}>Copy link</button>
+      </>
+    )
     const markPassed = (
       <button type="button" disabled={!!busy} className={GHOST}
         onClick={() => window.confirm(`Mark ${name}'s exam as passed? (e.g. taken orally or on paper)`)
@@ -192,28 +215,31 @@ export default function BaptismStageActions({ app, cur, events = [], rights }) {
         {busy === 'pass' ? 'Saving…' : 'Mark Exam Passed'}
       </button>
     )
+    const note = (cls, text) => <span className={`w-full text-xs font-semibold ${cls}`}>{text}</span>
     body = exam?.pending || exam?.released ? (
       <>
         <BaptismExamReview app={app} name={name} by={by} />
         {exam.released && markPassed}
       </>
+    ) : waiting ? (
+      <>
+        <span role="status" className="w-full rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">
+          Waiting for approval: {name} pressed Proceed to Exam{fmtD(app.examRequestedAt) ? ` on ${fmtD(app.examRequestedAt)}` : ''}.
+        </span>
+        {approveStart('Approve Exam Start', GREEN)}
+        {markPassed}
+      </>
+    ) : started ? (
+      <>
+        {note('text-indigo-700', closed ? 'The exam link has expired. Sending it re-opens it for 60 days.' : exam?.retake ? `Re-examination ${exam.attempts} open (last ${exam.best.score}/${exam.best.total}). Waiting for ${name}'s answers.` : `Exam started${app.examStartApprovedBy ? ` (approved by ${app.examStartApprovedBy})` : ''}. Waiting for ${name}'s answers.`)}
+        {send}
+        {markPassed}
+      </>
     ) : (
       <>
-        <button type="button" disabled={!!busy} className={phone.length === 10 ? WA : PRIMARY}
-          onClick={() => {
-            // Opened on the click itself, or the browser blocks it as a pop-up after the save.
-            const win = phone.length === 10 ? window.open('', '_blank') : null
-            run('exam', async () => {
-              try { await prepare() } catch (e) { win?.close(); throw e }
-              const text = `Hi ${name}, here is your Baptism Confirmation (Exam):`
-              if (win) { win.opener = null; win.location.href = `https://wa.me/91${phone}?text=${encodeURIComponent(`${text}\n${link}`)}` }
-              else sendLink(link, text)
-            }, closed ? 'Exam link re-opened for 60 days.' : null)
-          }}>
-          {busy === 'exam' ? 'Preparing…' : <>Send Exam Link {sendLabel}</>}
-        </button>
-        <button type="button" disabled={!!busy} className={GHOST}
-          onClick={() => run('copy', async () => { await prepare(); await copyText(link) }, 'Exam link ready to share.')}>Copy link</button>
+        {note('text-slate-600', `Waiting for ${name} to press Proceed to Exam in their application link.`)}
+        {send}
+        {approveStart('Start Exam Now', GHOST)}
         {markPassed}
       </>
     )
@@ -256,8 +282,8 @@ export default function BaptismStageActions({ app, cur, events = [], rights }) {
   if (key === 'class') {
     body = (
       <button type="button" disabled={!!busy} className={GREEN}
-        onClick={() => window.confirm(`Mark that ${name} attended the Baptism Class? This opens their exam link.`)
-          && run('class', () => markBaptismClassAttended(app, { by }), 'Class marked attended. Next: send the exam link.')}>
+        onClick={() => window.confirm(`Mark that ${name} attended the Baptism Class? This opens Stage 5, the exam, in their application link.`)
+          && run('class', () => markBaptismClassAttended(app, { by }), 'Class marked attended. Next: they press Proceed to Exam in their application link.')}>
         {busy === 'class' ? 'Saving…' : 'Mark Class Attended'}
       </button>
     )

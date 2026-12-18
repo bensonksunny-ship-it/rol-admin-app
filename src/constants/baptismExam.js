@@ -17,6 +17,18 @@ export const EXAM_QUESTIONS_PER_SET = 20 // = total marks
 export const EXAM_MIN_OPTIONS = 2
 export const EXAM_MAX_OPTIONS = 5
 export const examPassCount = (total) => Math.ceil((BAPTISM_EXAM_PASS_PERCENT / 100) * total)
+// Dec 2026, user's call: 20 minutes from when the questions first appear; at 0:00 the
+// paper submits itself with whatever is selected.
+export const EXAM_DURATION_MINUTES = 20
+
+/**
+ * Every question in `answers`, unanswered ones as -1 (never matches an option, so no
+ * mark). firestore.rules (isExamSubmission) wants one answer per question, and a
+ * timed-out or "Submit anyway" paper can have gaps. Not null: Number(null) is 0.
+ */
+export const fillUnanswered = (questions, answers = {}) => Object.fromEntries(
+  questions.map((q) => [q.id, Number.isInteger(answers[q.id]) ? answers[q.id] : -1]),
+)
 
 // The earlier single 10-question exam. Kept to score attempts made on it (they have no
 // `setKey`) and as the starting point of Set 1 until that set is first saved.

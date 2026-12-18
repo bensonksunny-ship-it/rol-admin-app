@@ -61,15 +61,17 @@ export default function BaptismStagesPanel({ app, entry, by }) {
     setBusy(false)
   }
 
+  // Approve Exam Start: binds a question set, and the questions open in their application link.
+  const approveStart = async () => {
+    if (!app.examRequested && !window.confirm(`Start ${name}'s exam now? They haven't pressed Proceed to Exam yet.`)) return
+    setBusy(true); setMsg('')
+    try {
+      await assignBaptismExamSet(app, { displayName: name, by })
+      setMsg(`✔ Exam started. ${name} can now answer the questions in their application link.`)
+    } catch (e) { console.error('assignBaptismExamSet', e); setMsg(examErrorText(e)) }
+    setBusy(false)
+  }
   const copy = async () => {
-    // The link works only with a question set bound to it: the app picks one the first time.
-    if (!app.examSet?.key) {
-      setBusy(true); setMsg('')
-      try { await assignBaptismExamSet(app, { displayName: name, by }) } catch (e) {
-        console.error('assignBaptismExamSet', e); setMsg(examErrorText(e)); setBusy(false); return
-      }
-      setBusy(false)
-    }
     try { await navigator.clipboard.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 2000) } catch { window.prompt('Copy this link:', link) }
   }
 
@@ -129,11 +131,24 @@ export default function BaptismStagesPanel({ app, entry, by }) {
             {!exam?.passed && !exam?.pending && !exam?.released && (
               <>
                 <p className="text-sm text-slate-600">
-                  {exam?.retake ? 'Retake allowed. Not taken yet.' : exam ? `Not passed yet · best ${exam.best.score}/${exam.best.total}` : 'Not taken yet.'}
-                  {app.examSet?.key ? ` ${examSetLabel(app.examSet.key)} is on their link.` : ''}
+                  {exam?.retake ? `Re-examination ${exam.attempts} open (best so far ${exam.best.score}/${exam.best.total}). Not taken yet.` : exam ? `Not passed yet · best ${exam.best.score}/${exam.best.total}` : 'Not taken yet.'}
+                  {app.examSet?.key ? ` ${examSetLabel(app.examSet.key)} is open in their application link.` : ''}
                 </p>
+                {!app.examSet?.key && (
+                  <p className={`text-sm ${app.examRequested ? 'font-bold text-amber-800' : 'text-slate-600'}`}>
+                    {app.examRequested
+                      ? `Waiting for approval: ${name} pressed Proceed to Exam${fmt(app.examRequestedAt?.toDate?.() || app.examRequestedAt) ? ` on ${fmt(app.examRequestedAt?.toDate?.() || app.examRequestedAt)}` : ''}.`
+                      : `Waiting for ${name} to press Proceed to Exam in their application link.`}
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center gap-2">
-                  <button type="button" disabled={busy} onClick={copy} className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">{copied ? 'Copied ✓' : 'Copy exam link'}</button>
+                  {!app.examSet?.key && (
+                    <button type="button" disabled={busy} onClick={approveStart}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold disabled:opacity-50 ${app.examRequested ? 'bg-emerald-600 text-white hover:bg-emerald-700' : 'border border-slate-300 text-slate-700 hover:bg-slate-50'}`}>
+                      {busy ? 'Starting…' : app.examRequested ? 'Approve Exam Start' : 'Start Exam Now'}
+                    </button>
+                  )}
+                  <button type="button" disabled={busy} onClick={copy} className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">{copied ? 'Copied ✓' : 'Copy application link'}</button>
                   <span className="text-[11px] text-slate-500">
                     {examClosed ? 'Link expired' : app.examOpenUntil ? `Open till ${fmt(app.examOpenUntil)}` : ''}
                   </span>

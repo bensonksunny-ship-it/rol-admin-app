@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ClipboardPaste, ListChecks, Pencil, PlayCircle, Plus, Save, X } from 'lucide-react'
+import { ClipboardPaste, Download, ListChecks, Pencil, PlayCircle, Plus, Save, X } from 'lucide-react'
+import { openBaptismExamSetPrint } from '../../utils/baptismExamPrint'
 import { useAuth } from '../../context/AuthContext'
 import { subscribeBaptismExamBank, saveBaptismExamSets } from '../../services/firestore'
 import {
@@ -213,6 +214,15 @@ export default function BaptismExamSetsPanel({ onDirtyChange }) {
           <button type="button" onClick={() => setPreviewing(true)}
             className="inline-flex items-center gap-2 min-h-[40px] px-4 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-bold text-emerald-700 dark:text-emerald-300 hover:bg-slate-50 dark:hover:bg-slate-800">
             <PlayCircle size={16} aria-hidden /> Preview / Demo Exam
+          </button>
+          <button type="button"
+            onClick={() => {
+              if (!openBaptismExamSetPrint(tab, saved[tab], { unsavedChanges: dirtyKeys.includes(tab) })) {
+                showToast('The download window was blocked. Allow pop-ups for this site and try again.', 'error')
+              }
+            }}
+            className="inline-flex items-center gap-2 min-h-[40px] px-4 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800">
+            <Download size={16} aria-hidden /> Download Questions (PDF)
           </button>
         </div>
       )}

@@ -61,21 +61,23 @@ export default function BaptismExamReview({ app, name, by = '' }) {
       <p className="text-xs text-slate-600">
         {!released ? `${name} can’t see this result yet.`
           : exam?.manual ? 'Marked passed by hand.'
-          : `Released${key?.releasedBy ? ` by ${key.releasedBy}` : ''}${app.exam.releasedAt ? ` on ${fmt(app.exam.releasedAt)}` : ''}. ${name} can see it in the exam link.`}
+          : `Released${key?.releasedBy ? ` by ${key.releasedBy}` : ''}${app.exam.releasedAt ? ` on ${fmt(app.exam.releasedAt)}` : ''}. ${name} can see it in their application link.`}
       </p>
       <div className="flex flex-wrap items-center gap-2">
         {!released && keyFits && (
           <button type="button" disabled={!!busy} className={`${BTN} bg-emerald-600 text-white hover:bg-emerald-700`}
-            onClick={() => window.confirm(`Release ${name}'s result (${result.score}/${result.total})? It will show in their exam link.`)
+            onClick={() => window.confirm(attempts.length === 1 && !result.passed
+              ? `Release ${name}'s result (${result.score}/${result.total}, below the pass mark)? Their link will show it and open a Re-examination with another question set.`
+              : `Release ${name}'s result (${result.score}/${result.total})? It will show in their application link.`)
               && run('release', () => releaseBaptismExamResult(app, { by }))}>
             {busy === 'release' ? 'Releasing…' : 'Approve & Release Result'}
           </button>
         )}
         {exam?.released && key && (
           <button type="button" disabled={!!busy} className={`${BTN} bg-indigo-600 text-white hover:bg-indigo-700`}
-            onClick={() => window.confirm(`Let ${name} take the exam again? Their link will open with another question set.`)
+            onClick={() => window.confirm(`Let ${name} take another exam (Re-examination ${attempts.length})? Their link will open with another question set.`)
               && run('retake', () => assignBaptismExamSet(app, { displayName: name, by, retake: true }))}>
-            {busy === 'retake' ? 'Opening…' : 'Allow Retake'}
+            {busy === 'retake' ? 'Opening…' : 'Allow Another Exam'}
           </button>
         )}
         {keyFits && (
@@ -84,6 +86,11 @@ export default function BaptismExamReview({ app, name, by = '' }) {
           </button>
         )}
       </div>
+      {exam?.released && attempts.length >= 2 && (
+        <p className="text-xs font-semibold text-amber-800">
+          {name} has not passed after {attempts.length} exams. Choose: Allow Another Exam, or Mark Exam Passed.
+        </p>
+      )}
       {error && <p className="text-xs text-red-600">{error}</p>}
       {showAnswers && keyFits && (
         <ol className="space-y-1.5 text-xs">

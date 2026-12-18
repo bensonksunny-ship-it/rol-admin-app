@@ -15,6 +15,9 @@ export function applicantFullName(app) {
     || [baptismFieldValue(app, 'firstName'), baptismFieldValue(app, 'middleName'), baptismFieldValue(app, 'lastName')].filter(hasValue).join(' ')
 }
 
+/** The name shown to the applicant on the exam: their display name, never an internal id. */
+export const examApplicantName = (app) => (app ? app.examSet?.displayName || app.prefill?.displayName || applicantFullName(app) : '')
+
 /** A4 print sheet for one application — opened in a new window and printed / saved as PDF. */
 export function openBaptismFormPrint(app) {
   const fields = visibleBaptismFields(app)

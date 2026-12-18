@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { getBaptismApplicationByToken, submitBaptismApplication } from '../services/firestore'
+import { getBaptismApplicationByToken, submitBaptismApplication, subscribeBaptismApplicationByToken } from '../services/firestore'
+import { ExamStage } from './BaptismExam'
+import { baptismExamResult } from '../utils/baptismProgress'
 import { applicationHasCell, APPLICATION_LOCKED_TITLE, APPLICATION_LOCKED_TEXT } from '../utils/applicationCellGuard'
 import {
   BAPTISM_CHURCH_NAME, BAPTISM_FORM_TITLE, BAPTISM_DECLARATION_POINTS, BAPTISM_DECLARATION_TEXT,
   BAPTISM_PASTOR_SIGNOFF, BAPTISM_FIELDS, hasValue, GENDER_REQUIRED_MESSAGE,
 } from '../constants/baptismForm'
-import { openBaptismFormPrint } from '../utils/baptismFormPrint'
+import { openBaptismFormPrint, examApplicantName } from '../utils/baptismFormPrint'
 import SignaturePad from '../components/SignaturePad'
 import SharedDocNote from '../components/caring/SharedDocNote'
 import LegalNameInputGroup from '../components/LegalNameInputGroup'
@@ -50,6 +52,10 @@ const fmtDate = (d) => {
 
 // Public, signed-out page opened from the PCS baptism QR code: shows what PCS
 // already knows as locked values and asks only for what's missing.
+/** Stage 5 reached: the Baptism Class is done (or an older application is on a batch), or the exam was taken. */
+const atExamStage = (app) => !!baptismExamResult(app)
+  || (!!(app?.classAttended?.at || app?.linkedEventId) && ['submitted', 'info_requested', 'approved'].includes(app?.status))
+
 export default function BaptismApply() {
   const [params] = useSearchParams()
   const token = params.get('token') || ''
@@ -83,6 +89,13 @@ export default function BaptismApply() {
       // Permission-denied here means the link expired (rules stop serving it).
       .catch(() => setState('notFound'))
   }, [token])
+
+  // After submitting, follow the application live: Stage 5 (the exam) runs in this
+  // same link, and its questions open the moment Caring approves the start.
+  useEffect(() => {
+    if (state !== 'submitted' || !token) return undefined
+    return subscribeBaptismApplicationByToken(token, (a) => { if (a) setApp(a) })
+  }, [state, token])
 
   // Live Application Questions settings: added questions + built-in field edits / order.
   const { questions: formQuestions, layout } = useApplicationFormConfig('baptism', app)
@@ -174,11 +187,20 @@ export default function BaptismApply() {
     ? renderField(it.f)
     : <InlineQuestion key={it.id} q={it.q} answers={extra} onChange={setExtraAnswer} />))
 
-  const shell = (children) => (
+  // At the exam stage: standard width (max-w-6xl), edge to edge on phones, and
+  // overflow-clip so the exam's sticky timer strip and Submit bar stick.
+  const examWide = state === 'submitted' && !!app && atExamStage(app)
+  const shell = (children) => (examWide ? (
+    <div className="min-h-screen bg-slate-100 sm:py-6">
+      <div className="w-full max-w-6xl mx-auto sm:px-6">
+        <div className="bg-white sm:rounded-2xl shadow-lg border-y sm:border border-slate-200 overflow-clip">{children}</div>
+      </div>
+    </div>
+  ) : (
     <div className="min-h-screen bg-slate-100 py-6 px-4">
       <div className="max-w-[640px] mx-auto bg-white rounded-2xl shadow-lg border border-slate-200 overflow-hidden">{children}</div>
     </div>
-  )
+  ))
 
   if (state === 'loading') return shell(<p className="p-10 text-center text-slate-400 text-sm">Loading your application…</p>)
   if (state === 'locked') return shell(
@@ -210,7 +232,17 @@ export default function BaptismApply() {
       </div>
     </div>
 
-    {state === 'submitted' ? (
+    {state === 'submitted' && atExamStage(app) ? (
+      <>
+        <div className="px-5 py-3 border-b border-slate-200 flex flex-wrap items-center gap-x-3 gap-y-2">
+          <p className="flex-1 min-w-0 text-sm font-semibold text-emerald-700">✓ Application submitted</p>
+          <button type="button" onClick={() => openBaptismFormPrint(app)} className="min-h-[36px] px-3 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+            Print / Save as PDF
+          </button>
+        </div>
+        <ExamStage key={app.id} app={app} name={examApplicantName(app)} />
+      </>
+    ) : state === 'submitted' ? (
       <div className="p-6 text-center space-y-3">
         <div className="w-14 h-14 mx-auto rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-2xl">✓</div>
         <p className="text-lg font-bold text-slate-800">Application submitted</p>

@@ -10,7 +10,9 @@ import {
 } from '../../services/firestore'
 import LiveElapsedTimer from '../LiveElapsedTimer'
 import ProgramConfirmSheet from '../ProgramConfirmSheet'
-import { ArrowLeft, CalendarDays, CheckCircle2, Clock, Pencil, PartyPopper, Play, RotateCcw, SkipForward, Timer as TimerIcon, ListChecks, Plus, Radio, Sparkles, Trash2, Users, Wallet } from 'lucide-react'
+import BulkPasteProgram from './BulkPasteProgram'
+import { formatTime12 } from '../../utils/parseProgramPaste'
+import { ArrowLeft, CalendarDays, CheckCircle2, ClipboardPaste, Clock, Pencil, PartyPopper, Play, RotateCcw, SkipForward, Timer as TimerIcon, ListChecks, Plus, Radio, Sparkles, Trash2, Users, Wallet } from 'lucide-react'
 
 // ── Events tab look: a colour per event (by type word in the name, else a stable pick) ──
 const EVENT_ACCENTS = {
@@ -90,6 +92,7 @@ export default function EventManagementTabs({ activeTab, department, canEdit, us
   const [liveControlTab, setLiveControlTab] = useState('timer')
   const [liveConfirmOpen, setLiveConfirmOpen] = useState(false)
   const [eventProgramModalOpen, setEventProgramModalOpen] = useState(false)
+  const [bulkProgramOpen, setBulkProgramOpen] = useState(false)
   const [eventProgramEditingId, setEventProgramEditingId] = useState(null)
   const [eventProgramForm, setEventProgramForm] = useState({
     programNo: '',
@@ -566,17 +569,26 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                             <div className="flex flex-wrap items-center justify-between gap-3">
                               <h3 className="text-sm font-semibold text-slate-800">Program</h3>
                               {canEdit && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEventProgramForm({ programNo: '', programName: '', programBy: '', duration: '' })
-                                    setEventProgramEditingId(null)
-                                    setEventProgramModalOpen(true)
-                                  }}
-                                  className="px-4 min-h-[44px] py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700 active:bg-indigo-800 transition-colors"
-                                >
-                                  Add Program
-                                </button>
+                                <div className="flex flex-wrap gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setBulkProgramOpen(true)}
+                                    className="inline-flex items-center gap-1.5 px-4 min-h-[44px] py-2 rounded-lg border border-indigo-200 bg-white text-indigo-700 text-sm font-medium hover:bg-indigo-50 transition-colors"
+                                  >
+                                    <ClipboardPaste size={15} aria-hidden /> Bulk Paste Program
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEventProgramForm({ programNo: '', programName: '', programBy: '', duration: '' })
+                                      setEventProgramEditingId(null)
+                                      setEventProgramModalOpen(true)
+                                    }}
+                                    className="px-4 min-h-[44px] py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700 active:bg-indigo-800 transition-colors"
+                                  >
+                                    Add Program
+                                  </button>
+                                </div>
                               )}
                             </div>
 
@@ -643,7 +655,7 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                                         </div>
                                         <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-semibold">
                                           <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">{p.duration ?? '—'} min</span>
-                                          {(st || en) && <span className="px-2 py-0.5 rounded-full bg-sky-50 text-sky-700">Planned {st || '—'} – {en || '—'}</span>}
+                                          {(st || en) && <span className="px-2 py-0.5 rounded-full bg-sky-50 text-sky-700">Planned {formatTime12(st) || '—'} – {formatTime12(en) || '—'}</span>}
                                           {(rt.time || rt.durationMinutes != null) && (
                                             <span className="px-2 py-0.5 rounded-full bg-purple-50 text-purple-700">
                                               Live {rt.time || '—'}{rt.durationMinutes != null ? ` · ${rt.durationMinutes} min` : ''}
@@ -682,10 +694,10 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                                           <td className="px-4 py-3 text-slate-600 break-words">{p.programBy || '—'}</td>
                                           <td className="px-4 py-3 text-slate-600 whitespace-nowrap tabular-nums">{p.duration != null && p.duration !== '' ? `${p.duration} min` : '—'}</td>
                                           <td className="px-4 py-3 text-slate-700 whitespace-nowrap tabular-nums">
-                                            {plannedSegmentStartHHmm(sorted, anchor, index) || '—'}
+                                            {formatTime12(plannedSegmentStartHHmm(sorted, anchor, index)) || '—'}
                                           </td>
                                           <td className="px-4 py-3 text-slate-700 whitespace-nowrap tabular-nums">
-                                            {plannedSegmentEndHHmm(sorted, anchor, index) || '—'}
+                                            {formatTime12(plannedSegmentEndHHmm(sorted, anchor, index)) || '—'}
                                           </td>
                                           <td className="px-4 py-3 whitespace-nowrap">
                                             {p.realtime?.time ? (
@@ -714,6 +726,20 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                                 </table>
                               </div>
                             </>)}
+
+                            {bulkProgramOpen && canEdit && (
+                              <BulkPasteProgram
+                                existingPrograms={eventForm.programs || []}
+                                scheduleStart={normalizeTimeToHHmm(eventForm.programScheduleStartTime)}
+                                onClose={() => setBulkProgramOpen(false)}
+                                onSave={async (programs) => {
+                                  await updateDepartmentEvent(selectedEventId, { programs })
+                                  setEventForm((f) => ({ ...f, programs }))
+                                  setDeptEvents((prev) => prev.map((ev) => (ev.id === selectedEventId ? { ...ev, programs } : ev)))
+                                  setBulkProgramOpen(false)
+                                }}
+                              />
+                            )}
 
                             {eventProgramModalOpen && canEdit && (
                               <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-3 sm:p-4">
