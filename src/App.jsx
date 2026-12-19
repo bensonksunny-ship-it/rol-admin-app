@@ -43,6 +43,7 @@ import WorklistSheet from './pages/WorklistSheet'
 import BoardPresentView from './pages/BoardPresentView'
 import MediaLiveControl from './pages/MediaLiveControl'
 import WorshipLiveControl from './pages/WorshipLiveControl'
+import EventLiveControl from './pages/EventLiveControl'
 import RFFHub from './pages/rff/RFFHub'
 import RFFProgramPage from './pages/rff/RFFProgramPage'
 import FileManager from './pages/FileManager'
@@ -77,6 +78,8 @@ function App() {
             <Route path="/media-live/:token/:station" element={<MediaLiveControl />} />
             {/* Public — Worship Control Center for team members without a login (firestore.rules → worship_live). */}
             <Route path="/worship-live/:token" element={<WorshipLiveControl />} />
+            {/* Public — Event Management Live Control for volunteers without a login; ?token= is the access (firestore.rules → event_live). */}
+            <Route path="/live/:eventId" element={<EventLiveControl />} />
             <Route
               path="/board-present/:meetingId"
               element={

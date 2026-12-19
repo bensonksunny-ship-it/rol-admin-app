@@ -19,6 +19,7 @@ import {
   increment,
   getDocsFromServer,
   arrayUnion,
+  arrayRemove,
   deleteField,
   runTransaction,
   FieldPath,
@@ -1230,6 +1231,8 @@ export async function getDepartmentEvents(department) {
       name: x.name || '',
       programs: Array.isArray(x.programs) ? x.programs : [],
       liveCellAttendance: x.liveCellAttendance && typeof x.liveCellAttendance === 'object' ? x.liveCellAttendance : {},
+      // Visitors / non-cell walk-ins for the headcount only (never PCS / directory): [{ id, name, eventId }].
+      liveNonCellAttendees: Array.isArray(x.liveNonCellAttendees) ? x.liveNonCellAttendees : [],
       program: x.program || '',
       programScheduleStartTime: x.programScheduleStartTime || '',
       budget: x.budget || '',
@@ -1267,13 +1270,18 @@ export async function addDepartmentEvent(department, name, createdBy, details = 
   return ref.id
 }
 
-export async function updateDepartmentEvent(id, data) {
+// options.mirror === false: skip copying to the event's live share link (used when
+// the change came from that link — see useEventLiveSync).
+export async function updateDepartmentEvent(id, data, options = {}) {
   if (!db || !id) return
   const payload = {}
   if (data.name !== undefined) payload.name = String(data.name || '').trim()
   if (data.program !== undefined) payload.program = String(data.program || '')
   if (data.programs !== undefined) payload.programs = Array.isArray(data.programs) ? data.programs : []
   if (data.liveCellAttendance !== undefined) payload.liveCellAttendance = data.liveCellAttendance && typeof data.liveCellAttendance === 'object' ? data.liveCellAttendance : {}
+  if (data.liveNonCellAttendees !== undefined) payload.liveNonCellAttendees = (Array.isArray(data.liveNonCellAttendees) ? data.liveNonCellAttendees : [])
+    .map((a) => ({ id: String(a?.id || ''), name: String(a?.name || '').trim(), eventId: String(a?.eventId || id) }))
+    .filter((a) => a.id && a.name)
   if (data.budget !== undefined) payload.budget = String(data.budget || '')
   if (data.team !== undefined) payload.team = String(data.team || '')
   if (data.programScheduleStartTime !== undefined) payload.programScheduleStartTime = String(data.programScheduleStartTime || '')
@@ -1282,11 +1290,14 @@ export async function updateDepartmentEvent(id, data) {
   }
   payload.updatedAt = Timestamp.now()
   await updateDoc(doc(db, DEPARTMENT_EVENTS_COLLECTION, id), payload)
+  if (options.mirror !== false) mirrorEventToLive(id, payload).catch(() => {})
 }
 
 export async function deleteDepartmentEvent(id) {
   if (!db || !id) return
   await deleteDoc(doc(db, DEPARTMENT_EVENTS_COLLECTION, id))
+  // A deleted event's Live Control share link stops working too.
+  revokeEventLiveLink(id).catch(() => {})
 }
 
 // Worship schedule by date: one doc per date, assignments = [{ role, memberId, memberName }]
@@ -13203,4 +13214,215 @@ export async function uploadBuildingBill(fileOrBlob, originalName = '') {
 export async function deleteBuildingBillFile(path) {
   if (!storage || !path) return
   try { await deleteObject(ref(storage, path)) } catch { /* already gone */ }
+}
+
+// ─── Event Live Control share link (public, no login) ─────────────────────────
+// Event Management → Live Control → Share Live Link. event_live_links/{eventId}
+// (staff only) holds the event's current token; event_live/{token} is the public
+// doc the link /live/{eventId}?token=… opens: a snapshot of only what volunteers
+// need (program names + timings, cell names + member names, attendance, the
+// permissions and expiry). Never budget, team, PCS data or internal ids on screen.
+// Staff writes to the event mirror here (opsBy 'staff', see updateDepartmentEvent);
+// volunteer writes (opsBy 'volunteer') are merged back into the event by the admin
+// Live Control screen (useEventLiveSync). See firestore.rules → event_live.
+const EVENT_LIVE_LINKS = 'event_live_links'
+const EVENT_LIVE = 'event_live'
+
+/** Only the program fields volunteers see / change. */
+function livePrograms(programs) {
+  return (Array.isArray(programs) ? programs : []).map((p) => ({
+    id: String(p?.id || ''),
+    programNo: p?.programNo ?? null,
+    programName: String(p?.programName || ''),
+    programBy: String(p?.programBy || ''),
+    duration: p?.duration ?? '',
+    realtime: {
+      startAtMs: p?.realtime?.startAtMs ?? null,
+      time: p?.realtime?.time ?? null,
+      durationMinutes: p?.realtime?.durationMinutes ?? null,
+    },
+  }))
+}
+
+/** The live fields of an event, as the public doc stores them. */
+function liveFieldsFromEvent(ev) {
+  const out = {}
+  if (ev.name !== undefined) out.eventName = String(ev.name || '')
+  if (ev.date !== undefined) out.eventDate = String(ev.date || '')
+  if (ev.programScheduleStartTime !== undefined) out.programScheduleStartTime = String(ev.programScheduleStartTime || '')
+  if (ev.programs !== undefined) out.programs = livePrograms(ev.programs)
+  if (ev.liveCellAttendance !== undefined) out.liveCellAttendance = ev.liveCellAttendance && typeof ev.liveCellAttendance === 'object' ? ev.liveCellAttendance : {}
+  if (ev.liveNonCellAttendees !== undefined) out.liveNonCellAttendees = (Array.isArray(ev.liveNonCellAttendees) ? ev.liveNonCellAttendees : [])
+    .map((a) => ({ id: String(a?.id || ''), name: String(a?.name || '').trim(), eventId: String(a?.eventId || '') }))
+    .filter((a) => a.id && a.name)
+  return out
+}
+
+/** Active cell groups with member names only (the volunteer attendance roster). */
+async function liveCellRoster() {
+  const groups = (await getCellGroups('Cell')).filter((g) => g.status !== 'inactive')
+  const cells = await Promise.all(groups.map(async (g) => {
+    const members = (await getCellGroupMembers(g.id).catch(() => []))
+      .filter((m) => m.status !== 'inactive' && String(m.name || '').trim())
+      // key = the name admin attendance stores; label = what volunteers see.
+      .map((m) => ({ key: String(m.name).trim(), label: String(m.displayName || m.name).trim() }))
+      .sort((a, b) => a.label.localeCompare(b.label))
+    return { id: g.id, name: g.cellName || 'Cell', members }
+  }))
+  return cells.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+async function hashLivePin(token, pin) {
+  const p = String(pin || '').trim()
+  if (!p) return ''
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${token}:${p}`))
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+export const checkEventLivePin = async (token, pin, pinHash) => (await hashLivePin(token, pin)) === pinHash
+
+/** End of the expiry day ('YYYY-MM-DD'), local time; '' → no expiry. */
+function liveExpiry(expiresOn) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(expiresOn || ''))
+  return m ? Timestamp.fromDate(new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59)) : null
+}
+
+export async function getEventLiveLink(eventId) {
+  if (!db || !eventId) return null
+  const snap = await getDoc(doc(db, EVENT_LIVE_LINKS, eventId))
+  return snap.exists() ? { id: snap.id, ...snap.data() } : null
+}
+
+export function subscribeEventLiveLink(eventId, onChange) {
+  if (!db || !eventId) return () => {}
+  return onSnapshot(doc(db, EVENT_LIVE_LINKS, eventId),
+    (snap) => onChange(snap.exists() ? { id: snap.id, ...snap.data() } : null),
+    () => onChange(null))
+}
+
+/** Public doc by token (volunteer page + admin sync). */
+export function subscribeEventLive(token, onChange, onError) {
+  if (!db || !token) return () => {}
+  return onSnapshot(doc(db, EVENT_LIVE, token),
+    (snap) => onChange(snap.exists() ? { id: snap.id, ...snap.data() } : null),
+    (err) => onError?.(err))
+}
+
+/**
+ * Create (or replace) the event's share link. `event` is the full event record;
+ * settings: { timer, attendance, pin, expiresOn 'YYYY-MM-DD' | '' }. A replaced
+ * link stops working at once. Returns the new token.
+ */
+export async function createEventLiveLink(event, settings, by) {
+  if (!db || !event?.id) throw new Error('No event')
+  const old = await getEventLiveLink(event.id)
+  const token = randomToken()
+  const cells = await liveCellRoster()
+  await setDoc(doc(db, EVENT_LIVE, token), {
+    eventId: event.id,
+    department: event.department || '',
+    ...liveFieldsFromEvent({ ...event, liveNonCellAttendees: event.liveNonCellAttendees || [] }),
+    cells,
+    perms: { timer: settings.timer !== false, attendance: settings.attendance !== false },
+    pinHash: await hashLivePin(token, settings.pin),
+    expiresAt: liveExpiry(settings.expiresOn),
+    expiresOn: String(settings.expiresOn || ''),
+    opsAt: serverTimestamp(),
+    opsBy: 'staff',
+    createdAt: serverTimestamp(),
+    createdBy: by || '',
+  })
+  await setDoc(doc(db, EVENT_LIVE_LINKS, event.id), {
+    token, eventId: event.id, department: event.department || '',
+    createdAt: serverTimestamp(), createdBy: by || '',
+  })
+  if (old?.token && old.token !== token) await deleteDoc(doc(db, EVENT_LIVE, old.token)).catch(() => {})
+  return token
+}
+
+/** Change permissions / PIN / expiry on the current link (token unchanged). */
+export async function updateEventLiveSettings(token, settings) {
+  if (!db || !token) return
+  const upd = {}
+  if (settings.timer !== undefined || settings.attendance !== undefined) {
+    upd.perms = { timer: settings.timer !== false, attendance: settings.attendance !== false }
+  }
+  if (settings.pin !== undefined) upd.pinHash = await hashLivePin(token, settings.pin)
+  if (settings.expiresOn !== undefined) {
+    upd.expiresOn = String(settings.expiresOn || '')
+    upd.expiresAt = liveExpiry(settings.expiresOn)
+  }
+  await updateDoc(doc(db, EVENT_LIVE, token), upd)
+}
+
+/** Re-read the cell rosters into the link (new members since it was made). */
+export async function refreshEventLiveRoster(token) {
+  if (!db || !token) return
+  await updateDoc(doc(db, EVENT_LIVE, token), { cells: await liveCellRoster() })
+}
+
+/** Turn the link off: the public doc is deleted, so the URL stops working. */
+export async function revokeEventLiveLink(eventId) {
+  const link = await getEventLiveLink(eventId)
+  if (link?.token) await deleteDoc(doc(db, EVENT_LIVE, link.token)).catch(() => {})
+  await deleteDoc(doc(db, EVENT_LIVE_LINKS, eventId))
+}
+
+/** Staff → volunteers: copy changed live fields of an event to its open link. */
+async function mirrorEventToLive(eventId, data) {
+  const fields = liveFieldsFromEvent(data)
+  if (!Object.keys(fields).length) return
+  const link = await getEventLiveLink(eventId).catch(() => null)
+  if (!link?.token) return
+  await updateDoc(doc(db, EVENT_LIVE, link.token), { ...fields, opsAt: serverTimestamp(), opsBy: 'staff' }).catch(() => {})
+}
+
+/**
+ * Volunteer edits from the public doc, merged onto the event's own data: only the
+ * recorded timings (by program id, else number) and attendance are taken — never
+ * names or durations, so the public doc can't rename the program.
+ */
+export function mergeEventLiveIntoEvent(ev, live) {
+  const byKey = new Map()
+  for (const p of Array.isArray(live?.programs) ? live.programs : []) byKey.set(p.id ? `id:${p.id}` : `no:${p.programNo}`, p)
+  const programs = (ev.programs || []).map((p) => {
+    const lp = byKey.get(p.id ? `id:${p.id}` : `no:${p.programNo}`)
+    if (!lp) return p
+    const rt = lp.realtime || {}
+    return { ...p, realtime: { startAtMs: rt.startAtMs ?? null, time: rt.time ?? null, durationMinutes: rt.durationMinutes ?? null } }
+  })
+  const att = {}
+  for (const [k, v] of Object.entries(live?.liveCellAttendance || {})) if (Array.isArray(v)) att[k] = v.filter((n) => typeof n === 'string')
+  return {
+    programs,
+    liveCellAttendance: att,
+    liveNonCellAttendees: Array.isArray(live?.liveNonCellAttendees) ? live.liveNonCellAttendees : (ev.liveNonCellAttendees || []),
+  }
+}
+
+// ── Volunteer writes (signed out) ── Each touches only its own field so two
+// phones marking at once don't overwrite each other.
+export async function volunteerSetLivePrograms(token, mutate) {
+  const ref = doc(db, EVENT_LIVE, token)
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref)
+    if (!snap.exists()) throw new Error('This live link is no longer active.')
+    const next = mutate(livePrograms(snap.data().programs))
+    if (!next) return
+    tx.update(ref, { programs: livePrograms(next), opsAt: serverTimestamp(), opsBy: 'volunteer' })
+  })
+}
+
+export async function volunteerMarkCellAttendance(token, cellId, name, present) {
+  await updateDoc(doc(db, EVENT_LIVE, token),
+    new FieldPath('liveCellAttendance', String(cellId)), present ? arrayUnion(name) : arrayRemove(name),
+    'opsAt', serverTimestamp(),
+    'opsBy', 'volunteer')
+}
+
+export async function volunteerSetNonCellAttendees(token, list) {
+  await updateDoc(doc(db, EVENT_LIVE, token), {
+    liveNonCellAttendees: liveFieldsFromEvent({ liveNonCellAttendees: list }).liveNonCellAttendees,
+    opsAt: serverTimestamp(),
+    opsBy: 'volunteer',
+  })
 }

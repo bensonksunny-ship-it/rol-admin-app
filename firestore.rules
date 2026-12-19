@@ -493,6 +493,32 @@ service cloud.firestore {
       allow update, delete: if isSignedIn() && (isFullAccess() || canAccessDept(resource.data.department));
     }
 
+    // Event Management → Live Control → Share Live Link (services/firestore.js →
+    // Event Live Control share link). event_live_links/{eventId} holds the token
+    // (staff of the event's department). event_live/{token} is the public snapshot
+    // the link opens: anyone holding the token may get it (never list) and, until it
+    // expires, change only the timings (when the link allows the timer) and the
+    // attendance (when it allows attendance), stamped as a volunteer write.
+    match /event_live_links/{eventId} {
+      allow read: if isSignedIn() && (isFullAccess() || resource == null || canAccessDept(resource.data.department));
+      allow create, update: if isSignedIn() && (isFullAccess() || canAccessDept(request.resource.data.department));
+      allow delete: if isSignedIn() && (isFullAccess() || canAccessDept(resource.data.department));
+    }
+    match /event_live/{token} {
+      allow get: if true;
+      allow create: if isSignedIn() && (isFullAccess() || canAccessDept(request.resource.data.department));
+      allow delete: if isSignedIn() && (isFullAccess() || canAccessDept(resource.data.department));
+      allow update: if (isSignedIn() && (isFullAccess() || canAccessDept(resource.data.department)))
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['programs', 'liveCellAttendance', 'liveNonCellAttendees', 'opsAt', 'opsBy'])
+          && request.resource.data.opsBy == 'volunteer'
+          && request.resource.data.opsAt == request.time
+          && (resource.data.get('expiresAt', null) == null || resource.data.expiresAt > request.time)
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['programs'])
+            || (resource.data.perms.timer == true && request.resource.data.programs.size() == resource.data.programs.size()))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['liveCellAttendance', 'liveNonCellAttendees'])
+            || resource.data.perms.attendance == true));
+    }
+
     // Event spending table for Event Management → Spending (read/write to authorized department users)
     match /event_spending/{docId} {
       allow read: if isSignedIn() && (isFullAccess() || canAccessDept(resource.data.department));

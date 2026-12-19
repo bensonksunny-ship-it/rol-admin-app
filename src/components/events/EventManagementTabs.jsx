@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { format } from 'date-fns'
 import {
   getDepartmentEvents,
@@ -12,7 +12,10 @@ import LiveElapsedTimer from '../LiveElapsedTimer'
 import ProgramConfirmSheet from '../ProgramConfirmSheet'
 import BulkPasteProgram from './BulkPasteProgram'
 import { formatTime12 } from '../../utils/parseProgramPaste'
-import { ArrowLeft, CalendarDays, CheckCircle2, ClipboardPaste, Clock, Pencil, PartyPopper, Play, RotateCcw, SkipForward, Timer as TimerIcon, ListChecks, Plus, Radio, Sparkles, Trash2, Users, Wallet } from 'lucide-react'
+import NonCellAttendeesCard from './NonCellAttendeesCard'
+import EventLiveShareButton from './EventLiveShareButton'
+import useEventLiveSync from './useEventLiveSync'
+import { CalendarDays, CheckCircle2, ClipboardPaste, Clock, Pencil, PartyPopper, Play, RotateCcw, SkipForward, Timer as TimerIcon, ListChecks, Plus, Radio, Sparkles, Trash2, Users, Wallet } from 'lucide-react'
 
 // ── Events tab look: a colour per event (by type word in the name, else a stable pick) ──
 const EVENT_ACCENTS = {
@@ -37,6 +40,31 @@ function eventAccent(ev) {
   let h = 0
   for (const ch of String(ev?.id || name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0
   return EVENT_ACCENTS[keys[h % keys.length]]
+}
+
+/** The event's day: its set date ('YYYY-MM-DD'), else when it was created. */
+function eventDay(ev) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ev?.date || ''))
+  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+  return ev?.createdAt instanceof Date ? ev.createdAt : null
+}
+
+/** The event nearest to today: the soonest upcoming (today counts), else the latest past one. */
+function nearestEventId(events) {
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  let best = null
+  let bestScore = Infinity
+  for (const ev of events || []) {
+    const d = eventDay(ev)
+    if (!d) continue
+    const day = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+    const diff = day - today.getTime()
+    // Upcoming events always win over past ones; then the closest.
+    const score = diff >= 0 ? diff : 1e15 - diff
+    if (score < bestScore) { bestScore = score; best = ev.id }
+  }
+  return best || events?.[0]?.id || null
 }
 
 /** Live stage of an event from its programs' recorded start times. */
@@ -83,6 +111,7 @@ export default function EventManagementTabs({ activeTab, department, canEdit, us
     team: '',
     programs: [],
     liveCellAttendance: {},
+    liveNonCellAttendees: [],
     programScheduleStartTime: '',
   })
   const [newEventModalOpen, setNewEventModalOpen] = useState(false)
@@ -107,16 +136,18 @@ export default function EventManagementTabs({ activeTab, department, canEdit, us
   const [liveMembersForCell, setLiveMembersForCell] = useState([])
   const [liveMembersLoading, setLiveMembersLoading] = useState(false)
   const [liveAddNameInput, setLiveAddNameInput] = useState('')
-  const detailRef = useRef(null)
 
-  // Phones show the event list OR one event's detail (not two squeezed columns):
-  // picking an event brings its detail panel into view.
-  const openEvent = (id) => {
-    setSelectedEventId(id)
-    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-      requestAnimationFrame(() => detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
-    }
-  }
+  // Share Live Link: volunteer changes on the event's public link (/live/{id}?token=…)
+  // are merged into this event and shown here as they happen.
+  const selectedEventFull = deptEvents.find((e) => e.id === selectedEventId) || null
+  const { link: liveLink, live: liveShared } = useEventLiveSync(selectedEventId, {
+    enabled: !!canEdit,
+    getEvent: () => (selectedEventFull ? { ...selectedEventFull, ...eventForm, id: selectedEventId } : null),
+    onApply: (merged) => {
+      setEventForm((f) => ({ ...f, ...merged }))
+      setDeptEvents((prev) => prev.map((ev) => (ev.id === selectedEventId ? { ...ev, ...merged } : ev)))
+    },
+  })
   const openEditProgram = (p) => {
     setEventProgramEditingId(p.id || null)
     setEventProgramForm({
@@ -132,7 +163,11 @@ export default function EventManagementTabs({ activeTab, department, canEdit, us
     if ((activeTab !== 'events' && activeTab !== 'liveControl') || !department) return
     setEventsLoading(true)
     getDepartmentEvents(department.name)
-      .then(setDeptEvents)
+      .then((list) => {
+        setDeptEvents(list)
+        // Default to the event nearest today; keep a choice already made.
+        setSelectedEventId((cur) => (cur && list.some((e) => e.id === cur) ? cur : nearestEventId(list)))
+      })
       .catch(() => setDeptEvents([]))
       .finally(() => setEventsLoading(false))
   }, [activeTab, department])
@@ -149,6 +184,7 @@ export default function EventManagementTabs({ activeTab, department, canEdit, us
         team: ev.team || '',
         programs: Array.isArray(ev.programs) ? ev.programs : [],
         liveCellAttendance: ev.liveCellAttendance && typeof ev.liveCellAttendance === 'object' ? ev.liveCellAttendance : {},
+        liveNonCellAttendees: Array.isArray(ev.liveNonCellAttendees) ? ev.liveNonCellAttendees : [],
         programScheduleStartTime: ev.programScheduleStartTime || '',
       })
     } else {
@@ -158,6 +194,7 @@ export default function EventManagementTabs({ activeTab, department, canEdit, us
         team: '',
         programs: [],
         liveCellAttendance: {},
+        liveNonCellAttendees: [],
         programScheduleStartTime: '',
       })
     }
@@ -369,68 +406,58 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
               {eventsLoading ? (
                 <p className="text-slate-500 px-2">Loading…</p>
               ) : (
-                <div className="flex flex-col lg:flex-row lg:items-start gap-5">
-                  <div className={`w-full lg:w-72 shrink-0 bg-white rounded-2xl border border-slate-200 shadow-sm p-3 sm:p-4 lg:max-h-[75vh] lg:overflow-y-auto ${selectedEventId ? 'hidden lg:block' : ''}`}>
-                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-3">Events</h3>
-                    <ul className="space-y-2.5">
-                      {deptEvents.map((ev) => {
-                        const acc = eventAccent(ev)
-                        const live = eventLiveStatus(ev)
-                        const active = selectedEventId === ev.id
-                        const count = ev.programs?.length || 0
-                        return (
-                          <li key={ev.id}>
-                            <button
-                              type="button"
-                              onClick={() => openEvent(ev.id)}
-                              aria-current={active ? 'true' : undefined}
-                              className={`relative w-full overflow-hidden text-left rounded-xl border pl-4 pr-3 py-3 transition-all hover:-translate-y-0.5 hover:shadow-md ${
-                                active ? `ring-2 shadow-md ${acc.ring}` : 'border-slate-200 bg-white'
-                              }`}
-                            >
-                              <span className={`absolute left-0 inset-y-0 w-1.5 ${acc.stripe}`} aria-hidden="true" />
-                              <div className="flex items-center gap-3">
-                                <span className={`w-9 h-9 flex-shrink-0 rounded-lg text-white flex items-center justify-center shadow-sm ${acc.badge}`}>
-                                  <Sparkles size={16} />
-                                </span>
-                                <div className="min-w-0 flex-1">
-                                  <p className="text-sm font-bold text-slate-900 truncate">{ev.name || 'Untitled'}</p>
-                                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                                    {ev.createdAt && (
-                                      <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${acc.soft}`}>
-                                        {format(ev.createdAt, 'd MMM yyyy')}
-                                      </span>
-                                    )}
-                                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
-                                      {count} program{count === 1 ? '' : 's'}
-                                    </span>
-                                    <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full ${live.pill}`}>
-                                      {live.key === 'live' && <span className="w-1.5 h-1.5 rounded-full bg-pink-500 animate-pulse" aria-hidden="true" />}
-                                      {live.label}
-                                    </span>
-                                  </div>
-                                </div>
-                              </div>
-                            </button>
-                          </li>
-                        )
-                      })}
-                    </ul>
-                    {deptEvents.length === 0 && (
-                      <div className="rounded-xl border border-dashed border-indigo-200 bg-indigo-50/40 p-5 text-center">
-                        <CalendarDays size={22} className="mx-auto text-indigo-400" />
-                        <p className="mt-2 text-sm font-semibold text-slate-600">No events yet</p>
-                        {canEdit && <p className="text-xs text-slate-500">Use + Add Event to create the first one.</p>}
+                <div className="space-y-4">
+                  {/* Dec 2026, user's call: events are picked from a dropdown on top (not a side list), nearest event by default. */}
+                  {deptEvents.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-indigo-200 bg-indigo-50/40 p-5 text-center">
+                      <CalendarDays size={22} className="mx-auto text-indigo-400" />
+                      <p className="mt-2 text-sm font-semibold text-slate-600">No events yet</p>
+                      {canEdit && <p className="text-xs text-slate-500">Use + Add Event to create the first one.</p>}
+                    </div>
+                  ) : (() => {
+                    const cur = deptEvents.find((e) => e.id === selectedEventId)
+                    const acc = cur ? eventAccent(cur) : null
+                    const live = cur ? eventLiveStatus(cur) : null
+                    const day = cur ? eventDay(cur) : null
+                    const count = cur?.programs?.length || 0
+                    return (
+                      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+                        <label className="flex-1 min-w-0 flex flex-col gap-1">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Event</span>
+                          <select
+                            value={selectedEventId || ''}
+                            onChange={(e) => setSelectedEventId(e.target.value || null)}
+                            className="w-full sm:max-w-md min-w-0 min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                          >
+                            {!selectedEventId && <option value="" disabled>Choose an event…</option>}
+                            {deptEvents.map((ev) => {
+                              const d = eventDay(ev)
+                              return (
+                                <option key={ev.id} value={ev.id}>
+                                  {ev.name || 'Untitled'}{d ? ` · ${format(d, 'd MMM yyyy')}` : ''}
+                                </option>
+                              )
+                            })}
+                          </select>
+                        </label>
+                        {cur && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {day && (
+                              <span className={`text-[11px] font-semibold px-2.5 py-1 rounded-full ${acc.soft}`}>{format(day, 'd MMM yyyy')}</span>
+                            )}
+                            <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600">
+                              {count} program{count === 1 ? '' : 's'}
+                            </span>
+                            <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full ${live.pill}`}>
+                              {live.key === 'live' && <span className="w-1.5 h-1.5 rounded-full bg-pink-500 animate-pulse" aria-hidden="true" />}
+                              {live.label}
+                            </span>
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                  <div ref={detailRef} className={`flex-1 min-w-0 scroll-mt-20 bg-white rounded-2xl border border-slate-200 shadow-sm p-3 sm:p-6 ${selectedEventId ? '' : 'hidden lg:block'}`}>
-                    {selectedEventId && (
-                      <button type="button" onClick={() => setSelectedEventId(null)}
-                        className="lg:hidden -mt-1 mb-3 inline-flex items-center gap-1.5 min-h-[44px] px-2 rounded-lg text-sm font-semibold text-indigo-600 hover:bg-indigo-50">
-                        <ArrowLeft size={16} /> All events
-                      </button>
-                    )}
+                    )
+                  })()}
+                  <div className="w-full min-w-0 bg-white rounded-2xl border border-slate-200 shadow-sm p-3 sm:p-6">
                     {!selectedEventId ? (
                       <div className="space-y-4">
                         <div className="rounded-2xl bg-gradient-to-br from-indigo-50 via-violet-50 to-pink-50 border border-indigo-100 p-6 text-center">
@@ -552,8 +579,9 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                                 if (!window.confirm('Delete this event?')) return
                                 try {
                                   await deleteDepartmentEvent(selectedEventId)
-                                  setDeptEvents((prev) => prev.filter((e) => e.id !== selectedEventId))
-                                  setSelectedEventId(null)
+                                  const rest = deptEvents.filter((e) => e.id !== selectedEventId)
+                                  setDeptEvents(rest)
+                                  setSelectedEventId(nearestEventId(rest))
                                 } catch {
                                   alert('Failed to delete')
                                 }
@@ -639,7 +667,9 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                                     const en = plannedSegmentEndHHmm(sorted, anchor, index)
                                     const rt = p.realtime || {}
                                     return (
-                                      <li key={p.id || `${p.programNo}-${p.programName}`} className="rounded-xl border border-slate-200 bg-white p-3">
+                                      <li key={p.id || `${p.programNo}-${p.programName}`}
+                                        {...(canEdit ? { role: 'button', tabIndex: 0, 'aria-label': `Edit program ${p.programName || ''}`.trim(), onClick: () => openEditProgram(p), onKeyDown: (e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openEditProgram(p) } } } : {})}
+                                        className={`rounded-xl border border-slate-200 bg-white p-3${canEdit ? ' cursor-pointer hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400' : ''}`}>
                                         <div className="flex items-start gap-3">
                                           <span className="w-8 h-8 flex-shrink-0 rounded-lg bg-amber-100 text-amber-700 text-xs font-black flex items-center justify-center">{p.programNo ?? '—'}</span>
                                           <div className="min-w-0 flex-1">
@@ -647,9 +677,11 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                                             <p className="text-xs text-slate-500 break-words">{p.programBy || '—'}</p>
                                           </div>
                                           {canEdit && (
-                                            <button type="button" onClick={() => openEditProgram(p)}
-                                              className="flex-shrink-0 min-h-[40px] px-3 rounded-lg text-sm font-semibold text-indigo-600 hover:bg-indigo-50">
-                                              Edit
+                                            <button type="button" aria-label="Edit program" title="Edit"
+                                              onClick={(e) => { e.stopPropagation(); openEditProgram(p) }}
+                                              onKeyDown={(e) => e.stopPropagation()}
+                                              className="flex-shrink-0 w-10 h-10 inline-flex items-center justify-center rounded-lg text-indigo-600 hover:bg-indigo-50">
+                                              <Pencil size={16} />
                                             </button>
                                           )}
                                         </div>
@@ -672,13 +704,12 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                                   <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                                     <tr>
                                       <th className="text-left px-4 py-3 font-semibold w-12">#</th>
-                                      <th className="text-left px-4 py-3 font-semibold">Program</th>
+                                      <th className="text-left px-4 py-3 font-semibold min-w-[14rem]">Program</th>
                                       <th className="text-left px-4 py-3 font-semibold">By</th>
                                       <th className="text-left px-4 py-3 font-semibold whitespace-nowrap">Duration</th>
                                       <th className="text-left px-4 py-3 font-semibold" title="Planned start (auto)">Start</th>
                                       <th className="text-left px-4 py-3 font-semibold" title="Planned end (auto)">End</th>
-                                      <th className="text-left px-4 py-3 font-semibold" title="Recorded in Live Control">Status</th>
-                                      {canEdit && <th className="text-right px-4 py-3 font-semibold">Actions</th>}
+                                      {canEdit && <th className="w-12 px-2 py-3"><span className="sr-only">Edit</span></th>}
                                     </tr>
                                   </thead>
                                   <tbody className="divide-y divide-slate-100">
@@ -688,9 +719,18 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                                       )
                                       const anchor = eventForm.programScheduleStartTime
                                       return sorted.map((p, index) => (
-                                        <tr key={p.id || `${p.programNo}-${p.programName}`} className="align-top hover:bg-slate-50">
+                                        <tr key={p.id || `${p.programNo}-${p.programName}`}
+                                          {...(canEdit ? { tabIndex: 0, onClick: () => openEditProgram(p), onKeyDown: (e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openEditProgram(p) } } } : {})}
+                                          className={`align-top hover:bg-slate-50${canEdit ? ' cursor-pointer focus-visible:outline-none focus-visible:bg-indigo-50/60' : ''}`}>
                                           <td className="px-4 py-3 font-bold text-slate-500 tabular-nums">{p.programNo ?? '—'}</td>
-                                          <td className="px-4 py-3 text-slate-900 font-semibold break-words">{p.programName || '—'}</td>
+                                          <td className="px-4 py-3 text-slate-900 font-semibold break-words">
+                                            {p.programName || '—'}
+                                            {p.realtime?.time && (
+                                              <span className="block mt-0.5 text-xs font-semibold text-purple-700 tabular-nums">
+                                                Ran {p.realtime.time}{p.realtime?.durationMinutes != null ? ` · ${p.realtime.durationMinutes} min` : ''}
+                                              </span>
+                                            )}
+                                          </td>
                                           <td className="px-4 py-3 text-slate-600 break-words">{p.programBy || '—'}</td>
                                           <td className="px-4 py-3 text-slate-600 whitespace-nowrap tabular-nums">{p.duration != null && p.duration !== '' ? `${p.duration} min` : '—'}</td>
                                           <td className="px-4 py-3 text-slate-700 whitespace-nowrap tabular-nums">
@@ -699,23 +739,17 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                                           <td className="px-4 py-3 text-slate-700 whitespace-nowrap tabular-nums">
                                             {formatTime12(plannedSegmentEndHHmm(sorted, anchor, index)) || '—'}
                                           </td>
-                                          <td className="px-4 py-3 whitespace-nowrap">
-                                            {p.realtime?.time ? (
-                                              <span className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 tabular-nums">
-                                                Ran {p.realtime.time}{p.realtime?.durationMinutes != null ? ` · ${p.realtime.durationMinutes} min` : ''}
-                                              </span>
-                                            ) : (
-                                              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">Planned</span>
-                                            )}
-                                          </td>
                                           {canEdit && (
-                                            <td className="px-4 py-3 text-right whitespace-nowrap">
+                                            <td className="px-2 py-2 text-right">
                                               <button
                                                 type="button"
-                                                onClick={() => openEditProgram(p)}
-                                                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg text-sm font-semibold text-indigo-600 hover:bg-indigo-50"
+                                                aria-label="Edit program"
+                                                title="Edit"
+                                                onClick={(e) => { e.stopPropagation(); openEditProgram(p) }}
+                                                onKeyDown={(e) => e.stopPropagation()}
+                                                className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-indigo-600 hover:bg-indigo-50"
                                               >
-                                                <Pencil size={14} /> Edit
+                                                <Pencil size={16} />
                                               </button>
                                             </td>
                                           )}
@@ -930,7 +964,9 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                 const completed = live.key === 'done' ? sorted.length : Math.max(0, started.length - 1)
                 const firstStart = started[0]?.realtime?.startAtMs
                 const lastStarted = started[started.length - 1]
+                // Cell selections + Visitors / Non-Cell Attendees (NonCellAttendeesCard).
                 const attendance = Object.values(eventForm.liveCellAttendance || {}).reduce((n, v) => n + (Array.isArray(v) ? v.length : 0), 0)
+                  + (eventForm.liveNonCellAttendees || []).length
                 const stats = [
                   { label: 'Completed programs', value: sorted.length ? `${completed} / ${sorted.length}` : '—' },
                   {
@@ -963,6 +999,16 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                           <p className="text-xs sm:text-sm text-white/80">Stage timer and attendance for the selected event.</p>
                         </div>
                       </div>
+                      <div className="w-full lg:w-auto flex flex-col sm:flex-row sm:items-end gap-2">
+                      {canEdit && selectedEventFull && (
+                        <EventLiveShareButton
+                          event={{ ...selectedEventFull, ...eventForm, id: selectedEventId }}
+                          link={liveLink}
+                          live={liveShared}
+                          userProfile={userProfile}
+                          className="bg-white text-indigo-700 hover:bg-indigo-50 shadow-sm"
+                        />
+                      )}
                       <label className="w-full lg:w-auto flex flex-col gap-1">
                         <span className="text-[11px] font-bold uppercase tracking-wider text-white/75">Event</span>
                         <select
@@ -981,6 +1027,7 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                           ))}
                         </select>
                       </label>
+                      </div>
                     </div>
                     {selectedEventId && (
                       <div className="relative mt-4 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -1250,7 +1297,7 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                                         <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                                           <tr>
                                             <th className="text-left px-4 py-3 font-semibold w-12">#</th>
-                                            <th className="text-left px-4 py-3 font-semibold">Program</th>
+                                            <th className="text-left px-4 py-3 font-semibold min-w-[14rem]">Program</th>
                                             <th className="text-left px-4 py-3 font-semibold">Planned</th>
                                             <th className="text-left px-4 py-3 font-semibold">Actual</th>
                                             <th className="text-right px-4 py-3 font-semibold">Status</th>
@@ -1297,6 +1344,21 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                             You do not have permission to control attendance for this event.
                           </p>
                         )}
+
+                        {/* Walk-ins / people in no cell: on the event record only, counted in Live attendance. */}
+                        <NonCellAttendeesCard
+                          attendees={eventForm.liveNonCellAttendees || []}
+                          eventId={selectedEventId}
+                          canEdit={canEdit}
+                          onChange={(next) => {
+                            if (!selectedEventId) return
+                            setEventForm((f) => ({ ...f, liveNonCellAttendees: next }))
+                            setDeptEvents((prev) => prev.map((ev) => (ev.id === selectedEventId ? { ...ev, liveNonCellAttendees: next } : ev)))
+                            updateDepartmentEvent(selectedEventId, { liveNonCellAttendees: next }).catch(() => {
+                              alert('Failed to save visitors')
+                            })
+                          }}
+                        />
 
                         {liveCellGroupsLoading ? (
                           <p className="text-sm text-slate-500">Loading cell groups…</p>
