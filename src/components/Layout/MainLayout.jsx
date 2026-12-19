@@ -6,6 +6,8 @@ import DesktopDepartmentNav from './DesktopDepartmentNav'
 import DepartmentDock from '../workspace/DepartmentDock'
 import PageAccessBar from '../access/PageAccessBar'
 import SharedDocumentsSync from '../caring/SharedDocumentsSync'
+import ChristmasTheme from '../ChristmasTheme'
+import PublishedEventsBanner from '../events/PublishedEventsBanner'
 import { hasAccess } from '../../utils/access'
 
 // ─── Main Layout ──────────────────────────────────────────────────────────────
@@ -45,6 +47,8 @@ export default function MainLayout() {
   return (
     <div className="min-h-screen">
       {syncSharedDocs && <SharedDocumentsSync />}
+      {/* Snow + Santa + festive accents while a published Christmas event has the theme on. */}
+      <ChristmasTheme />
       <Sidebar
         notifications={notifications}
         onNotifAction={handleNotifAction}
@@ -58,6 +62,8 @@ export default function MainLayout() {
         <div className="flex-1 pt-[calc(3rem_+_env(safe-area-inset-top,24px))] lg:pt-0 pb-[calc(7rem_+_env(safe-area-inset-bottom,0px))] lg:pb-0">
           <div className={`w-full px-2 sm:px-6 pt-4 lg:pt-2 pb-6 ${isAccountsFullWidth ? '' : 'max-w-6xl mx-auto'}`}>
             {!INLINE_ACCESS_BAR_ROUTES.includes(pathname) && <PageAccessBar />}
+            {/* Published Event Program(s) from Event Management — every department and login, read-only, live. */}
+            <PublishedEventsBanner className="mb-3" />
             <Outlet context={{ notifications, pendingApprovals, handleNotifAction, dismissNotification, addNotificationToTodo }} />
           </div>
         </div>

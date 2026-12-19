@@ -328,6 +328,12 @@ service cloud.firestore {
     // the rule above); also writable by the Senior Pastor, Caring (not the Caring
     // Assistant), First Lady and SP Office — same list as canEditApplicationQuestions
     // in utils/access.js. Rules OR across matches, so the Founder keeps write too.
+    // Christmas app theme switch (services/firestore.js → syncChristmasAppTheme):
+    // Event Management turns it on/off when a Christmas event is published.
+    // Everyone signed in reads it through settings/{docId} above.
+    match /settings/app_theme {
+      allow write: if isSignedIn() && (isFullAccess() || canAccessDept('Event M'));
+    }
     match /settings/application_review_templates {
       allow write: if isSignedIn() && (
         getUserRole() in ['Senior Pastor', 'SeniorPastor', 'senior pastor', 'Senior pastor']
@@ -488,7 +494,10 @@ service cloud.firestore {
     }
 
     match /department_events/{docId} {
-      allow read: if isSignedIn() && (isFullAccess() || canAccessDept(resource.data.department));
+      // Published events (Event Management → Publish Event) are read by every signed-in
+      // user: the app-wide Published Event Program card (PublishedEventsBanner). Read-only.
+      allow read: if isSignedIn() && (isFullAccess() || canAccessDept(resource.data.department)
+        || resource.data.get('isPublished', false) == true);
       allow create: if isSignedIn() && (isFullAccess() || canAccessDept(request.resource.data.department));
       allow update, delete: if isSignedIn() && (isFullAccess() || canAccessDept(resource.data.department));
     }

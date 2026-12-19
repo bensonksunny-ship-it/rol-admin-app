@@ -96,10 +96,11 @@ export default function EventLiveControl() {
   useEffect(() => {
     if (!token) return undefined
     return subscribeEventLive(token,
-      (live) => setState({ token, live, error: '' }),
+      (live) => setState({ token, live, error: '', at: Date.now() }),
       () => setState({ token, live: null, error: 'denied' }))
   }, [token])
   const live = state.token === token ? state.live : undefined
+  const seenAt = state.at || 0
 
   const programs = useMemo(() => [...(live?.programs || [])].sort(byNo), [live])
   const perms = live?.perms || {}
@@ -117,7 +118,7 @@ export default function EventLiveControl() {
   if (!live || (eventId && live.eventId !== eventId)) {
     return <Notice title="This link isn't active" text="It may have been revoked or replaced. Ask the event team for the current link." />
   }
-  const expired = live.expiresAt?.toMillis?.() && live.expiresAt.toMillis() < Date.now()
+  const expired = live.expiresAt?.toMillis?.() && live.expiresAt.toMillis() < seenAt
   if (expired) return <Notice title="This link has expired" text={`It worked until ${ddmmyyyy(live.expiresOn) || 'the event date'}. Ask the event team for a new link.`} />
 
   if (live.pinHash && !pinOk) {
@@ -202,13 +203,13 @@ export default function EventLiveControl() {
           {[
             { k: 'timer', label: 'Timer', icon: TimerIcon, show: true },
             { k: 'attendance', label: 'Attendance', icon: Users, show: canAttend },
-          ].filter((t) => t.show).map(({ k, label, icon: Icon }) => (
+          ].filter((t) => t.show).map(({ k, label, icon }) => { const Icon = icon; return (
             <button key={k} type="button" onClick={() => setTab(k)}
               className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 min-h-[48px] px-5 rounded-full text-sm font-bold transition ${
                 activeTab === k ? 'bg-indigo-600 text-white shadow-md' : 'bg-white border border-slate-200 text-slate-700'}`}>
               <Icon size={16} /> {label}
             </button>
-          ))}
+          ) })}
         </div>
 
         {activeTab === 'timer' && (

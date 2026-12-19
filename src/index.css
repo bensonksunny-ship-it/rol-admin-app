@@ -793,3 +793,49 @@ body {
    behind from scrolling. */
 body.modal-open { overflow: hidden; }
 body.modal-open [data-dock] { display: none !important; }
+
+/* ── Christmas app theme (components/ChristmasTheme.jsx) ─────────────────────
+   On while a published Christmas event has the theme on (html.xmas-theme). Light
+   mode stays as is: a garland strip, festive accents on the active nav item, and
+   snow + Santa that never take a click (pointer-events: none, under modals). */
+.xmas-garland {
+  position: fixed; inset: 0 0 auto 0; height: 4px; z-index: 45; pointer-events: none;
+  background: repeating-linear-gradient(90deg, #b91c1c 0 28px, #15803d 28px 56px, #d4a017 56px 84px);
+  box-shadow: 0 1px 6px rgba(185, 28, 28, 0.25);
+}
+html.xmas-theme [aria-current="page"] {
+  box-shadow: inset 0 -3px 0 #b91c1c, 0 0 0 2px rgba(212, 160, 23, 0.55);
+}
+.xmas-fx {
+  position: fixed; inset: 0; z-index: 30; pointer-events: none; overflow: hidden;
+}
+.xmas-flake {
+  position: absolute; top: -12px; border-radius: 9999px; background: #f0f9ff;
+  box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.55), 0 0 5px rgba(100, 116, 139, 0.45);
+  will-change: transform;
+  animation-name: xmas-fall; animation-timing-function: linear; animation-iteration-count: infinite;
+}
+@keyframes xmas-fall {
+  from { transform: translate3d(0, -2vh, 0); }
+  to { transform: translate3d(var(--xmas-drift, 0), 104vh, 0); }
+}
+.xmas-santa {
+  position: absolute; top: 56px; left: 0; font-size: 30px; line-height: 1; white-space: nowrap;
+  will-change: transform;
+  transform: translate3d(110vw, 0, 0);
+  animation: xmas-sleigh 48s linear 8s infinite;
+  filter: drop-shadow(0 2px 2px rgba(15, 23, 42, 0.2));
+}
+.xmas-santa-bob { display: inline-block; animation: xmas-bob 1.6s ease-in-out infinite; }
+/* Glides right → left in the first ~30% of each cycle, then waits off-screen. */
+@keyframes xmas-sleigh {
+  0% { transform: translate3d(110vw, 0, 0); }
+  30% { transform: translate3d(-30vw, 0, 0); }
+  100% { transform: translate3d(-30vw, 0, 0); }
+}
+@keyframes xmas-bob {
+  0%, 100% { transform: translateY(0) rotate(-2deg); }
+  50% { transform: translateY(-6px) rotate(2deg); }
+}
+@media (max-width: 640px) { .xmas-santa { font-size: 22px; top: 64px; } }
+@media (prefers-reduced-motion: reduce) { .xmas-fx { display: none; } }

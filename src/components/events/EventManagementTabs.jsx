@@ -5,6 +5,8 @@ import {
   addDepartmentEvent,
   updateDepartmentEvent,
   deleteDepartmentEvent,
+  syncChristmasAppTheme,
+  eventChristmasThemeOn,
   getCellGroups,
   getCellGroupMembers,
 } from '../../services/firestore'
@@ -14,6 +16,7 @@ import BulkPasteProgram from './BulkPasteProgram'
 import { formatTime12 } from '../../utils/parseProgramPaste'
 import NonCellAttendeesCard from './NonCellAttendeesCard'
 import EventLiveShareButton from './EventLiveShareButton'
+import EventPublishButton from './EventPublishButton'
 import useEventLiveSync from './useEventLiveSync'
 import { CalendarDays, CheckCircle2, ClipboardPaste, Clock, Pencil, PartyPopper, Play, RotateCcw, SkipForward, Timer as TimerIcon, ListChecks, Plus, Radio, Sparkles, Trash2, Users, Wallet } from 'lucide-react'
 
@@ -555,6 +558,56 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                             </div>
                           )
                         })()}
+                        {canEdit && selectedEventFull && (() => {
+                          // Publish Event + Enable Christmas App Theme: a published event with the
+                          // theme on (default on when its name says Christmas) turns on snow + Santa
+                          // for every signed-in user until its date passes.
+                          const ev = selectedEventFull
+                          const themeOn = eventChristmasThemeOn(ev)
+                          const live = ev.isPublished && themeOn && (!ev.date || ev.date >= format(new Date(), 'yyyy-MM-dd'))
+                          const save = async (patch) => {
+                            const next = { ...ev, ...patch }
+                            setDeptEvents((prev) => prev.map((e) => (e.id === ev.id ? next : e)))
+                            try {
+                              await updateDepartmentEvent(ev.id, patch)
+                              await syncChristmasAppTheme(next, userProfile?.displayName || userProfile?.name || '')
+                            } catch {
+                              setDeptEvents((prev) => prev.map((e) => (e.id === ev.id ? ev : e)))
+                              alert('Could not save. Please try again.')
+                            }
+                          }
+                          const Switch = ({ on, label, hint, onClick, tone }) => (
+                            <button type="button" role="switch" aria-checked={on} onClick={onClick}
+                              className={`flex items-center justify-between gap-3 min-h-[52px] px-3 py-2 rounded-xl border text-left transition ${on ? tone : 'border-slate-200 bg-white hover:bg-slate-50'}`}>
+                              <span className="min-w-0">
+                                <span className="block text-sm font-semibold text-slate-800">{label}</span>
+                                <span className="block text-xs text-slate-500">{hint}</span>
+                              </span>
+                              <span aria-hidden="true" className={`relative w-11 h-6 flex-shrink-0 rounded-full transition ${on ? 'bg-emerald-600' : 'bg-slate-300'}`}>
+                                <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${on ? 'left-[22px]' : 'left-0.5'}`} />
+                              </span>
+                            </button>
+                          )
+                          return (
+                            <div className="mb-4 space-y-2">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <Switch on={ev.isPublished} label="Publish Event" tone="border-emerald-200 bg-emerald-50/60"
+                                  hint={ev.isPublished ? `Published${ev.publishedBy ? ` by ${ev.publishedBy}` : ''}${ev.publishedAt instanceof Date ? ` on ${format(ev.publishedAt, 'dd/MM/yyyy')}` : ''} · every department sees the program` : 'Draft: not published yet'}
+                                  onClick={() => (!ev.isPublished || window.confirm('Unpublish this event? Other departments stop seeing its program until it is published again.')) && save({ isPublished: !ev.isPublished, publishedBy: userProfile?.displayName || userProfile?.name || '', ...(!ev.isPublished ? { publishedAt: new Date() } : {}) })} />
+                                <Switch on={themeOn} label="🎄 Enable Christmas App Theme" tone="border-red-200 bg-red-50/60"
+                                  hint="Snow, Santa and festive colours for everyone while published"
+                                  onClick={() => save({ christmasTheme: !themeOn })} />
+                              </div>
+                              {live ? (
+                                <p className="text-xs font-semibold text-red-700 bg-gradient-to-r from-red-50 via-amber-50 to-emerald-50 border border-red-100 rounded-lg px-3 py-2">
+                                  🎅 Christmas theme is on across the app for every user{ev.date ? ` until ${format(eventDay(ev), 'dd/MM/yyyy')}` : ''}.
+                                </p>
+                              ) : themeOn && !ev.isPublished ? (
+                                <p className="text-xs text-slate-500 px-1">Publish the event to turn the Christmas theme on for everyone.</p>
+                              ) : null}
+                            </div>
+                          )
+                        })()}
                         <div className="flex items-center gap-2 overflow-x-auto scrollbar-hide whitespace-nowrap border-b border-slate-200 pb-3 mb-4">
                           {[
                             { k: 'program', icon: ListChecks, on: 'bg-amber-500 text-white shadow-sm', off: 'bg-amber-50 text-amber-700 hover:bg-amber-100' },
@@ -1008,6 +1061,12 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                           userProfile={userProfile}
                           className="bg-white text-indigo-700 hover:bg-indigo-50 shadow-sm"
                         />
+                      )}
+                      {/* Publish Event: every department sees this program live (PublishedEventsBanner). */}
+                      {canEdit && selectedEventFull && (
+                        <EventPublishButton tone="dark" event={selectedEventFull}
+                          by={userProfile?.displayName || userProfile?.name || ''}
+                          onChange={(patch) => setDeptEvents((prev) => prev.map((e) => (e.id === selectedEventId ? { ...e, ...patch } : e)))} />
                       )}
                       <label className="w-full lg:w-auto flex flex-col gap-1">
                         <span className="text-[11px] font-bold uppercase tracking-wider text-white/75">Event</span>

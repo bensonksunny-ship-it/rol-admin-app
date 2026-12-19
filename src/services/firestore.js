@@ -1242,6 +1242,11 @@ export async function getDepartmentEvents(department) {
       time: x.time || '',
       venue: x.venue || '',
       theme: x.theme || '',
+      // Publish Event + Enable Christmas App Theme (see syncChristmasAppTheme).
+      isPublished: x.isPublished === true,
+      publishedAt: toDate(x.publishedAt),
+      publishedBy: x.publishedBy || '',
+      christmasTheme: typeof x.christmasTheme === 'boolean' ? x.christmasTheme : null,
       createdAt: toDate(x.createdAt),
     }
   })
@@ -1288,6 +1293,13 @@ export async function updateDepartmentEvent(id, data, options = {}) {
   for (const k of ['date', 'time', 'venue', 'theme']) {
     if (data[k] !== undefined) payload[k] = String(data[k] || '').trim()
   }
+  if (data.isPublished !== undefined) {
+    payload.isPublished = data.isPublished === true
+    // Who published / when (display name only — shown on the Published badge).
+    if (payload.isPublished) { payload.publishedAt = serverTimestamp(); payload.publishedBy = String(data.publishedBy || '') }
+    else { payload.unpublishedAt = serverTimestamp(); payload.unpublishedBy = String(data.publishedBy || '') }
+  }
+  if (data.christmasTheme !== undefined) payload.christmasTheme = data.christmasTheme === true
   payload.updatedAt = Timestamp.now()
   await updateDoc(doc(db, DEPARTMENT_EVENTS_COLLECTION, id), payload)
   if (options.mirror !== false) mirrorEventToLive(id, payload).catch(() => {})
@@ -1298,6 +1310,8 @@ export async function deleteDepartmentEvent(id) {
   await deleteDoc(doc(db, DEPARTMENT_EVENTS_COLLECTION, id))
   // A deleted event's Live Control share link stops working too.
   revokeEventLiveLink(id).catch(() => {})
+  // ...and if it was driving the Christmas app theme, that ends.
+  syncChristmasAppTheme({ id, isPublished: false }).catch(() => {})
 }
 
 // Worship schedule by date: one doc per date, assignments = [{ role, memberId, memberName }]
@@ -13425,4 +13439,88 @@ export async function volunteerSetNonCellAttendees(token, list) {
     opsAt: serverTimestamp(),
     opsBy: 'volunteer',
   })
+}
+
+// ─── Christmas app theme (snow + Santa for every signed-in user) ──────────────
+// settings/app_theme.christmas = { active, eventId, eventName, until 'YYYY-MM-DD' }.
+// Event Management writes it when an event is published with the Christmas theme
+// on (on by default when the name says Christmas / Xmas); every signed-in user
+// reads it (MainLayout → ChristmasTheme), and it ends by itself after `until`.
+// See firestore.rules → settings/app_theme.
+const APP_THEME_DOC = ['settings', 'app_theme']
+const CHRISTMAS_NAME = /christmas|x-?mas/i
+
+/** Is the Christmas theme switched on for this event (explicitly, or by its name)? */
+export const eventChristmasThemeOn = (ev) =>
+  typeof ev?.christmasTheme === 'boolean' ? ev.christmasTheme : CHRISTMAS_NAME.test(String(ev?.name || ''))
+
+const todayIso = () => {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** Is a theme record live today? */
+export const christmasThemeLive = (c) => !!c?.active && (!c.until || c.until >= todayIso())
+
+export function subscribeAppTheme(onChange) {
+  if (!db) return () => {}
+  return onSnapshot(doc(db, ...APP_THEME_DOC),
+    (snap) => onChange(snap.exists() ? snap.data() : null),
+    () => onChange(null))
+}
+
+/**
+ * After an event's Publish / theme switch changes: turn the app theme on for it,
+ * or off if it was the event driving the theme.
+ */
+export async function syncChristmasAppTheme(ev, by) {
+  if (!db || !ev?.id) return
+  const active = ev.isPublished === true && eventChristmasThemeOn(ev) && (!ev.date || ev.date >= todayIso())
+  const ref = doc(db, ...APP_THEME_DOC)
+  if (active) {
+    await setDoc(ref, {
+      christmas: { active: true, eventId: ev.id, eventName: String(ev.name || ''), until: String(ev.date || '') },
+      updatedAt: serverTimestamp(), updatedBy: by || '',
+    }, { merge: true })
+    return
+  }
+  const snap = await getDoc(ref)
+  const cur = snap.exists() ? snap.data().christmas : null
+  if (cur?.eventId === ev.id && cur.active) {
+    await setDoc(ref, { christmas: { ...cur, active: false }, updatedAt: serverTimestamp(), updatedBy: by || '' }, { merge: true })
+  }
+}
+
+// ─── Published events, app-wide (Dec 2026) ───────────────────────────────────
+// Event Management → Publish Event sets isPublished / publishedAt / publishedBy
+// (display name, never an id). Every signed-in user then sees the event's Run of
+// Show live (MainLayout → PublishedEventsBanner). See firestore.rules →
+// department_events (published events are readable by everyone signed in).
+
+/** Publish / unpublish one event; also switches the Christmas app theme with it. */
+export async function setDepartmentEventPublished(ev, publish, by = '') {
+  if (!db || !ev?.id) return
+  await updateDepartmentEvent(ev.id, { isPublished: !!publish, publishedBy: by })
+  syncChristmasAppTheme({ ...ev, isPublished: !!publish }, by).catch(() => {})
+}
+
+/** Every published event, live (read-only view for all departments). */
+export function subscribePublishedDepartmentEvents(onChange, onError) {
+  if (!db) { onChange([]); return () => {} }
+  const q = query(collection(db, DEPARTMENT_EVENTS_COLLECTION), where('isPublished', '==', true))
+  return onSnapshot(q, (snap) => onChange(snap.docs.map((d) => {
+    const x = d.data()
+    return {
+      id: d.id,
+      department: x.department || '',
+      name: x.name || '',
+      date: x.date || '',
+      time: x.time || '',
+      venue: x.venue || '',
+      programs: Array.isArray(x.programs) ? x.programs : [],
+      programScheduleStartTime: x.programScheduleStartTime || '',
+      publishedAt: toDate(x.publishedAt),
+      publishedBy: x.publishedBy || '',
+    }
+  })), (err) => { if (err?.code !== 'permission-denied') console.error('subscribePublishedDepartmentEvents:', err); onError?.(err); onChange([]) })
 }
