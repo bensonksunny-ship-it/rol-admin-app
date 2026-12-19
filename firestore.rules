@@ -330,8 +330,10 @@ service cloud.firestore {
     // in utils/access.js. Rules OR across matches, so the Founder keeps write too.
     // Christmas app theme switch (services/firestore.js → syncChristmasAppTheme):
     // Event Management turns it on/off when a Christmas event is published.
-    // Everyone signed in reads it through settings/{docId} above.
+    // Everyone signed in reads it through settings/{docId} above; the login page
+    // (signed out) may get it too so Santa can greet there. Holds no private data.
     match /settings/app_theme {
+      allow get: if true;
       allow write: if isSignedIn() && (isFullAccess() || canAccessDept('Event M'));
     }
     match /settings/application_review_templates {

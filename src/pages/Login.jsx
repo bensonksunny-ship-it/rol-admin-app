@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
+import ChristmasTheme from '../components/ChristmasTheme'
 
 export default function Login() {
   const [email, setEmail] = useState('')
@@ -28,6 +29,7 @@ export default function Login() {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-100 to-blue-50 p-4">
+      <ChristmasTheme variant="login" />
       <div className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200 p-8">
         <div className="text-center mb-8">
           <h1 className="text-xl sm:text-2xl font-bold text-slate-800">River Of Life Admin App</h1>

@@ -13459,8 +13459,11 @@ const todayIso = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-/** Is a theme record live today? */
-export const christmasThemeLive = (c) => !!c?.active && (!c.until || c.until >= todayIso())
+/** The theme always runs until 25 December of the event's year (user's call, Dec 2026). */
+const christmasThemeEnd = (iso) => `${String(iso || todayIso()).slice(0, 4)}-12-25`
+
+/** Is a theme record live today? (Older records stored the event date; read as 25 Dec.) */
+export const christmasThemeLive = (c) => !!c?.active && christmasThemeEnd(c.until) >= todayIso()
 
 export function subscribeAppTheme(onChange) {
   if (!db) return () => {}
@@ -13475,11 +13478,11 @@ export function subscribeAppTheme(onChange) {
  */
 export async function syncChristmasAppTheme(ev, by) {
   if (!db || !ev?.id) return
-  const active = ev.isPublished === true && eventChristmasThemeOn(ev) && (!ev.date || ev.date >= todayIso())
+  const active = ev.isPublished === true && eventChristmasThemeOn(ev) && christmasThemeEnd(ev.date) >= todayIso()
   const ref = doc(db, ...APP_THEME_DOC)
   if (active) {
     await setDoc(ref, {
-      christmas: { active: true, eventId: ev.id, eventName: String(ev.name || ''), until: String(ev.date || '') },
+      christmas: { active: true, eventId: ev.id, eventName: String(ev.name || ''), until: christmasThemeEnd(ev.date) },
       updatedAt: serverTimestamp(), updatedBy: by || '',
     }, { merge: true })
     return

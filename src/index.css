@@ -795,47 +795,51 @@ body.modal-open { overflow: hidden; }
 body.modal-open [data-dock] { display: none !important; }
 
 /* ── Christmas app theme (components/ChristmasTheme.jsx) ─────────────────────
-   On while a published Christmas event has the theme on (html.xmas-theme). Light
-   mode stays as is: a garland strip, festive accents on the active nav item, and
-   snow + Santa that never take a click (pointer-events: none, under modals). */
-.xmas-garland {
-  position: fixed; inset: 0 0 auto 0; height: 4px; z-index: 45; pointer-events: none;
-  background: repeating-linear-gradient(90deg, #b91c1c 0 28px, #15803d 28px 56px, #d4a017 56px 84px);
-  box-shadow: 0 1px 6px rgba(185, 28, 28, 0.25);
-}
+   On while a published Christmas event has the theme on, until 25 December
+   (html.xmas-theme). Full-window snow on one canvas (pointer-events: none,
+   under modals) and Santa standing in the top-left corner, waving. */
 html.xmas-theme [aria-current="page"] {
   box-shadow: inset 0 -3px 0 #b91c1c, 0 0 0 2px rgba(212, 160, 23, 0.55);
 }
-.xmas-fx {
-  position: fixed; inset: 0; z-index: 30; pointer-events: none; overflow: hidden;
+.xmas-snow {
+  position: fixed; inset: 0; z-index: 35; pointer-events: none;
 }
-.xmas-flake {
-  position: absolute; top: -12px; border-radius: 9999px; background: #f0f9ff;
-  box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.55), 0 0 5px rgba(100, 116, 139, 0.45);
-  will-change: transform;
-  animation-name: xmas-fall; animation-timing-function: linear; animation-iteration-count: infinite;
+.xmas-santa-btn { display: block; background: none; border: 0; padding: 0; cursor: pointer; }
+.xmas-santa-svg {
+  display: block; width: 100%; height: auto; overflow: visible;
+  filter: drop-shadow(0 3px 4px rgba(15, 23, 42, 0.18));
+  transform-origin: 50% 100%;
+  animation: xmas-santa-in 0.9s cubic-bezier(.2,.9,.3,1.25) both, xmas-santa-sway 3.2s ease-in-out 1s infinite;
 }
-@keyframes xmas-fall {
-  from { transform: translate3d(0, -2vh, 0); }
-  to { transform: translate3d(var(--xmas-drift, 0), 104vh, 0); }
+.xmas-santa-wave {
+  transform-box: view-box; transform-origin: 90px 86px;
+  animation: xmas-wave 1.1s ease-in-out infinite;
 }
-.xmas-santa {
-  position: absolute; top: 56px; left: 0; font-size: 30px; line-height: 1; white-space: nowrap;
-  will-change: transform;
-  transform: translate3d(110vw, 0, 0);
-  animation: xmas-sleigh 48s linear 8s infinite;
-  filter: drop-shadow(0 2px 2px rgba(15, 23, 42, 0.2));
+.xmas-santa-eyes {
+  transform-box: view-box; transform-origin: 70px 54px;
+  animation: xmas-blink 4.5s infinite;
 }
-.xmas-santa-bob { display: inline-block; animation: xmas-bob 1.6s ease-in-out infinite; }
-/* Glides right → left in the first ~30% of each cycle, then waits off-screen. */
-@keyframes xmas-sleigh {
-  0% { transform: translate3d(110vw, 0, 0); }
-  30% { transform: translate3d(-30vw, 0, 0); }
-  100% { transform: translate3d(-30vw, 0, 0); }
+.xmas-bubble { animation: xmas-bubble-in 0.45s cubic-bezier(.2,.9,.3,1.3) 0.5s both; transform-origin: 0% 0%; }
+@keyframes xmas-santa-in {
+  from { opacity: 0; transform: translateY(-40%) scale(0.85); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
-@keyframes xmas-bob {
-  0%, 100% { transform: translateY(0) rotate(-2deg); }
-  50% { transform: translateY(-6px) rotate(2deg); }
+@keyframes xmas-santa-sway {
+  0%, 100% { transform: rotate(-1.5deg); }
+  50% { transform: rotate(1.5deg); }
 }
-@media (max-width: 640px) { .xmas-santa { font-size: 22px; top: 64px; } }
-@media (prefers-reduced-motion: reduce) { .xmas-fx { display: none; } }
+@keyframes xmas-wave {
+  0%, 100% { transform: rotate(-14deg); }
+  50% { transform: rotate(16deg); }
+}
+@keyframes xmas-blink {
+  0%, 94%, 100% { transform: scaleY(1); }
+  97% { transform: scaleY(0.1); }
+}
+@keyframes xmas-bubble-in {
+  from { opacity: 0; transform: scale(0.6); }
+  to { opacity: 1; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .xmas-santa-svg, .xmas-santa-wave, .xmas-santa-eyes, .xmas-bubble { animation: none; }
+}

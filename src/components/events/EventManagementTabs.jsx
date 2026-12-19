@@ -600,7 +600,7 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                               </div>
                               {live ? (
                                 <p className="text-xs font-semibold text-red-700 bg-gradient-to-r from-red-50 via-amber-50 to-emerald-50 border border-red-100 rounded-lg px-3 py-2">
-                                  🎅 Christmas theme is on across the app for every user{ev.date ? ` until ${format(eventDay(ev), 'dd/MM/yyyy')}` : ''}.
+                                  🎅 Christmas theme is on across the app for every user until 25/12/{(ev.date || format(new Date(), 'yyyy')).slice(0, 4)}.
                                 </p>
                               ) : themeOn && !ev.isPublished ? (
                                 <p className="text-xs text-slate-500 px-1">Publish the event to turn the Christmas theme on for everyone.</p>
