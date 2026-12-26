@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom'
 import { useSearchParams } from 'react-router-dom'
 import { subscribeApplicationsByStatus, updateApplication, subscribeCaringEvents, getPCSLookup } from '../../services/firestore'
 import { APPLICATION_TYPES, APPLICATION_TYPE_KEYS, applicationStatus, eventForApplication, isOfficeReady as isReady } from '../../utils/pastoralApplications'
+import { applicationEventFor } from '../../utils/applicationEventGate'
+import { findMarriageEventFor, coupleForApplication } from '../../utils/marriageCouple'
 import SubmittedApplicationViewer from '../../components/caring/SubmittedApplicationViewer'
 import BaptismStageTracker from '../../components/caring/BaptismStageTracker'
 import BaptismApplicationModal from '../../components/caring/BaptismApplicationModal'
@@ -261,14 +263,16 @@ export default function ApplicationsDesk({ canEdit, userProfile }) {
       )}
 
       {linkPicker && (
-        <SendLinkPicker lookup={lookup} onClose={() => setLinkPicker(false)}
-          onPick={(type, person) => { setLinkPicker(false); setLinkFor({ type, entry: { id: person.id, visitorId: person.visitorId || '', personId: '', name: person.name } , phone: person.phone }) }} />
+        <SendLinkPicker lookup={lookup} events={events} onClose={() => setLinkPicker(false)}
+          onPick={(type, person) => { setLinkPicker(false); setLinkFor({ type, entry: { id: person.id, visitorId: person.visitorId || '', personId: '', name: person.name }, phone: person.phone }) }} />
       )}
       {linkFor && (() => {
         const [firstName, ...rest] = String(linkFor.entry.name || '').trim().split(/\s+/)
         const common = { entry: linkFor.entry, userEmail: userProfile?.email || '', onClose: () => setLinkFor(null) }
         if (linkFor.type === 'baptism') return <BaptismApplicationModal {...common} prefill={{ firstName: firstName || '', lastName: rest.join(' '), phone: linkFor.phone || '' }} />
-        if (linkFor.type === 'marriage') return <MarriageApplicationModal {...common} prefill={{ firstName: firstName || '', lastName: rest.join(' '), phone: linkFor.phone || '' }} />
+        if (linkFor.type === 'marriage') return <MarriageApplicationModal {...common} officialName={linkFor.entry.name}
+          couple={coupleForApplication(findMarriageEventFor(events, { ...linkFor.entry, phone: linkFor.phone }), { pcsById: new Map(lookup.map((p) => [p.id, p])), myOfficialName: linkFor.entry.name })}
+          prefill={{ firstName: firstName || '', lastName: rest.join(' '), phone: linkFor.phone || '' }} />
         return <DedicationApplicationModal {...common} canReveal={false} prefill={{ phone: linkFor.phone || '' }} />
       })()}
     </div>
@@ -277,14 +281,15 @@ export default function ApplicationsDesk({ canEdit, userProfile }) {
 
 // Pick the application type and the person (from the name/phone-only PCS lookup — no
 // pastoral details) before the usual link + QR modal opens.
-function SendLinkPicker({ lookup, onClose, onPick }) {
+function SendLinkPicker({ lookup, events, onClose, onPick }) {
   const [type, setType] = useState('baptism')
   const [q, setQ] = useState('')
   const needle = q.trim().toLowerCase()
   const digits = needle.replace(/\D/g, '')
-  const matches = needle.length < 2 ? [] : lookup
+  const found = needle.length < 2 ? [] : lookup
     .filter((p) => String(p.name || '').toLowerCase().includes(needle) || (digits.length >= 4 && String(p.phone || '').replace(/\D/g, '').includes(digits)))
-    .slice(0, 12)
+  // Only people already added to an event of this type (utils/applicationEventGate.js).
+  const matches = found.filter((p) => applicationEventFor(type, events, p)).slice(0, 12)
   return createPortal(
     <div className="fixed inset-0 z-[90] bg-black/50 flex items-center justify-center p-4" onClick={onClose}>
       <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
@@ -297,11 +302,14 @@ function SendLinkPicker({ lookup, onClose, onPick }) {
             </button>
           ))}
         </div>
-        <p className="text-[11px] text-slate-400">Membership links are sent by Caring — they check the person's baptism record first.</p>
+        <p className="text-[11px] text-slate-400">Membership links are sent by Caring — they check the person's baptism record first. Only people already added to a {APPLICATION_TYPES[type].short} event (Caring → Events) are listed.</p>
         <input value={q} onChange={(e) => setQ(e.target.value)} autoFocus placeholder="Search by name or phone…"
           className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
         <div className="max-h-72 overflow-y-auto space-y-1">
-          {needle.length >= 2 && matches.length === 0 && (
+          {needle.length >= 2 && matches.length === 0 && found.length > 0 && (
+            <p className="text-sm text-slate-500 py-3 text-center">Not on a {APPLICATION_TYPES[type].short} event yet. Caring adds them to the event first, then the link can be sent.</p>
+          )}
+          {needle.length >= 2 && found.length === 0 && (
             <p className="text-sm text-slate-500 py-3 text-center">No one found. New people are added through D-Light Visitor Entry and Caring first.</p>
           )}
           {matches.map((p) => (

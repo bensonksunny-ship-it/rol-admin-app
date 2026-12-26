@@ -87,6 +87,17 @@ export const MEMBERSHIP_NOT_REQUIRED_LABEL = 'Not required (partner not from our
 export const isChurchMember = (entry, profile = null) =>
   !!(entry?.membershipNumber || profile?.membershipNumber) || entry?.membershipStatus === 'member' || profile?.membershipStatus === 'member'
 
+/** Member Since, 'YYYY-MM-DD' or 'YYYY' ('' = not known): the date entered on PCS, else the
+ *  day the Membership Application was approved, else the day the pipeline was completed.
+ *  Shared by the Church Members table, the certificate and the ID card. */
+export const memberSinceOf = (entry, app = null) => {
+  if (entry?.memberSince) return String(entry.memberSince)
+  const raw = (app?.status === 'approved' && app.decidedAt) || entry?.membershipPipeline?.completedAt
+  const d = raw ? new Date(raw) : null
+  if (!d || isNaN(d.getTime())) return ''
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
 /** A Membership Application that was initiated (link sent) or submitted and is still
  *  live — not withheld, rejected or cancelled. */
 export const isMembershipApplicationInitiated = (app) =>

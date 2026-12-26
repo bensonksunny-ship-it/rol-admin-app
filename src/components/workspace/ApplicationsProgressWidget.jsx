@@ -14,6 +14,8 @@ import { StageProgress, StageSummaryCard, StageList, RowChevron } from './applic
 import BaptismStageActions from './BaptismStageActions'
 import EventStageActions from './EventStageActions'
 import MarriagePipelineTracker from '../caring/MarriagePipelineTracker'
+import MarriageCompletePanel from '../caring/MarriageCompletePanel'
+import { resolveMarriageStages, marriageMarkedCompleted } from '../../utils/marriagePipeline'
 import useMembershipInProcessLive from '../../hooks/useMembershipInProcessLive'
 
 // Every status an application can be in, link-sent included.
@@ -92,9 +94,16 @@ function ApplicationRow({ type, app, levels, cur, finished, events, level, onTog
       {level === 'full' && (
         <div className="mt-3 pt-3 border-t border-slate-100 space-y-4 rol-accordion-slide-open cursor-default" onClick={(ev) => ev.stopPropagation()}>
           <StageList levels={levels} cur={cur} currentActions={actions} />
+          {/* Founder / Senior Pastor: close an old marriage application, or undo it. */}
+          {type === 'marriage' && rights?.canPastor && (
+            <MarriageCompletePanel app={app} by={rights.by || ''}
+              stages={resolveMarriageStages(app, events, { baptismApps, ...membershipLive })} />
+          )}
           {rights?.canHold && !finished && (
             <ApplicationHoldPanel
-              noun={nounFor(type)} stageLabel={stageLabel} canCancel={rights.canCancel}
+              noun={nounFor(type)} stageLabel={stageLabel}
+              // Cancel deletes the application, so not once they are baptised (certificate stages).
+              canCancel={rights.canCancel && !(type === 'baptism' && levels.find((l) => l.key === 'completed')?.state === 'done')}
               onWithhold={(reason) => withholdApplication(type, app, { by: rights.by, reason, stageLabel })}
               onCancel={() => cancelApplication(type, app)}
               onDone={(kind) => onHoldDone(kind, name)}
@@ -231,7 +240,9 @@ export default function ApplicationsProgressWidget({ rights = null, only = null 
   // A ribbon only for types with something in progress.
   const types = orderedTypes()
     .filter((type) => !only || only.includes(type))
-    .filter((type) => byType[type]?.some((r) => !r.finished))
+    .filter((type) => byType[type]?.some((r) => !r.finished
+      // The Founder / Senior Pastor can still reach (and undo) ones they marked completed.
+      || (type === 'marriage' && rights?.canPastor && marriageMarkedCompleted(r.app))))
   if (!types.length) return null
   return (
     <div className="flex flex-col gap-2">

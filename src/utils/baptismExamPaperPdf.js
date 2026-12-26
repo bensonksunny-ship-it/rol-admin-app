@@ -12,7 +12,7 @@ const optionText = (q, i) => (Number.isInteger(i) && i >= 0 && q.options[i] != n
  * paper = { name, questions: [{ id, text, options }], answers: { id: index },
  *           answerKey: { id: index } | null, score, total, passCount, passed, submittedAt }
  */
-export async function downloadBaptismExamPaper(paper, { onePage = false } = {}) {
+export async function downloadBaptismExamPaper(paper, { onePage = false, print = false } = {}) {
   const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
   const doc = new jsPDF({ unit: 'mm', format: 'a4' })
   const W = doc.internal.pageSize.getWidth()
@@ -66,5 +66,18 @@ export async function downloadBaptismExamPaper(paper, { onePage = false } = {}) 
   })
 
   const safe = String(paper.name || 'Applicant').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-') || 'Applicant'
+  // print: the print dialog on a computer; phones can't print a hidden PDF, so they get the file.
+  if (print && !window.matchMedia?.('(pointer: coarse)').matches) {
+    const url = URL.createObjectURL(doc.output('blob'))
+    const frame = document.createElement('iframe')
+    frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'
+    frame.src = url
+    frame.onload = () => {
+      try { frame.contentWindow.focus(); frame.contentWindow.print() } catch { window.open(url, '_blank') }
+      setTimeout(() => { frame.remove(); URL.revokeObjectURL(url) }, 60000)
+    }
+    document.body.appendChild(frame)
+    return
+  }
   doc.save(`Baptism-Exam-${safe}.pdf`)
 }

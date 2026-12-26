@@ -1,6 +1,7 @@
 const { onCall, HttpsError } = require('firebase-functions/v2/https')
 const { onSchedule } = require('firebase-functions/v2/scheduler')
 const admin = require('firebase-admin')
+const { relocatePerson, restorePerson, applyPendingRelocations, canRelocate, userDirectoryRow, RelocationError } = require('./relocation')
 
 if (!admin.apps.length) {
   admin.initializeApp()
@@ -473,30 +474,7 @@ exports.syncUserDirectory = onCall(async (request) => {
     const batch = db.batch()
     chunk.forEach((docSnap) => {
       const data = docSnap.data() || {}
-      batch.set(db.collection('user_directory').doc(docSnap.id), {
-        uid: docSnap.id,
-        name: data.name || '',
-        email: String(data.email || '').toLowerCase(),
-        role: data.role || '',
-        department: data.department || '',
-        departments: Array.isArray(data.departments) ? data.departments : [],
-        status: data.status || 'active',
-        cellId: data.cellGroupId || data.cellId || '',
-        cellGroup: data.cellGroup || '',
-        isCellLeader: (Array.isArray(data.positions) ? data.positions : []).some((p) =>
-          String(p?.department || '').trim().toLowerCase() === 'cell' &&
-          (String(p?.role || '').toUpperCase() === 'LEADER' || p?.position === 'Cell Leader' || String(p?.role || '').toLowerCase() === 'cell leader')),
-        // Departments this user is Director/Coordinator of (Cell Leaders excluded) —
-        // mirrors deptHeadDepartments() in src/utils/access.js.
-        deptHeadOf: [...new Set((Array.isArray(data.positions) ? data.positions : []).filter((p) => {
-          if (!String(p?.department || '').trim()) return false
-          const role = String(p?.role || '').trim().toUpperCase()
-          const raw = String(p?.position || '').trim()
-          const pos = (raw.includes(' - ') ? raw.slice(0, raw.indexOf(' - ')) : raw).trim().toLowerCase()
-          return role === 'DIRECTOR' || role === 'COORDINATOR' || pos === 'director' || pos === 'coordinator'
-        }).map((p) => String(p.department).trim()))],
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      }, { merge: true })
+      batch.set(db.collection('user_directory').doc(docSnap.id), userDirectoryRow(docSnap.id, data), { merge: true })
       synced += 1
     })
     await batch.commit()
@@ -1453,4 +1431,50 @@ exports.adminResolvePendingLogin = onCall(async (request) => {
   })
   console.log(`adminResolvePendingLogin: users/${profileId} -> users/${uid} by ${callerUid}`)
   return { status: 'linked', from: profileId }
+})
+
+// PCS → Relocated / bring back (functions/relocation.js).
+//   { action: 'relocate', entryId, lastDate, tillDate, destination, standing }
+//   { action: 'restore', entryId }
+//   { action: 'applyPending' } — people marked Relocated before this existed.
+exports.pcsRelocation = onCall({ timeoutSeconds: 300, memory: '512MiB' }, async (request) => {
+  const callerUid = request.auth?.uid
+  if (!callerUid) throw new HttpsError('unauthenticated', 'Must be signed in')
+  const db = admin.firestore()
+  const caller = (await db.collection('users').doc(callerUid).get()).data() || {}
+  if (!canRelocate(caller, request.auth?.token?.globalRole)) {
+    throw new HttpsError('permission-denied', 'Only the Caring Director or the Founder can do this')
+  }
+  const { action, ...data } = request.data || {}
+  const entryId = String(data.entryId || '').trim()
+  if (action !== 'applyPending' && (!entryId || entryId.includes('/'))) throw new HttpsError('invalid-argument', 'entryId is required')
+  const by = caller.displayName || caller.name || caller.email || callerUid
+  const isFounderUid = (uid) => admin.auth().getUser(uid)
+    .then((u) => u.customClaims?.globalRole === 'FOUNDER')
+    .catch((e) => { if (e?.code === 'auth/user-not-found') return false; throw e })
+  const opts = { by, callerUid, isFounderUid }
+
+  let result
+  try {
+    if (action === 'relocate') result = await relocatePerson(db, { ...opts, entryId, details: data })
+    else if (action === 'restore') result = await restorePerson(db, { entryId, by })
+    else if (action === 'applyPending') result = await applyPendingRelocations(db, opts)
+    else throw new HttpsError('invalid-argument', 'Unknown action')
+  } catch (err) {
+    if (err instanceof RelocationError) throw new HttpsError('failed-precondition', err.message)
+    throw err
+  }
+  await db.collection('audit_logs').add({
+    action: `PCS_RELOCATION_${String(action).toUpperCase()}`,
+    performedBy: callerUid,
+    performedByName: by,
+    targetId: entryId || null,
+    targetType: 'PCS',
+    department: 'Caring',
+    details: action === 'applyPending'
+      ? { done: result.done.map((d) => d.id), failed: result.failed.map((d) => d.id) }
+      : { closed: result.closed || [], restored: result.restored || [], skipped: result.skipped || [] },
+    timestamp: admin.firestore.FieldValue.serverTimestamp(),
+  }).catch((err) => console.warn('Audit log failed (PCS_RELOCATION):', err))
+  return result
 })

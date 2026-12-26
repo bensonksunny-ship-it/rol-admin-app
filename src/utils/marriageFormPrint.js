@@ -3,7 +3,7 @@ import {
   MARRIAGE_CHURCH_NAME, MARRIAGE_PERSON_FIELDS, MARRIAGE_PERM_ADDRESS_LABEL, MARRIAGE_WEDDING_FIELDS,
   MARRIAGE_CELL_FIELDS, MARRIAGE_DOCUMENTS, MARRIAGE_DOCUMENTS_NOTE, MARRIAGE_DECLARATION_TEXT,
   marriageFieldValue, marriagePersonKey, marriageSides, marriageFormApplicant, marriageApplicantName,
-  marriagePartnerName, hasValue,
+  marriagePartnerName, marriageInHouseBaptism, hasValue,
 } from '../constants/marriageForm'
 
 const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -129,7 +129,10 @@ export function openMarriageFormPrint(app) {
 
   <section><h2>Documents to Attach</h2>
     <table><tr><td style="${td}">
-      ${MARRIAGE_DOCUMENTS.map((d, i) => `<div>${docs[d.key] ? '☑' : '☐'} ${i + 1}. ${esc(marriageDocumentLabel(d, sides))}</div>`).join('')}
+      ${MARRIAGE_DOCUMENTS.map((d, i) => {
+        const inHouse = marriageInHouseBaptism(app, d)
+        return `<div>${docs[d.key] || inHouse ? '☑' : '☐'} ${i + 1}. ${esc(marriageDocumentLabel(d, sides))}${inHouse ? `: ${esc(inHouse)} (certificate not required)` : ''}</div>`
+      }).join('')}
       <div style="font-size:8.5px;color:#475569;margin-top:4px"><b>Note:</b> ${esc(MARRIAGE_DOCUMENTS_NOTE)}</div>
     </td></tr></table>
   </section>

@@ -380,7 +380,7 @@ export default function MembershipStageModal({
       .then((p) => { if (live) setBaptismProfile(p) })
     return () => { live = false }
   }, [stage.key, entry.visitorId])
-  const baptisedInHouse = baptismProfile !== undefined && inHouseBaptism({ profile: baptismProfile, application })
+  const baptisedInHouse = baptismProfile !== undefined && (application?.prefill?.baptisedInHouse === 'yes' || inHouseBaptism({ profile: baptismProfile, application }))
   const isChecked = (key) => (key === 'photo' && checks.photo === undefined ? hasPhoto && !photoReverify
     : key === 'baptismProof' && checks.baptismProof === undefined ? baptisedInHouse
     : !!checks[key])
@@ -562,6 +562,7 @@ export default function MembershipStageModal({
                         requestedBy={by}
                         canRequest={canCaring || canPastor || canFirstLady}
                         inHouse={baptisedInHouse}
+                        inHouseDate={baptismProfile?.baptismDate || ''}
                         onDeclared={() => setChecks((s) => ({ ...s, baptismProof: true }))}
                       />
                     )}

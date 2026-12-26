@@ -2,13 +2,17 @@ import { useEffect, useState } from 'react'
 import {
   getPCSEntryById, getCellGroups, getAllCellGroupMembers, requestBaptismCellSignoff, recordBaptismCellSignoffByStaff, interviewCoveredMessage,
   markBaptismApplicationSubmitted, extendBaptismApplicationLink, extendBaptismExam, assignBaptismExamSet, markBaptismExamPassed, markBaptismClassAttended,
-  updateApplication, syncApplicationToProfile, saveCaringEvent, setCaringEventStatus,
+  updateApplication, syncApplicationToProfile, saveCaringEvent, setCaringEventStatus, markBaptismCertificateIssued,
 } from '../../services/firestore'
 import { findPcsCellMember } from '../../utils/pcsEngagement'
 import { baptismExamResult } from '../../utils/baptismProgress'
 import { examErrorText } from '../../constants/baptismExam'
 import { getMemberDisplayName } from '../../utils/displayName'
+import { baptismCertificateForApplication } from '../../utils/baptismCertificateData'
 import BaptismExamReview from '../caring/BaptismExamReview'
+import BaptismDocumentation from '../caring/BaptismDocumentation'
+import BaptismCertificateDetailsModal from '../caring/BaptismCertificateDetailsModal'
+import BaptismCertificatePreview from '../caring/BaptismCertificatePreview'
 import { eventForApplication } from '../../utils/pastoralApplications'
 import { applicationName } from '../../utils/applicationProgress'
 import { baptismSerialStart, sameEventPerson } from '../../constants/caringEvents'
@@ -46,6 +50,10 @@ async function copyText(text) {
  *                            Release Result · Allow Retake · Mark Exam Passed
  *   6 Baptism              → batch selector + Add to Batch, then Mark Completed / Baptised
  *                            (the batch is an internal grouping, not a stage)
+ *   7 Documentation        → print + tick: application form, exam paper, government ID card;
+ *                            then the file number → File in Records
+ *   8 Generate Certificate Number → Enter Certificate Number (with parents, date of birth)
+ *   9 Issue Certificate    → Print / Download Certificate · Mark Certificate Issued
  *
  * Everything writes straight to Firestore; the ribbon's live subscriptions move the
  * row to its next stage on their own. `rights` = { canAct, canDecide, by }.
@@ -60,6 +68,7 @@ export default function BaptismStageActions({ app, cur, events = [], rights }) {
   const [infoNote, setInfoNote] = useState('')
   const [busy, setBusy] = useState('')
   const [msg, setMsg] = useState(null) // { ok, text }
+  const [certWindow, setCertWindow] = useState(null) // { kind: 'number' | 'preview', cert }
   const key = cur?.key || ''
   const by = rights?.by || ''
 
@@ -340,11 +349,48 @@ export default function BaptismStageActions({ app, cur, events = [], rights }) {
     }
   }
 
+  // Stages 7–9, after the baptism: the application stays in progress until the
+  // certificate is issued.
+  const openCert = (kind) => run('cert', async () => {
+    setCertWindow({ kind, cert: await baptismCertificateForApplication(app, eventForApplication(app, events), officialName) })
+  })
+  if (key === 'certDocs') body = <BaptismDocumentation app={app} name={name} by={by} />
+  if (key === 'certNumber') {
+    body = (
+      <button type="button" disabled={!!busy} className={PRIMARY} onClick={() => openCert('number')}>
+        {busy === 'cert' ? 'Opening…' : 'Enter Certificate Number'}
+      </button>
+    )
+  }
+  if (key === 'certIssue') {
+    body = (
+      <>
+        <button type="button" disabled={!!busy} className={GHOST} onClick={() => openCert('preview')}>
+          {busy === 'cert' ? 'Opening…' : 'Print / Download Certificate'}
+        </button>
+        <button type="button" disabled={!!busy} className={GREEN}
+          onClick={() => window.confirm(`Mark ${name}'s baptism certificate as issued? This completes their baptism application.`)
+            && run('issue', () => markBaptismCertificateIssued(app, { by }), 'Certificate issued.')}>
+          {busy === 'issue' ? 'Saving…' : 'Mark Certificate Issued'}
+        </button>
+      </>
+    )
+  }
+
   if (!body) return null
   return (
     <div className="space-y-1.5" onClick={(ev) => ev.stopPropagation()}>
       <div className="flex flex-wrap items-center gap-2">{body}</div>
       {msg && <p className={`text-[11px] ${msg.ok ? 'text-emerald-700' : 'text-red-600'}`}>{msg.ok ? '✔ ' : ''}{msg.text}</p>}
+      {certWindow?.kind === 'preview' && <BaptismCertificatePreview certs={[certWindow.cert]} onClose={() => setCertWindow(null)} />}
+      {certWindow?.kind === 'number' && (
+        <BaptismCertificateDetailsModal certs={[certWindow.cert]} actionLabel="Save"
+          onCancel={() => setCertWindow(null)}
+          onSaved={() => {
+            setMsg({ ok: true, text: 'Certificate number saved. Next: issue the certificate.' })
+            setCertWindow(null)
+          }} />
+      )}
     </div>
   )
 }

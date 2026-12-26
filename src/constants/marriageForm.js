@@ -4,6 +4,7 @@
 // (/marriage-apply), the office viewer and the queue all read from this one file.
 
 import { hasValue } from './baptismForm'
+import { inHouseBaptismText } from '../utils/baptismCertificate'
 
 export { hasValue }
 
@@ -101,6 +102,21 @@ export const MARRIAGE_DOCUMENTS = [
   { key: 'identityCard',   label: 'Identity card' },
 ]
 export const MARRIAGE_DOCUMENTS_NOTE = 'No need to submit originals of any documents.'
+
+/**
+ * For a baptism-certificate document: "Baptism taken at … on DD/MM/YYYY" when that
+ * person was baptised at our church (no certificate needed), else ''. Stamped on the
+ * link by the office; older applications fall back to the pipeline's PCS facts.
+ */
+export function marriageInHouseBaptism(app, d) {
+  if (!d?.role) return ''
+  // Unknown bride / groom → the first certificate is the applicant's, the second the partner's.
+  const mine = app?.prefill?.applicantRole ? d.role === app.prefill.applicantRole : d.role === 'bride'
+  const facts = app?.pipeline?.facts || {}
+  const inHouse = mine ? app?.prefill?.baptisedInHouse === 'yes' || facts.baptisedInHouse === true
+    : app?.prefill?.partnerBaptisedInHouse === 'yes' || facts.partnerBaptisedInHouse === true
+  return inHouse ? inHouseBaptismText(marriageFieldValue(app, marriagePersonKey(mine ? 'applicant' : 'partner', 'baptismDate'))) : ''
+}
 
 // Older applications stored these under their first names.
 const LEGACY_KEYS = { marriageDate: 'proposedDate', marriagePlace: 'preferredVenue', church: 'baptismChurch' }

@@ -27,7 +27,7 @@ import { AdditionalQuestionsSection, InlineQuestion } from '../components/applic
 import { missingCustomAnswers, customAnswersPayload, customAnswersMap, customAnswersFileChars } from '../constants/applicationFormQuestions'
 import { applyFieldLayout, sectionItems, questionsInSection, EXTRA_SECTION } from '../constants/applicationFormLayout'
 import useApplicationFormConfig from '../hooks/useApplicationFormConfig'
-import { isRolccChurch } from '../utils/baptismCertificate'
+import { isRolccChurch, inHouseBaptismText } from '../utils/baptismCertificate'
 
 const fmtDate = (d) => {
   if (!d) return ''
@@ -131,7 +131,7 @@ export default function MembershipApply() {
         setAddress({ ...EMPTY_ADDRESS, line2: a.prefill?.currentAddress || '' })
         setLegal(splitName([a.prefill?.firstName, a.prefill?.middleName, a.prefill?.lastName].filter(Boolean).join(' ')))
         setFamily(initialFamilyState(a.prefill))
-        if (a.prefill?.baptismDate || a.prefill?.baptismChurch) setBaptized('yes')
+        if (a.prefill?.baptisedInHouse === 'yes' || a.prefill?.baptismDate || a.prefill?.baptismChurch) setBaptized('yes')
         // A baptism certificate already on file (another application) answers "Yes".
         if (sharedDocOnFile(a.sharedDocuments?.baptismCertificate)) setHasCert('yes')
       }
@@ -174,7 +174,10 @@ export default function MembershipApply() {
   const CERT_KEY = 'hasSubmittedPhysicalBaptismCertificate'
   // Baptised at River of Life Christian Church (PCS or their answer): the church holds
   // the record, so no certificate or self-declaration is asked for.
-  const inHouseBaptism = baptized === 'yes' && isRolccChurch(answers.baptismChurch || app?.prefill?.baptismChurch)
+  // Confirmed by PCS (the office stamps it on the link): the question isn't asked at all.
+  const pcsInHouse = app?.prefill?.baptisedInHouse === 'yes'
+  const inHouseBaptism = pcsInHouse || (baptized === 'yes' && isRolccChurch(answers.baptismChurch || app?.prefill?.baptismChurch))
+  const baptismDate = answers.baptismDate || app?.prefill?.baptismDate || ''
   const docsAsked = MEMBERSHIP_DOCUMENTS.filter((d) => d.key !== CERT_KEY || (hasCert === 'yes' && !inHouseBaptism))
   // Documents already on file for this person (shared across their applications)
   // are not asked for again.
@@ -198,7 +201,7 @@ export default function MembershipApply() {
     if (customAnswersFileChars(formQuestions, extra) > 400_000) return 'The attached files are too large. Please attach smaller photos.'
     if (!photo) return 'Please add a recent photograph.'
     if (!skipBaptism) {
-      if (baptized !== 'yes') return 'Water baptism is required for church membership. Please speak to the church office about being baptised.'
+      if (baptized !== 'yes' && !pcsInHouse) return 'Water baptism is required for church membership. Please speak to the church office about being baptised.'
       if (!inHouseBaptism && !hasCert) return 'Please say whether you have a physical baptism certificate.'
       if (!inHouseBaptism && hasCert === 'no' && !declared) return 'Please tick the Baptism Self-Declaration, since you do not have a certificate.'
     }
@@ -465,7 +468,7 @@ export default function MembershipApply() {
           <section>
             {sectionTitle('Water Baptism', 'text-sky-800 border-sky-800')}
             <div className="space-y-4 mt-3">
-              <fieldset>
+              {!pcsInHouse && <fieldset>
                 <legend className="text-sm font-semibold text-slate-800 mb-2">Baptised in water?</legend>
                 <div className="flex gap-2">
                   {[['yes', 'Yes'], ['no', 'No']].map(([v, l]) => (
@@ -473,13 +476,13 @@ export default function MembershipApply() {
                       className={`min-h-[44px] px-5 rounded-xl border text-sm font-semibold ${baptized === v ? 'bg-sky-700 text-white border-sky-700' : 'bg-white text-slate-700 border-slate-300'}`}>{l}</button>
                   ))}
                 </div>
-              </fieldset>
-              {baptized === 'no' && (
+              </fieldset>}
+              {baptized === 'no' && !pcsInHouse && (
                 <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">Baptism is required for membership. Please speak to the church office.</p>
               )}
-              {baptized === 'yes' && inHouseBaptism && (
+              {inHouseBaptism && (
                 <p className="text-sm font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
-                  ✓ Baptised at River of Life Christian Church — no baptism certificate or declaration needed.
+                  ✓ {inHouseBaptismText(baptismDate)}. No baptism certificate or declaration needed.
                 </p>
               )}
               {baptized === 'yes' && !inHouseBaptism && (

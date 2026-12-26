@@ -27,13 +27,19 @@ const SIGNATURE_BOX = { cx: 229, y: 298, maxWidth: 170, maxHeight: 52 }
 // Each blank: centre x, baseline y, the line's usable width, preferred size.
 const FIELDS = {
   name:       { cx: 500,   y: 735,   width: 640, size: 34, font: 'name' },
-  parents:    { cx: 414.5, y: 672,   width: 262, size: 15, font: 'body' },
-  birthplace: { cx: 686,   y: 672,   width: 118, size: 15, font: 'body' },
-  date:       { cx: 275.5, y: 635.5, width: 126, size: 15, font: 'body' },
-  officiant:  { cx: 495,   y: 597,   width: 430, size: 16, font: 'body' },
-  regNo:      { cx: 494.5, y: 287,   width: 225, size: 15, font: 'bold' },
-  issue:      { cx: 769.5, y: 277,   width: 150, size: 15, font: 'bold' },
+  // Filled blanks: one font, size and colour (FILL_*), each sitting 5 pt above its rule.
+  parents:    { cx: 414.5, y: 671,   width: 262 },
+  birthplace: { cx: 686,   y: 671,   width: 122 },
+  date:       { cx: 275.5, y: 632,   width: 126 },
+  officiant:  { cx: 495,   y: 594,   width: 430 },
+  regNo:      { cx: 494.5, y: 285,   width: 225 },
+  issue:      { cx: 769.5, y: 277,   width: 150 },
 }
+const FILL_KEYS = ['parents', 'birthplace', 'date', 'officiant', 'regNo', 'issue']
+// The page is 1000 pt wide, so 18 pt here prints as about 10.7 pt on A4 — level with
+// the printed labels (17.5 pt).
+const FILL_SIZE = 18
+const FILL_LINE_HEIGHT = 1.1
 // White patch over the template's grey "DD / MM / YYYY" placeholder.
 const ISSUE_PLACEHOLDER_BOX = { x: 690, y: 268, width: 162, height: 27 }
 // The template's printed "Son/Daughter of" label (left of the parents' line). With a
@@ -147,13 +153,6 @@ export function certificateMissing(c) {
   return { ...m, any: m.parents || m.dob || m.certificateNo }
 }
 
-const longDate = (v) => {
-  const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/)
-  if (!m) return String(v || '')
-  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-  return `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]} ${m[1]}`
-}
-
 let templateBytes = null
 async function loadTemplate() {
   if (!templateBytes) {
@@ -201,7 +200,18 @@ export function isRolccChurch(name) {
   return !!n && /^(rolcc|river of life( christian)?( church)?)( (bangalore|bengaluru))?$/.test(n)
 }
 
-export const IN_HOUSE_BAPTISM_LABEL = 'Baptised at River of Life Christian Church — certificate not required'
+// Dec 2026, user's rule: someone baptised at our church never submits a baptism
+// certificate for a later application (Membership, Marriage); the application says
+// when the baptism was taken instead. Staff screens stamp it on the link's prefill
+// (baptisedInHouse / partnerBaptisedInHouse = 'yes') because the public page cannot
+// read PCS, and a completed Baptism event records its venue, not the church's name.
+export const ROLCC_NAME = 'River Of Life Christian Church, Bangalore'
+/** "Baptism taken at River of Life Christian Church on 12/05/2024". */
+export function inHouseBaptismText(date) {
+  const on = ddmmyyyy(date)
+  return `Baptism taken at River of Life Christian Church${on ? ` on ${on}` : ''}`
+}
+
 
 /**
  * Membership Stage 4, item 3: was this applicant baptised at our church? Then no
@@ -244,7 +254,7 @@ export async function buildBaptismCertificatesPdf(certs) {
   const out = await PDFDocument.create()
   const fonts = {
     name: await out.embedFont(StandardFonts.TimesRomanBoldItalic),
-    body: await out.embedFont(StandardFonts.TimesRoman),
+    fill: await out.embedFont(StandardFonts.TimesRomanBold),
     bold: await out.embedFont(StandardFonts.HelveticaBold),
     label: await out.embedFont(StandardFonts.Helvetica),
   }
@@ -269,32 +279,57 @@ export async function buildBaptismCertificatesPdf(certs) {
   for (const c of certs) {
     const [page] = await out.copyPages(template, [0])
     out.addPage(page)
-    const write = (key, text, color = INK) => {
-      const value = String(text || '').trim()
-      if (!value) return
-      const f = FIELDS[key]
-      const font = fonts[f.font]
-      let size = f.size
-      while (size > 8 && font.widthOfTextAtSize(value, size) > f.width) size -= 0.5
-      const w = font.widthOfTextAtSize(value, size)
-      page.drawText(value, { x: f.cx - w / 2, y: f.y, size, font, color })
+    const drawCentred = (value, { cx, y, size, font, color }) => {
+      page.drawText(value, { x: cx - font.widthOfTextAtSize(value, size) / 2, y, size, font, color })
     }
-    write('name', c.name, NAVY)
+    const personName = String(c.name || '').trim()
+    if (personName) {
+      const f = FIELDS.name
+      let size = f.size
+      while (size > 8 && fonts.name.widthOfTextAtSize(personName, size) > f.width) size -= 0.5
+      drawCentred(personName, { cx: f.cx, y: f.y, size, font: fonts.name, color: NAVY })
+    }
+    // Every filled blank, as the lines it is written on (the last one sits on the rule).
+    const born = ddmmyyyy(c.dob)
+    const fits = (line, key, size) => fonts.fill.widthOfTextAtSize(line, size) <= FIELDS[key].width
+    const fills = Object.fromEntries(Object.entries({
+      parents: certificateParents(c),
+      birthplace: born || c.birthplace,
+      date: ddmmyyyy(c.baptismDate) || c.baptismDate,
+      officiant: c.officiant,
+      regNo: certificateNumber(c),
+      issue: ddmmyyyy(c.issueDate || new Date()) || ddmmyyyy(new Date()),
+    }).map(([k, v]) => [k, [String(v || '').trim()].filter(Boolean)]))
+    // Long parents' names go on two lines ("Father &" / "Mother") rather than shrinking.
+    const amp = fills.parents[0]?.indexOf(' & ') ?? -1
+    if (amp > 0 && !fits(fills.parents[0], 'parents', FILL_SIZE)) {
+      fills.parents = [fills.parents[0].slice(0, amp + 2), fills.parents[0].slice(amp + 3)]
+    }
+    // Something still too long for its blank: all of them step down together, so the
+    // filled text is always one size.
+    let fillSize = FILL_SIZE
+    while (fillSize > 8 && FILL_KEYS.some((k) => fills[k].some((line) => !fits(line, k, fillSize)))) fillSize -= 0.5
+    const write = (key) => {
+      const lines = fills[key]
+      lines.forEach((line, i) => drawCentred(line, {
+        cx: FIELDS[key].cx, y: FIELDS[key].y + (lines.length - 1 - i) * fillSize * FILL_LINE_HEIGHT,
+        size: fillSize, font: fonts.fill, color: INK,
+      }))
+    }
     const relation = relationLabel(c.gender)
     if (relation) {
       page.drawRectangle({ ...RELATION_LABEL_BOX, color: rgb(1, 1, 1) })
       const lw = fonts.label.widthOfTextAtSize(relation, RELATION_LABEL_SIZE)
       page.drawText(relation, { x: RELATION_LABEL_END_X - lw, y: RELATION_LABEL_Y, size: RELATION_LABEL_SIZE, font: fonts.label, color: LABEL })
     }
-    write('parents', certificateParents(c))
-    const born = ddmmyyyy(c.dob)
+    write('parents')
     if (born) {
       page.drawRectangle({ ...BORN_LABEL_BOX, color: rgb(1, 1, 1) })
       page.drawText('born on', { x: BORN_LABEL_X, y: RELATION_LABEL_Y, size: RELATION_LABEL_SIZE, font: fonts.label, color: LABEL })
-      write('birthplace', born)
-    } else write('birthplace', c.birthplace)
-    write('date', longDate(c.baptismDate))
-    write('officiant', c.officiant)
+    }
+    write('birthplace')
+    write('date')
+    write('officiant')
     // Church registration number under the header, letter-spaced like the header.
     {
       const { cx, y, size, tracking } = HEADER_REG
@@ -312,7 +347,7 @@ export async function buildBaptismCertificatesPdf(certs) {
       const w = fonts.label.widthOfTextAtSize(CERT_LABEL.text, CERT_LABEL.size)
       page.drawText(CERT_LABEL.text, { x: CERT_LABEL.cx - w / 2, y: CERT_LABEL.y, size: CERT_LABEL.size, font: fonts.label, color: LABEL })
     }
-    write('regNo', certificateNumber(c), NAVY)
+    write('regNo')
     // Sr. Pastor's signature above his printed name (when one is available).
     const sig = await embedSignature(c.signature || null) || (defaultSig ? await embedSignature(defaultSig) : null)
     if (sig) {
@@ -320,7 +355,7 @@ export async function buildBaptismCertificatesPdf(certs) {
       page.drawImage(sig, { x: SIGNATURE_BOX.cx - (sig.width * s) / 2, y: SIGNATURE_BOX.y, width: sig.width * s, height: sig.height * s })
     }
     page.drawRectangle({ ...ISSUE_PLACEHOLDER_BOX, color: rgb(1, 1, 1) })
-    write('issue', ddmmyyyy(c.issueDate || new Date()) || ddmmyyyy(new Date()), NAVY)
+    write('issue')
   }
   out.setTitle(certs.length === 1 ? `Certificate of Baptism — ${certs[0].name}` : 'Certificates of Baptism')
   out.setAuthor('River of Life Christian Church')

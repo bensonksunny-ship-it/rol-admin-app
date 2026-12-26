@@ -139,6 +139,7 @@ import { isPreServiceLeaderInPositions } from '../utils/sundayMinistryAccess'
 import { differenceInDays, differenceInYears, differenceInMonths, format, startOfMonth, startOfWeek, endOfWeek, addWeeks, subWeeks } from 'date-fns'
 import { formatDMY, parseDateToYYYYMMDD, formatDisplayDate, formatTimestampFull, formatRelativeTime, isoToDMY } from '../utils/date'
 import { isSundayOnly, findPcsCellMember, CELL_HEALTH_REPORT_COUNT } from '../utils/pcsEngagement'
+import { isRelocated } from '../utils/relocation'
 import useSeniorPastor from '../hooks/useSeniorPastor'
 import EntryCompletionProgress from '../components/finance/EntryCompletionProgress'
 import PlanningBoard from '../components/PlanningBoard/PlanningBoard'
@@ -1622,6 +1623,15 @@ export default function DepartmentHub() {
     refreshAllCellMembers()
   }, [refreshAllCellMembers])
 
+  // Reloads leaders too; the new cellGroups then re-reads every roster (effect above).
+  const refreshCellGroupsAndMembers = useCallback(() => {
+    getCellGroups('Cell').then(setCellGroups).catch(() => {})
+  }, [])
+
+  // Relocated people are former members: kept in pcsEntries (PCS → Former opens their
+  // profile) but out of every active count.
+  const activePcsEntries = useMemo(() => pcsEntries.filter((e) => !isRelocated(e)), [pcsEntries])
+
   useEffect(() => {
     if (department && slug === 'cell' && (activeTab === 'cellGroups' || activeTab === 'summary')) {
       setLoadingCellGroups(true)
@@ -1967,7 +1977,7 @@ export default function DepartmentHub() {
   useEffect(() => {
     if (slug === 'caring' && (activeTab === 'pcs' || activeTab === 'summary')) {
       setLoadingPCS(true)
-      getPCSEntries().then(entries => { setPcsEntries(entries); syncAllPCSToLookup(entries).catch(() => {}) }).catch(() => setPcsEntries([])).finally(() => setLoadingPCS(false))
+      getPCSEntries().then(entries => { setPcsEntries(entries); syncAllPCSToLookup(entries.filter((e) => !isRelocated(e))).catch(() => {}) }).catch(() => setPcsEntries([])).finally(() => setLoadingPCS(false))
       getCellGroups('Cell').then(groups => {
         setCellGroups(groups)
         if (!groups.length) return
@@ -2980,6 +2990,7 @@ export default function DepartmentHub() {
                   {loadingPCS ? (
                     <div className="py-10 text-center text-slate-400 text-sm">Loading insights…</div>
                   ) : (() => {
+                    const pcsEntries = activePcsEntries
                     const currentYear = new Date().getFullYear()
                     const members  = pcsEntries.filter(e => e.membershipNumber)
                     const leaders  = pcsEntries.filter(e => e.leadershipPosition)
@@ -3663,7 +3674,7 @@ export default function DepartmentHub() {
             <CaringSummaryModal
               kind={caringSummaryModal}
               onClose={() => setCaringSummaryModal(null)}
-              pcsEntries={pcsEntries}
+              pcsEntries={activePcsEntries}
               monthExpenses={monthlyExpenseEntries}
               expensesLoading={loadingMonthlyExpense}
               tasks={tasks}
@@ -6545,6 +6556,7 @@ export default function DepartmentHub() {
             <PcsTab
               openEntryId={pcsOpenRequestId}
               onOpenEntryHandled={() => setPcsOpenRequestId(null)}
+              onCellRecordsChanged={refreshCellGroupsAndMembers}
               allCellMembers={allCellMembers}
               canEdit={canEdit}
               cellGroups={cellGroups}

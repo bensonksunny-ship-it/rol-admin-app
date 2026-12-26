@@ -6,8 +6,12 @@
  *   relocatedStanding, relocatedOn (date the status was set)
  * Relocated people are never flagged for absence after their last attendance
  * date — awayStatus.isProfileAwayOn treats every later week as skipped.
+ *
+ * A relocated person is a FORMER member: listed under PCS → Former, and former in
+ * their cell, leadership, ministries and app roles. functions/relocation.js does and
+ * undoes that. `relocationClosed` = labels of the records it closed;
+ * `relocationApplied` = false only for people marked before that existed.
  */
-import { todayISO, buildReturnPatch } from './awayStatus'
 
 export const DEFAULT_STANDING = 'In Good Standing / Very Good'
 export const RELOCATED_BADGE_CLS = 'bg-violet-100 text-violet-700 border-violet-200'
@@ -21,44 +25,9 @@ export const isRelocated = (entry) => !!entry?.relocated
 export const churchTillDate = (entry) =>
   String(entry?.churchJourney?.partOfChurchTillDate || entry?.relocatedLastDate || '').slice(0, 10)
 
-const iso = (v) => String(v || '').slice(0, 10)
-
-/** Manual PCS ministry rows (entry.ministries) closed out on relocation: anything
- *  still open, or merely Inactive, becomes Completed ending on the last attendance
- *  date (an earlier explicit end date is kept). */
-export function completeMinistriesOnRelocation(ministries, lastDate) {
-  const end = iso(lastDate)
-  return (ministries || []).map((r) => {
-    if (!r || r.ended === 'completed') return r
-    const existing = iso(r.to)
-    return { ...r, ended: 'completed', to: existing && existing < end ? existing : end, endedReason: 'relocated' }
-  })
-}
-
-/** Firestore patch to mark someone Relocated (ends any current Away period first). */
-export function buildRelocatedPatch(entry, { lastDate, destination, standing, tillDate }) {
-  const end = iso(lastDate) || todayISO()
-  return {
-    ...(entry?.away ? buildReturnPatch(entry) : {}),
-    ...(Array.isArray(entry?.ministries) && entry.ministries.length
-      ? { ministries: completeMinistriesOnRelocation(entry.ministries, end) }
-      : {}),
-    relocated: true,
-    relocatedLastDate: iso(lastDate) || todayISO(),
-    relocatedDestination: String(destination || '').trim(),
-    relocatedStanding: String(standing || '').trim() || DEFAULT_STANDING,
-    relocatedOn: todayISO(),
-    churchJourney: { ...(entry?.churchJourney || {}), partOfChurchTillDate: iso(tillDate) || end },
-  }
-}
-
-/** Patch to bring a relocated person back to Active (they moved back). */
-export function buildUnrelocatePatch(entry) {
-  return {
-    relocated: false, relocatedLastDate: '', relocatedDestination: '', relocatedStanding: '', relocatedOn: '',
-    churchJourney: { ...(entry?.churchJourney || {}), partOfChurchTillDate: '' },
-  }
-}
+/** What bringing someone back changed, from restoreRelocatedPCSEntry. */
+export const restoreSummary = ({ restored = [], skipped = [] }) =>
+  `Back in active PCS.${restored.length ? ` Restored: ${restored.join(', ')}.` : ''}${skipped.length ? ` Not restored: ${skipped.join('; ')}.` : ''}`
 
 /** Whole months between two ISO dates (end defaults to today). */
 export function monthsBetween(from, to) {

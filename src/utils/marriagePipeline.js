@@ -9,6 +9,8 @@
 //             + baptismInProcess / partnerBaptismInProcess (a submitted Baptism
 //               Application in the app — counts for Stage 1, like the membership rule)
 //     stages: { <key>: { status: 'completed' | 'waived' | 'deferred', completedAt, by, …extra } }
+//     completed: { at, by, note, prevStatus } — the Founder / Senior Pastor marked an old
+//               application Completed; every stage not recorded counts as done
 //   }
 //
 // Auto stages read live records (PCS facts mirrored by staff screens, the form, the
@@ -57,6 +59,9 @@ const fmt = (d) => {
   return dt && !isNaN(dt.getTime()) ? dt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : ''
 }
 const SUBMITTED = ['submitted', 'info_requested', 'approved']
+
+/** The Founder's / Senior Pastor's "Mark as Completed" record, or null. */
+export const marriageMarkedCompleted = (app) => (app?.pipeline?.completed?.at ? app.pipeline.completed : null)
 
 /** The Marriage Engagement event carrying this application (linked id or a participant row). */
 export function engagementEventFor(app, events) {
@@ -206,6 +211,7 @@ export function resolveMarriageStages(app, events = [], live = {}) {
     return fmt(rec.completedAt)
   }
 
+  const marked = marriageMarkedCompleted(app)
   let currentFound = false
   return MARRIAGE_STAGES.map((s) => {
     const rec = stored[s.key] || null
@@ -216,6 +222,7 @@ export function resolveMarriageStages(app, events = [], live = {}) {
     // Saved but not finished yet (meeting booked, banns partly read).
     else if (rec?.status === 'scheduled') r = { state: 'open', note: rec.date ? `Scheduled ${fmt(rec.date)}` : (manualNote(s.key, rec) ? `In progress · ${manualNote(s.key, rec)}` : 'In progress') }
     else r = { state: 'open', note: '' }
+    if (marked && !['done', 'waived', 'skipped'].includes(r.state)) r = { state: 'done', note: `Marked completed${marked.by ? ` by ${marked.by}` : ''}` }
     const finished = ['done', 'waived', 'skipped'].includes(r.state)
     let state = r.state
     if (!finished) {

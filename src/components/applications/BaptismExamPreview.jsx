@@ -5,7 +5,7 @@ import {
   EXAM_QUESTIONS_PER_SET, BAPTISM_EXAM_PASS_PERCENT, examSetLabel, examQuestionProblem, gradeExam, examPassCount,
 } from '../../constants/baptismExam'
 import { BAPTISM_CHURCH_NAME, BAPTISM_FORM_TITLE } from '../../constants/baptismForm'
-import { BAPTISM_STAGES } from '../../utils/baptismProgress'
+import { BAPTISM_STAGES, BAPTISM_APPLICANT_STAGE_COUNT } from '../../utils/baptismProgress'
 
 const LETTERS = 'ABCDE'
 const EXAM_STAGE = BAPTISM_STAGES.find((st) => st.key === 'exam')
@@ -140,7 +140,7 @@ export default function BaptismExamPreview({ setKey, set, displayName, unsavedCh
         ) : phase === 'link' ? (
           <LinkShell name={name}>
             <div className="px-6 py-8 text-center space-y-3">
-              <p className="text-xs font-bold text-[#1e3a5f]">Stage {EXAM_STAGE.n} of {BAPTISM_STAGES.length}</p>
+              <p className="text-xs font-bold text-[#1e3a5f]">Stage {EXAM_STAGE.n} of {BAPTISM_APPLICANT_STAGE_COUNT}</p>
               <p className="text-lg font-bold text-slate-800">{EXAM_STAGE.label}</p>
               <p className="text-sm text-slate-600 max-w-[46ch] mx-auto">
                 {name}, you have finished the Baptism Class. The last step before your baptism is a short exam: {questions.length} questions, 1 mark each, and {examPassCount(questions.length)} marks to pass.

@@ -426,7 +426,7 @@ function EventFormModal({ initial, events, pcsEntries, visitorEntries = [], rive
             {form.type === 'baptism' && 'Saving shows each participant as "Baptism is in process" in PCS, with this scheduled date. They become Baptised (with this date, venue, batch code and their serial number) only when the event is marked Completed.'}
             {form.type === 'marriage' && 'Saving shows the couple as "Marriage in Process" in PCS, with this proposed date and each other as bride / groom. They become Married (with Marriage Date and Spouse) only when the event is marked Completed.'}
             {form.type === 'engagement' && 'Saving records the engagement date and fiancé(e) on both partners\' profiles and links their marriage application. Marital status is not changed.'}
-            {form.type === 'dedication' && 'Saving records the dedication date and pastor on each child, inside the linked parents\' PCS profiles.'}
+            {form.type === 'dedication' && 'Saving records the dedication date and pastor on each child, inside the linked parents\' PCS profiles. Link a parent to each child: the Baby Dedication Application then appears on the parent\'s PCS profile.'}
             {form.type === 'burial' && 'Saving marks each participant as Promoted to Glory in PCS. They stay in PCS and drop out of all absence warnings.'}
             {isEdit && ' Participants removed here have what this event wrote taken back out of their profile.'}
           </p>
@@ -574,6 +574,7 @@ export default function CaringEventsTab({ canEdit, canReveal, savedBy, defaultOf
       // Not printed: shown in the missing-details prompt / used to save it to PCS.
       displayName: String(pcs?.displayName || '').trim() || pcs?.name || p.displayName || p.name || '',
       pcsEntryId: pcs?.id || p.pcsEntryId || '', visitorId: vid || '',
+      applicationId: findApplication(ev, p, eventApps.baptism, new Set()).app?.id || '',
       certificateNo: profile?.baptismCertificateNo || '',
       fatherName: profile?.fatherName || pcs?.fatherName || '',
       motherName: profile?.motherName || pcs?.motherName || '',

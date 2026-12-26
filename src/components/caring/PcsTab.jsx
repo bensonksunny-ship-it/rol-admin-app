@@ -1,4 +1,4 @@
-import { Fragment, useState, useEffect, useRef } from 'react'
+import { Fragment, useState, useEffect, useRef, useCallback } from 'react'
 import { canMakeCaringDecisions } from '../../utils/access'
 import { AnimatePresence, motion } from 'framer-motion'
 import { dedupeProfiles } from '../../utils/pcsDedupe'
@@ -24,6 +24,8 @@ import { withApplicationCertificateFields,
   approvePCSDiscard,
   setPCSDeaconOffice,
   deactivatePCSEntry,
+  restoreRelocatedPCSEntry,
+  applyPendingRelocations,
   createPCSRemovalNotice,
   dismissInactiveCellAlert,
   createTask,
@@ -57,7 +59,7 @@ import { withApplicationCertificateFields,
 import { logAction } from '../../utils/auditLog'
 import { format } from 'date-fns'
 import { isProfileAwayOn, isCurrentlyAway, awaySummary, awayReturnHistoryLabel, AWAY_BADGE_CLS } from '../../utils/awayStatus'
-import { isRelocated, churchTillDate, RELOCATED_BADGE_CLS } from '../../utils/relocation'
+import { isRelocated, churchTillDate, restoreSummary, RELOCATED_BADGE_CLS } from '../../utils/relocation'
 import { getMemberDisplayName, getOfficialName } from '../../utils/displayName'
 import { formatShortDate, formatDisplayDate, calculateTenure, formatTimestampFull, isoToDMY } from '../../utils/date'
 import DateInput from '../DateInput'
@@ -72,16 +74,18 @@ import BaptismApplicationModal from './BaptismApplicationModal'
 import MarriageApplicationModal from './MarriageApplicationModal'
 import { MarriageApplicationSlot } from './MarriageChangesChip'
 import useCaringEvents from '../../hooks/useCaringEvents'
+import useOutsideDismiss from '../../hooks/useOutsideDismiss'
 import { findMarriageEventFor, coupleForApplication, personPrefillFromPcs } from '../../utils/marriageCouple'
+import { applicationEventFor } from '../../utils/applicationEventGate'
 import { Pencil, Download, CheckCircle2, Trash2, ChevronLeft, ChevronDown } from 'lucide-react'
 import { downloadPastoralClosureLetter } from '../../utils/pastoralClosureLetter'
 import DeaconOfficeCard from './DeaconOfficeCard'
-import { baptismCertificateEligibility, inHouseBaptism, baptismRegNo, printOrDownloadBaptismCertificates, certificateIsoDate } from '../../utils/baptismCertificate'
+import { baptismCertificateEligibility, inHouseBaptism, ROLCC_NAME, baptismRegNo, printOrDownloadBaptismCertificates, certificateIsoDate } from '../../utils/baptismCertificate'
 import BaptismCertificatePreview from './BaptismCertificatePreview'
 import BaptismCertificateDetailsModal from './BaptismCertificateDetailsModal'
 import BaptismEntryProgress from './BaptismEntryProgress'
 import { MarriageInProcessCard, BaptismInProcessCard, MembershipInProcessCard } from './InProcessApplications'
-import { hasMembershipPipeline, resolveMembershipStages, isMembershipWithheld, membershipHoldRights, isBaptismInProcess, BAPTISM_IN_PROCESS_LABEL, baptismOnRecord, isChurchMember, isChurchMembershipInProcess } from '../../utils/membershipPipeline'
+import { hasMembershipPipeline, resolveMembershipStages, isMembershipWithheld, membershipHoldRights, isBaptismInProcess, BAPTISM_IN_PROCESS_LABEL, baptismOnRecord, isChurchMember, isChurchMembershipInProcess, memberSinceOf } from '../../utils/membershipPipeline'
 import MembershipPipelineTracker from './MembershipPipelineTracker'
 import WithheldMembershipCard from './WithheldMembershipCard'
 import WithheldApplicationCard from './WithheldApplicationCard'
@@ -89,11 +93,12 @@ import { MEMBERSHIP_DECISIONS } from '../../constants/membershipForm'
 import { openMembershipCertificate } from '../../utils/openMembershipCertificate'
 import { membershipCertificateData } from '../../utils/membershipCertificate'
 import { openMembershipIdCard } from '../../utils/openMembershipIdCard'
-import { APPLICATION_TYPE_KEYS, applicationStatus, APPLICATION_TYPES } from '../../utils/pastoralApplications'
+import { APPLICATION_TYPE_KEYS, applicationStatus, eventForApplication, APPLICATION_TYPES } from '../../utils/pastoralApplications'
 import PcsAwayControl from './PcsAwayControl'
 import ReferrerCombobox from './ReferrerCombobox'
 import { rkClassGroupLabel } from '../../constants/riverKids'
 import PcsDuplicatesModal from './PcsDuplicatesModal'
+import ChurchMembersModal from './ChurchMembersModal'
 import { deriveIsFirstChurch, withIsFirstChurch, withMaritalStatus } from '../../utils/pcsForm'
 import { VISITOR_START_YEAR } from '../../constants/visitors'
 
@@ -118,6 +123,7 @@ const PCS_FILTER_CHIPS = [
 export default function PcsTab({
   openEntryId = null,
   onOpenEntryHandled,
+  onCellRecordsChanged,
   allCellMembers,
   canEdit,
   cellGroups,
@@ -191,6 +197,7 @@ export default function PcsTab({
   const [pcsSpouseFocused, setPcsSpouseFocused] = useState(false)
   // "Recommended for Removal" review list (10 consecutive Sunday AND cell absences, per Engagement Type)
   const [pcsRemovalView, setPcsRemovalView] = useState(false)
+  const [pcsMembersOpen, setPcsMembersOpen] = useState(false) // Church Members table
   const [pcsRemovalAction, setPcsRemovalAction] = useState(null) // { id, kind: 'away' | 'followup' }
   const [pcsFollowUpText, setPcsFollowUpText] = useState('')
   const [pcsFollowUpSaving, setPcsFollowUpSaving] = useState(false)
@@ -200,6 +207,8 @@ export default function PcsTab({
   const [pcsDiscardSaving, setPcsDiscardSaving] = useState(false)
   const [pcsInactiveEntries, setPcsInactiveEntries] = useState([])
   const [pcsLoadingFormer, setPcsLoadingFormer] = useState(false)
+  const [pcsBringingBackId, setPcsBringingBackId] = useState(null)
+  const [pcsRelocNotice, setPcsRelocNotice] = useState('') // what a relocation / return changed
   // Former → "Merged" list: profiles a duplicate merge archived, with Undo (Founder)
   const [pcsMergedEntries, setPcsMergedEntries] = useState([])
   const [pcsMergedOnlyFlagged, setPcsMergedOnlyFlagged] = useState(false)
@@ -216,6 +225,9 @@ export default function PcsTab({
   const [pcsAddForwarding, setPcsAddForwarding] = useState(new Set())
   // "Recommended to Add" — people not in PCS who attended 2+ gatherings recently.
   const [pcsRecOpen, setPcsRecOpen] = useState(false)
+  const pcsRecRef = useRef(null)
+  const collapsePcsRec = useCallback(() => setPcsRecOpen(false), [])
+  useOutsideDismiss(pcsRecRef, collapsePcsRec, pcsRecOpen)
   const [pcsRecBusy, setPcsRecBusy] = useState(new Set())        // rec keys being added
   const [pcsBaptismOpenFor, setPcsBaptismOpenFor] = useState(null)
   const [pcsMembershipOpenFor, setPcsMembershipOpenFor] = useState(null) // PCS entry id whose Membership Application modal is open
@@ -246,7 +258,11 @@ export default function PcsTab({
 
   // One card per person: duplicate entries (same visitor, or same name + phone /
   // email) collapse onto the most complete one — see utils/pcsDedupe.js.
-  const { list: pcsVisibleEntries, hiddenByMaster: pcsHiddenDupes } = dedupeProfiles(pcsEntries)
+  const { list: pcsAllEntries, hiddenByMaster: pcsHiddenDupes } = dedupeProfiles(pcsEntries)
+  // Relocated = former: listed under Former, never in the active list or its totals.
+  const pcsVisibleEntries = pcsAllEntries.filter(e => !isRelocated(e))
+  const pcsRelocatedEntries = pcsAllEntries.filter(isRelocated)
+    .sort((a, b) => String(b.relocatedLastDate || '').localeCompare(String(a.relocatedLastDate || '')))
   const pcsDuplicateGroups = [...pcsHiddenDupes.entries()].map(([masterId, dupes]) => ({ master: pcsEntries.find(e => e.id === masterId), dupes }))
   const pcsYears = [...new Set(pcsVisibleEntries.map(e => e.year).filter(Boolean))].sort((a, b) => b - a)
   const noYearEntries = pcsVisibleEntries.filter(e => !e.year)
@@ -499,6 +515,53 @@ export default function PcsTab({
         : 'Could not save. Please try again.')
     }
   }
+
+  // Relocated → bring back: PCS, cell, leadership, ministries and app roles together.
+  const canRelocate = !!canEdit && canDecide
+  const handleRelocationSaved = (entry, patch) => {
+    setPcsEntries(prev => prev.map(e => e.id === entry.id ? { ...e, ...patch } : e))
+    onCellRecordsChanged?.()
+    if (pcsExpandedId === entry.id && entry.visitorId) {
+      getMemberProfileWithContext(entry.visitorId, entry.phone, entry.personId, entry.name)
+        .then(ctx => { if (ctx) setPcsExpandedContext(ctx) }).catch(() => {})
+    }
+  }
+  const handleBringBack = async (entry) => {
+    if (!canRelocate) { alert(`${entry.name} is marked Relocated. Only the Caring Director or the Founder can bring them back.`); return false }
+    if (pcsBringingBackId) return false
+    if (!window.confirm(`Bring ${entry.name} back to active PCS? Their cell, ministries and leadership will be restored.`)) return false
+    setPcsBringingBackId(entry.id)
+    try {
+      const res = await restoreRelocatedPCSEntry(entry.id)
+      handleRelocationSaved(entry, res.patch)
+      setPcsRelocNotice(`${entry.name}: ${restoreSummary(res)}`)
+      return true
+    } catch (err) {
+      console.error('restoreRelocatedPCSEntry failed:', err)
+      alert(err?.code === 'functions/failed-precondition' || err?.code === 'functions/permission-denied' ? err.message : 'Could not bring them back. Please try again.')
+      return false
+    } finally { setPcsBringingBackId(null) }
+  }
+  const findRelocatedByVisitor = (visitorId) => (visitorId && pcsRelocatedEntries.find(e => e.visitorId === visitorId)) || null
+
+  // People marked Relocated before it reached the other departments: close what they
+  // still have open, once per visit to this tab.
+  const relocPendingTried = useRef(false)
+  const hasPendingRelocations = canRelocate && !loadingPCS
+    && pcsEntries.some(e => isRelocated(e) && !e.relocationApplied && e.status !== 'pending_discard')
+  useEffect(() => {
+    if (!hasPendingRelocations || relocPendingTried.current) return
+    relocPendingTried.current = true
+    applyPendingRelocations().then(({ done, failed }) => {
+      const patches = new Map(done.map(d => [d.id, d.patch]))
+      setPcsEntries(prev => prev.map(e => patches.has(e.id) ? { ...e, ...patches.get(e.id) } : e))
+      onCellRecordsChanged?.()
+      const lines = done.filter(d => d.closed.length || d.toCheck.length)
+        .map(d => `${d.name}: ${d.closed.join(', ') || 'nothing open'}${d.toCheck.length ? `. Please check: ${d.toCheck.join('; ')}` : ''}`)
+      failed.forEach(d => lines.push(`${d.name}: not updated. ${d.reason}`))
+      if (lines.length) setPcsRelocNotice(`Relocated people are now former in every department.\n${lines.join('\n')}`)
+    }).catch(err => console.error('applyPendingRelocations failed:', err))
+  }, [hasPendingRelocations, onCellRecordsChanged, setPcsEntries])
 
   const handleRemoveFromPCS = async (entry) => {
     if (entry.status === 'pending_discard') { alert(`${entry.name}'s profile is under review of the Pastoral Office for discard.`); return }
@@ -929,6 +992,11 @@ export default function PcsTab({
       inProcessApps: pcsEntryApps?.baptism || [], scheduledEvent: scheduledBaptismEvent,
       completedEvent: myBaptismEvents.find(ev => ev.status === 'completed') || null,
     })
+    // Baptised at our church → later applications show the baptism date, no certificate asked.
+    const completedBaptismEvent = myBaptismEvents.find(ev => ev.status === 'completed') || null
+    const baptisedInHouse = !!baptismRecorded && (!!completedBaptismEvent
+      || inHouseBaptism({ profile: { ...f, baptismEventId: pcsExpandedProfile?.baptismEventId } }))
+    const recordedBaptismDate = f.baptismDate || (baptisedInHouse && completedBaptismEvent?.date) || ''
     const scheduledBaptismDate = scheduledBaptismEvent ? scheduledBaptismEvent.date : pcsExpandedProfile?.baptismScheduledDate
     // Water baptism is a prerequisite for membership: a *new* membership
     // application can only be started once baptism is recorded. Anyone who
@@ -950,12 +1018,23 @@ export default function PcsTab({
       && entry.membershipPipeline?.status !== 'completed' && f.membershipStatus !== 'member'
     // Baby Dedication is for married members only — the trigger and the modal both use this.
     const canApplyDedication = f.maritalStatus === 'Married'
+    // Dec 2026, user's rule: an application is offered only after its event exists and this
+    // person is on it (utils/applicationEventGate.js). One already opened stays reachable.
+    const eventPerson = {
+      id: entry.id, visitorId: entry.visitorId, personId: entry.personId, phone: entry.phone || f.phone, email: entry.email || f.email,
+      name: entry.name, legalName: entry.legalName, displayName: entry.displayName,
+      spouseVisitorId: f.spouseVisitorId || '', children: f.hasKids === 'yes' ? (f.children || []) : [],
+    }
+    const hasOpenApplication = (type) => (pcsEntryApps?.[type] || []).some(a => !a.withheld && a.status !== 'rejected' && !a.pipeline?.completed?.at
+      && eventForApplication(a, caringEvents)?.status !== 'completed')
+    const showBaptismApplication = !!baptismActiveApp || !!applicationEventFor('baptism', caringEvents, eventPerson)
+    const showDedicationApplication = hasOpenApplication('dedication') || !!applicationEventFor('dedication', caringEvents, eventPerson)
     const membershipBlockedMsg = `Cannot generate Membership Application. ${getMemberDisplayName(f) || entry.name} must have a recorded baptism in PCS before applying for membership.`
     const MembershipPrereqNotice = ({ compact = false }) => (
       <div className={`rounded-xl border border-amber-300 bg-amber-50 ${compact ? 'px-3 py-2' : 'px-3 py-2.5'}`}>
         <span className="inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-200 text-amber-900">Prerequisite Pending</span>
-        <p className="text-xs text-amber-900 mt-1.5 leading-snug">Water Baptism is required before applying for official Church Membership. Complete Baptism Application first.</p>
-        {!compact && (
+        <p className="text-xs text-amber-900 mt-1.5 leading-snug">Water Baptism is required before applying for official Church Membership. {showBaptismApplication ? 'Complete Baptism Application first.' : 'Add them to a Baptism event in Caring → Events first.'}</p>
+        {!compact && showBaptismApplication && (
           <button type="button" {...appTriggerGuard} onClick={() => openApplication(setPcsBaptismOpenFor)} className="mt-2 text-xs font-bold text-violet-700 hover:underline">
             Open Baptism Application →
           </button>
@@ -1007,7 +1086,7 @@ export default function PcsTab({
     const teamEnded = (t) => (t.isFormer || t.status === 'former') ? 'completed' : t.status === 'inactive' ? 'inactive' : null
     // Relocated: every role still open (or merely Inactive) reads as Completed,
     // ending on their last attendance date — an earlier explicit end is kept.
-    // Mirrors what completeMinistryRolesForRelocation writes, so the profile is
+    // Mirrors what functions/relocation.js writes, so the profile is
     // right even before this context reloads (or where the write was refused).
     const relocEnd = isRelocated(entry) ? String(entry.relocatedLastDate || '').slice(0, 10) : ''
     const closeForRelocation = (row) => {
@@ -1158,10 +1237,7 @@ export default function PcsTab({
     const hasActiveCellGroup = !!_cg || isSeniorPastorName(entry.name)
     // Marriage: the couple must be on a Marriage event first; both names come from it.
     const marriageOfficialName = getOfficialName({ ...f, legalName: entry.legalName, displayName: f.displayName || entry.displayName })
-    const marriageHit = findMarriageEventFor(caringEvents, {
-      id: entry.id, visitorId: entry.visitorId, personId: entry.personId, phone: entry.phone || f.phone, email: entry.email || f.email,
-      name: entry.name, legalName: entry.legalName, displayName: entry.displayName,
-    })
+    const marriageHit = findMarriageEventFor(caringEvents, eventPerson)
     const marriageCouple = coupleForApplication(marriageHit, {
       pcsById: new Map(pcsEntries.map((e) => [e.id, e])), myOfficialName: marriageOfficialName, myGender: f.gender,
     })
@@ -1412,7 +1488,7 @@ export default function PcsTab({
                 <p className="text-sm text-slate-600">{membershipBlockedMsg}</p>
                 <div className="flex gap-2 justify-end pt-1">
                   <button type="button" onClick={() => setPcsMembershipOpenFor(null)} className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold text-slate-600">Close</button>
-                  <button type="button" onClick={() => { setPcsMembershipOpenFor(null); setPcsBaptismOpenFor(entry.id) }} className="px-4 py-2 rounded-xl bg-violet-600 text-white text-sm font-bold">Baptism Application</button>
+                  {showBaptismApplication && <button type="button" onClick={() => { setPcsMembershipOpenFor(null); setPcsBaptismOpenFor(entry.id) }} className="px-4 py-2 rounded-xl bg-violet-600 text-white text-sm font-bold">Baptism Application</button>}
                 </div>
               </div>
             </div>,
@@ -1435,7 +1511,8 @@ export default function PcsTab({
                   currentAddress: f.currentPlace || '',
                   permanentAddress: f.permanentAddress || '',
                   dateOfJoin: f.attendedDate || '',
-                  baptismDate: f.baptismDate || '', baptismChurch: f.baptismChurch || '',
+                  baptismDate: recordedBaptismDate, baptismChurch: baptisedInHouse ? ROLCC_NAME : (f.baptismChurch || ''),
+                  baptisedInHouse: baptisedInHouse ? 'yes' : '',
                   cellName: _cg?.cellName || '', cellGroupId: _cg?.id || '',
                   cellLeader: _cg?.leader || '',
                   family: buildFamilyPrefill(f),
@@ -1494,7 +1571,7 @@ export default function PcsTab({
                 couple={marriageCouple}
                 facts={{ baptised: baptismRecorded,
                   // Baptised at our church → Stage 4 needs no certificate (pre-filled).
-                  baptisedInHouse: !!baptismRecorded && (myBaptismEvents.some(ev => ev.status === 'completed') || inHouseBaptism({ profile: { ...f, baptismEventId: pcsExpandedProfile?.baptismEventId } })),
+                  baptisedInHouse,
                   member: isChurchMember(entry, f), membershipInProcess: isChurchMembershipInProcess(entry, f) }}
                 cellGroup={_cg ? { id: _cg.id, cellId: _cg.cellId || '', cellName: _cg.cellName || '', leader: _cg.leader || '', leaderPersonId: _cg.leaderPersonId || '' } : null}
                 userEmail={userProfile?.email || ''}
@@ -1507,7 +1584,7 @@ export default function PcsTab({
                   email: f.email || '',
                   // Official form, this person's side: DOB, phone, addresses, parents,
                   // baptism date, home church + pastor (locked on the form when known).
-                  ...personPrefillFromPcs(f),
+                  ...personPrefillFromPcs({ ...f, baptismDate: recordedBaptismDate }),
                   cellName: _cg?.cellName || '', cellLeaderName: _cg?.leader || '', cellLeaderPersonId: _cg?.leaderPersonId || '', cellGroupId: _cg?.id || '',
                   family: buildFamilyPrefill(f),
                 }}
@@ -1548,7 +1625,7 @@ export default function PcsTab({
                     {isPastor &&<span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500 text-white">{SENIOR_PASTOR_TITLE}</span>}
                     {baptismInProcess && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 border border-sky-200">{BAPTISM_IN_PROCESS_LABEL}</span>}
                     {f.membershipNumber && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">Member #{f.membershipNumber}</span>}
-                    {f.leadershipPosition && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">{f.leadershipPosition}</span>}
+                    {f.leadershipPosition && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">{isRelocated(entry) ? 'Former ' : ''}{f.leadershipPosition}</span>}
                     {deaconStatusOf(entry.deaconOffice) === 'Active' && <span title={deaconSummary(entry.deaconOffice)} className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-700 text-white">Deacon</span>}
                     {deaconStatusOf(entry.deaconOffice) === 'Former' && <span title={deaconSummary(entry.deaconOffice)} className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-300">Former Deacon</span>}
                     {churchDuration && <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">{churchDuration} in church</span>}
@@ -1678,7 +1755,7 @@ export default function PcsTab({
                       </div>
                     )}
                     {/* In process → the Marriage card in Applications in Process instead. */}
-                    {canEdit && !isPendingDiscard && !pcsExpandedLoading && !marriageInProcess && (f.maritalStatus !== 'Married' || marriageHit) && (
+                    {canEdit && !isPendingDiscard && !pcsExpandedLoading && !marriageInProcess && (marriageHit || hasOpenApplication('marriage')) && (
                       <div className="col-span-2 pt-2">
                         <MarriageApplicationSlot pcsEntryId={entry.id} inProcess={marriageInProcess} events={caringEvents || []}
                           buttonProps={{
@@ -1770,6 +1847,12 @@ export default function PcsTab({
                               </p>
                             )}
                             {officiant && <p className="text-[11px] text-slate-500">Officiated by {officiant}</p>}
+                            {pcsExpandedProfile?.baptismFileNo && <p className="text-[11px] text-slate-500">Baptism File No. {pcsExpandedProfile.baptismFileNo}</p>}
+                            {f.baptismCertificateNo && (
+                              <p className="text-xs font-semibold text-emerald-700">
+                                Certificate No. #{String(f.baptismCertificateNo).replace(/^#\s*/, '')}{pcsExpandedProfile?.baptismCertificateIssuedAt ? ` · Issued ${formatShortDate(pcsExpandedProfile.baptismCertificateIssuedAt)}` : ''}
+                              </p>
+                            )}
                             {partial && !isPendingDiscard && (on || at) && (
                               <p className="text-[11px] text-slate-400">
                                 Baptism {!on ? 'date is' : 'church is'} not recorded.
@@ -1856,7 +1939,7 @@ export default function PcsTab({
                           here only a withheld application (Continue Application). */}
                       <BaptismEntryProgress pcsEntryId={entry.id} withheldOnly
                         canResume={membershipHoldRights(userProfile, { isFounder, isSeniorPastor, canCaring: !!canEdit }).canHold} />
-                      {!showBaptismInProcessCard && (
+                      {!showBaptismInProcessCard && showBaptismApplication && (
                         <button type="button" {...appTriggerGuard} onClick={() => openApplication(setPcsBaptismOpenFor)}
                           className={`w-full flex items-center justify-center gap-2 min-h-[40px] rounded-xl text-sm font-bold transition-colors ${f.baptised === 'no'
                                       ? 'bg-violet-600 text-white hover:bg-violet-700 shadow-sm'
@@ -1872,8 +1955,8 @@ export default function PcsTab({
                         canResume={membershipHoldRights(userProfile, { isFounder, isSeniorPastor, canCaring: !!canEdit }).canHold} />
                     </div>
                   )}
-                  {/* Baby Dedication — married members only (same check guards the modal) */}
-                  {canEdit && !isPendingDiscard && !pcsExpandedLoading && (
+                  {/* Baby Dedication — once on a Dedication event; married members only (same check guards the modal) */}
+                  {canEdit && !isPendingDiscard && !pcsExpandedLoading && showDedicationApplication && (
                     <div className="col-span-2 pt-2">
                       {canApplyDedication ? (
                         <button type="button" {...appTriggerGuard} onClick={() => openApplication(setPcsDedicationOpenFor)}
@@ -2025,13 +2108,13 @@ export default function PcsTab({
                       <div className="col-span-2 pt-2">
                         <button type="button"
                           onClick={() => openMembershipCertificate(membershipCertificateData(
-                            { name: getOfficialName({ ...entry, ...f, legalName: entry.legalName }), membershipNumber: f.membershipNumber, serviceAttended: f.serviceAttended }, pcsMembershipApp))}
+                            { name: getOfficialName({ ...entry, ...f, legalName: entry.legalName }), membershipNumber: f.membershipNumber, serviceAttended: f.serviceAttended, memberSince: memberSinceOf(entry, pcsMembershipApp) }, pcsMembershipApp))}
                           className="w-full min-h-[40px] rounded-xl bg-[#0d5c46] text-white text-sm font-bold hover:bg-[#168a68] disabled:opacity-60">
                           View Membership Certificate
                         </button>
                         <button type="button"
                           onClick={() => openMembershipIdCard(membershipCertificateData(
-                            { name: getOfficialName({ ...entry, ...f, legalName: entry.legalName }), membershipNumber: f.membershipNumber, serviceAttended: f.serviceAttended }, pcsMembershipApp))}
+                            { name: getOfficialName({ ...entry, ...f, legalName: entry.legalName }), membershipNumber: f.membershipNumber, serviceAttended: f.serviceAttended, memberSince: memberSinceOf(entry, pcsMembershipApp) }, pcsMembershipApp))}
                           className="mt-2 w-full min-h-[40px] rounded-xl border border-[#0d5c46] text-[#0d5c46] text-sm font-bold hover:bg-emerald-50">
                           View Membership ID Card
                         </button>
@@ -2098,7 +2181,7 @@ export default function PcsTab({
                           proposedDate={proposedMarriageDate} partnerLabel={marriagePartnerLabel.replace(' Name', '')} partnerName={marriagePartnerDisplay}
                           disabled={!canEdit || !hasActiveCellGroup || !!marriageGate}
                           disabledTitle={!hasActiveCellGroup ? appTriggerGuard.title : marriageGate}
-                          onInitiate={() => { if (marriageCouple) { setPcsMarriageTrack(false); openApplication(setPcsMarriageOpenFor) } }}
+                          onInitiate={marriageCouple ? () => { setPcsMarriageTrack(false); openApplication(setPcsMarriageOpenFor) } : undefined}
                           onView={() => { if (marriageCouple) { setPcsMarriageTrack(false); openApplication(setPcsMarriageOpenFor) } }}
                           onTrack={() => { if (marriageCouple) { setPcsMarriageTrack(true); openApplication(setPcsMarriageOpenFor) } }} />
                       )}
@@ -2187,7 +2270,7 @@ export default function PcsTab({
                 <p className="font-bold text-slate-800">{getMemberDisplayName(f) || '—'}</p>
                 {String(f.displayName || '').trim() && f.name && <span className="text-[11px] text-slate-400">Legal: {f.name}</span>}
                 {f.membershipNumber && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">Member #{f.membershipNumber}</span>}
-                {f.leadershipPosition && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">{f.leadershipPosition}</span>}
+                {f.leadershipPosition && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">{isRelocated(entry) ? 'Former ' : ''}{f.leadershipPosition}</span>}
                 {churchDuration && <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-600">{churchDuration} in church</span>}
               </div>
               <p className="text-xs text-slate-400 mt-0.5">{[f.phone, f.email].filter(Boolean).join(' · ') || 'No contact info'}</p>
@@ -2221,7 +2304,9 @@ export default function PcsTab({
               canEdit={canEdit}
               suggestedFrom={suggestAwayStart(entry)}
               updatedBy={userProfile?.displayName || userProfile?.email || ''}
+              canRelocate={canRelocate}
               onSaved={(patch) => setPcsEntries(prev => prev.map(e => e.id === entry.id ? { ...e, ...patch } : e))}
+              onRelocationSaved={(patch) => handleRelocationSaved(entry, patch)}
             />
           </div>
 
@@ -3303,7 +3388,8 @@ export default function PcsTab({
     .forEach(m => {
       const pe = (m.visitorId && pcsVisitorIdMap.get(m.visitorId)) || (m.phone && pcsPhoneMap.get(normPhoneKey(m.phone)))
       // Sunday Only people aren't expected in a cell — leaving one isn't a flag.
-      if (!pe || pe.inactiveCellAlertDismissed || isSundayOnly(pe)) return
+      // Relocated: their cell row was closed on purpose.
+      if (!pe || pe.inactiveCellAlertDismissed || isSundayOnly(pe) || isRelocated(pe)) return
       const key = pe.visitorId || pe.id
       if (_seenVids.has(key)) return
       _seenVids.add(key)
@@ -3522,7 +3608,15 @@ export default function PcsTab({
           }}
           className={`px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${pcsShowFormer ? 'bg-slate-700 text-white border-slate-700' : 'bg-white text-slate-600 border-slate-300 hover:border-slate-400'}`}
         >
-          {pcsShowFormer ? 'Active' : 'Former'}
+          {pcsShowFormer ? 'Active' : `Former${pcsRelocatedEntries.length ? ` · ${pcsRelocatedEntries.length} relocated` : ''}`}
+        </button>
+        <button
+          type="button"
+          onClick={() => setPcsMembersOpen(true)}
+          disabled={loadingPCS}
+          className="px-3 py-2 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 text-xs font-semibold hover:bg-amber-100 transition-colors disabled:opacity-50"
+        >
+          Church Members
         </button>
         <button
           type="button"
@@ -3546,6 +3640,18 @@ export default function PcsTab({
           {canDecide && <button type="button" onClick={() => setPcsDupesSnapshot(pcsDuplicateGroups.filter(g => g.master))}
             className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-bold hover:bg-amber-700">Review &amp; Merge</button>}
         </div>
+      )}
+      {pcsMembersOpen && (
+        <ChurchMembersModal
+          entries={pcsVisibleEntries}
+          canEdit={canEdit}
+          onClose={() => setPcsMembersOpen(false)}
+          onSaved={(id, memberSince) => setPcsEntries(prev => prev.map(e => e.id === id ? { ...e, memberSince } : e))}
+          onOpenProfile={(entry) => {
+            setPcsMembersOpen(false); setPcsShowFormer(false); setPcsRemovalView(false)
+            if (pcsExpandedId !== entry.id) handleChipClick(entry)
+          }}
+        />
       )}
       {pcsDupesSnapshot && (
         <PcsDuplicatesModal
@@ -3615,8 +3721,10 @@ export default function PcsTab({
       {/* Picker */}
       {pcsPickerOpen && (
         <PCSPickerModal
-          addedIds={new Set(pcsEntries.map((e) => e.visitorId))}
+          addedIds={new Set(pcsEntries.filter((e) => !isRelocated(e)).map((e) => e.visitorId))}
           onAdd={(v) => {
+            const former = findRelocatedByVisitor(v.id)
+            if (former) { handleBringBack(former); return }
             const tempId = `temp_${Date.now()}`
             const optimistic = { id: tempId, visitorId: v.id, personId: '', name: v.name, phone: v.phone, attendedDate: v.attendedDate, year: v.year, addedAt: new Date(), addedBy: userProfile?.email || '' }
             setPcsEntries((prev) => [optimistic, ...prev])
@@ -3718,6 +3826,11 @@ export default function PcsTab({
                                   try {
                                     const resolvedVisitorId = visitorId ||
                                       (delightVisitors.find(v => (v.name || '').trim().toLowerCase() === (name || '').trim().toLowerCase())?.id || '')
+                                    const former = findRelocatedByVisitor(resolvedVisitorId)
+                                    if (former) {
+                                      if (await handleBringBack(former)) await updateTask(task.id, { status: 'Completed' })
+                                      return
+                                    }
                                     await addPCSEntry({
                                       visitorId: resolvedVisitorId, name, phone,
                                       year: new Date().getFullYear(), addedBy: userProfile?.email || 'unknown',
@@ -3915,6 +4028,14 @@ export default function PcsTab({
                               try {
                                 const resolvedVisitorId = visitorId ||
                                   (delightVisitors.find(v => (v.name || '').trim().toLowerCase() === (name || '').trim().toLowerCase())?.id || '')
+                                const former = findRelocatedByVisitor(resolvedVisitorId)
+                                if (former) {
+                                  if (await handleBringBack(former)) {
+                                    await completePCSAddNotification(notif.id)
+                                    setPcsAddNotifications(prev => prev.filter(n => n.id !== notif.id))
+                                  }
+                                  return
+                                }
                                 await addPCSEntry({
                                   visitorId: resolvedVisitorId, name, phone,
                                   year: new Date().getFullYear(), addedBy: userProfile?.email || 'unknown',
@@ -3991,9 +4112,10 @@ export default function PcsTab({
 
       {/* ── Recommended to Add — recurring attendees not yet in PCS ── */}
       {!pcsShowFormer && pcsRecommendations.length > 0 && (
-        <div className="bg-white rounded-2xl border border-emerald-200 shadow-sm overflow-hidden">
+        <div ref={pcsRecRef} className="bg-white rounded-2xl border border-emerald-200 shadow-sm overflow-hidden">
           <button
             type="button"
+            aria-expanded={pcsRecOpen}
             onClick={() => setPcsRecOpen(o => !o)}
             className="w-full px-4 py-3 flex items-center gap-3 hover:bg-emerald-50 transition-colors text-left"
           >
@@ -4067,6 +4189,46 @@ export default function PcsTab({
           )}
         </div>
       )}
+
+      {pcsRelocNotice && (
+        <div className="flex items-start gap-3 rounded-xl border border-violet-200 bg-violet-50 px-4 py-3">
+          <p className="flex-1 min-w-0 text-sm text-violet-900 whitespace-pre-line break-words">{pcsRelocNotice}</p>
+          <button type="button" onClick={() => setPcsRelocNotice('')} className="text-xs font-semibold text-violet-700 hover:underline flex-shrink-0">Dismiss</button>
+        </div>
+      )}
+
+      {/* Former → Relocated: profile stays readable; Bring back restores every department */}
+      {pcsShowFormer && pcsRelocatedEntries.length > 0 && (() => {
+        const shown = pcsRelocatedEntries.filter(matchesPcsFilters)
+        return (
+          <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="px-4 py-3 bg-slate-50 border-b border-slate-100 flex items-center gap-2">
+              <span className="text-sm font-bold text-slate-700">Relocated</span>
+              <span className="text-xs text-slate-400 bg-slate-100 rounded-full px-2 py-0.5">{shown.length}</span>
+            </div>
+            {shown.length === 0 && <div className="py-6 text-center text-slate-400 text-sm">No one matches your search or filters.</div>}
+            <div className="divide-y divide-slate-100">
+              {shown.map(e => (
+                <div key={e.id} className="px-4 py-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <button type="button" onClick={() => { if (pcsExpandedId !== e.id) handleChipClick(e) }} className="flex-1 min-w-[180px] text-left">
+                    <span className="block text-sm font-semibold text-slate-700 hover:underline break-words">{getMemberDisplayName(e)}</span>
+                    <span className="block text-xs text-slate-500 break-words">
+                      {[e.relocatedDestination && `Moved to ${e.relocatedDestination}`, e.relocatedLastDate && `Last attended ${formatShortDate(e.relocatedLastDate)}`].filter(Boolean).join(' · ') || 'Moved out'}
+                    </span>
+                    {e.relocationClosed?.length > 0 && <span className="block text-xs text-slate-400 break-words">Former: {e.relocationClosed.join(', ')}</span>}
+                  </button>
+                  {canRelocate && (
+                    <button type="button" disabled={!!pcsBringingBackId} onClick={() => handleBringBack(e)}
+                      className="min-h-[40px] px-3 py-1.5 rounded-lg border border-emerald-300 text-emerald-700 text-xs font-semibold hover:bg-emerald-50 disabled:opacity-50">
+                      {pcsBringingBackId === e.id ? 'Restoring…' : 'Bring back'}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )
+      })()}
 
       {/* Former (inactive) panel */}
       {pcsShowFormer && (
@@ -4270,6 +4432,8 @@ export default function PcsTab({
                         entry={entry}
                         canEdit={canEdit}
                         startEditing
+                        canRelocate={canRelocate}
+                        onRelocationSaved={(patch) => { handleRelocationSaved(entry, patch); setPcsRemovalAction(null) }}
                         suggestedFrom={suggestAwayStart(entry)}
                         updatedBy={userProfile?.displayName || userProfile?.email || ''}
                         onSaved={(patch) => {
@@ -4382,7 +4546,7 @@ export default function PcsTab({
       {/* Desktop/tablet (>=768px): the profile opens as a centred modal over the grid.
           Closes on ×, a backdrop click or Escape (with an unsaved-edit guard); body
           scroll is locked while open so the grid keeps its scroll position underneath. */}
-      {!pcsIsMobile && !pcsShowFormer && (() => {
+      {!pcsIsMobile && (() => {
         const modalEntry = pcsEntries.find(e => e.id === pcsExpandedId)
         if (!modalEntry) return null
         const requestClose = () => {
@@ -4400,7 +4564,7 @@ export default function PcsTab({
       {/* Mobile (<768px): full profile slides in over the list; ← Back slides it away. */}
       {createPortal(
         <AnimatePresence>
-          {pcsIsMobile && !pcsShowFormer && (() => {
+          {pcsIsMobile && (() => {
             const panelEntry = pcsEntries.find(e => e.id === pcsExpandedId)
             if (!panelEntry) return null
             const editing = pcsEditingId === panelEntry.id

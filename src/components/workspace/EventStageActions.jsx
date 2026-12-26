@@ -3,6 +3,7 @@ import {
   getPCSEntryById, updateApplication, syncApplicationToProfile, saveCaringEvent, setCaringEventStatus,
 } from '../../services/firestore'
 import { APPLICATION_TYPES, eventForApplication } from '../../utils/pastoralApplications'
+import { dedicationRowIndexFor } from '../../utils/applicationEventGate'
 
 const fmtD = (d) => {
   const dt = d instanceof Date ? d : d ? new Date(d) : null
@@ -134,7 +135,17 @@ export default function EventStageActions({ type, app, cur, events = [], rights 
         <button type="button" disabled={!!busy || !ev} className={PRIMARY}
           onClick={() => run('link', async () => {
             const serialNo = Math.max(0, ...(ev.participants || []).map((p) => Number(p.serialNo) || 0)) + 1
-            await saveCaringEvent({ ...ev, participants: [...(ev.participants || []), participantFor(type, app, pcs, serialNo)] }, { previous: ev, savedBy: by })
+            const row = participantFor(type, app, pcs, serialNo)
+            // The child is usually on the event already (it is added before the application
+            // opens): link that row instead of adding the child a second time.
+            const at = type === 'dedication' ? dedicationRowIndexFor(ev.participants, app) : -1
+            const participants = at < 0 ? [...(ev.participants || []), row]
+              : ev.participants.map((p, i) => (i !== at ? p : {
+                ...p, applicationId: app.id, isSurprise: row.isSurprise,
+                childName: row.isSurprise ? row.childName : (p.childName || row.childName),
+                parents: p.parents?.length ? p.parents : row.parents,
+              }))
+            await saveCaringEvent({ ...ev, participants }, { previous: ev, savedBy: by })
             await updateApplication(type, app.id, { status: 'approved', linkedEventId: ev.id, decidedBy: app.decidedBy || by, decidedAt: app.decidedAt || new Date() })
             await syncApplicationToProfile(type, app, by).catch(() => {})
           }, `Linked to ${ev?.batchCode || 'the event'}.`)}>

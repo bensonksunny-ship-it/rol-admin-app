@@ -9,9 +9,10 @@ import {
   undoableMarriageStage, marriageEventFor, engagementEventFor, LEGAL_ID_TYPES, BOARD_DECISIONS, MARRIAGE_STAGE_COUNT,
   marriageLiveFacts, marriageMembershipScope,
 } from '../../utils/marriagePipeline'
-import { marriageSides, marriageFieldValue } from '../../constants/marriageForm'
+import { marriageSides, marriageFieldValue, marriageInHouseBaptism, MARRIAGE_DOCUMENTS } from '../../constants/marriageForm'
 import { serialLabel } from '../../constants/caringEvents'
 import MarriageChangeReview from './MarriageChangeReview'
+import MarriageCompletePanel from './MarriageCompletePanel'
 import MarriageCertificatePreview from './MarriageCertificatePreview'
 import { marriageCertificateData } from '../../utils/marriageCertificate'
 import { imageFileToDataUrl } from '../../utils/imageDataUrl'
@@ -139,6 +140,7 @@ export default function MarriagePipelineTracker({ app, events = [], rights = {},
           ))}
         </ol>
       )}
+      {!compact && rights.canPastor && <MarriageCompletePanel app={app} stages={stages} by={by} />}
       {openStage && (
         <StageWindow stage={openStage} stages={stages} app={app} events={events} rights={rights} by={by} facts={liveFacts}
           cellGroup={cellGroup} onClose={() => setOpenKey(null)} />
@@ -317,6 +319,11 @@ function StageWindow({ stage, stages, app, events, rights, by, facts, cellGroup,
               {auto.membershipOk && form.membershipOk === undefined && <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">From PCS</span>}
             </label>
           </div>
+          {MARRIAGE_DOCUMENTS.filter((d) => marriageInHouseBaptism(app, d)).map((d) => (
+            <p key={d.key} className="text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+              ✓ {sides.find((s) => s.role === d.role)?.name || sides[d.role === 'bride' ? 0 : 1]?.name}: {marriageInHouseBaptism(app, d)} · certificate not required
+            </p>
+          ))}
           <Attachments app={app} sides={sides} />
           <SharedDocumentsPanel app={app} compact />
           {canVerify && <>

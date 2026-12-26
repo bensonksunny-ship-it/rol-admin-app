@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CustomAnswersView } from '../applications/AdditionalQuestions'
 import { createPortal } from 'react-dom'
 import { useAuth } from '../../context/AuthContext'
@@ -12,12 +12,13 @@ import {
 import useRefreshPendingApplication from '../../hooks/useRefreshPendingApplication'
 import {
   MEMBERSHIP_PREFILL_FIELDS, MEMBERSHIP_APPLICANT_FIELDS, MEMBERSHIP_DOCUMENTS, MEMBERSHIP_DECISIONS,
-  membershipFieldValue, membershipFullName, membershipDocumentProvided, hasValue,
+  membershipFieldValue, membershipFullName, membershipDocumentProvided, membershipInHouseBaptism, hasValue,
 } from '../../constants/membershipForm'
 import { openMembershipFormPrint } from '../../utils/membershipFormPrint'
 import IdProofAttachment from './IdProofAttachment'
 import SharedDocumentsPanel from './SharedDocumentsPanel'
 import MembershipPaymentProof from './MembershipPaymentProof'
+import { memberSinceOf } from '../../utils/membershipPipeline'
 import { membershipCertificateData } from '../../utils/membershipCertificate'
 import { openMembershipCertificate } from '../../utils/openMembershipCertificate'
 import { openMembershipIdCard } from '../../utils/openMembershipIdCard'
@@ -63,6 +64,18 @@ export default function MembershipApplicationModal({ entry, prefill, userName, u
   const app = apps?.[0] || null
   // A pending link created before this person had a cell stays locked on the QR page — re-stamp it.
   useRefreshPendingApplication(app, prefill, updateMembershipApplication)
+  // Baptised at our church since the link was made (or an older link): put the baptism on
+  // it, so the applicant sees the date and isn't asked for a certificate.
+  const baptismStamped = useRef('')
+  useEffect(() => {
+    if (!app || app.status !== 'pending' || prefill?.baptisedInHouse !== 'yes') return
+    const keys = ['baptisedInHouse', 'baptismDate', 'baptismChurch'].filter((k) => prefill[k] && (app.prefill?.[k] || '') !== prefill[k])
+    const sig = `${app.id}|${keys.map((k) => prefill[k]).join('|')}`
+    if (!keys.length || baptismStamped.current === sig) return
+    baptismStamped.current = sig
+    updateMembershipApplication(app.id, Object.fromEntries(keys.map((k) => [`prefill.${k}`, prefill[k]])))
+      .catch((err) => console.error('Membership application baptism stamp', err))
+  }, [app, prefill])
   const link = app ? `${window.location.origin}/membership-apply?token=${app.id}` : ''
   // The link has no time limit: it stays open until the card is issued or it is closed here.
   const closed = !!app?.closedAt
@@ -222,6 +235,10 @@ export default function MembershipApplicationModal({ entry, prefill, userName, u
                           <img src={app.documents[d.legacyKey]} alt={d.label} className="w-20 h-20 object-cover rounded-lg border border-slate-200" />
                           <span className="block text-[10px] text-slate-500 mt-0.5 max-w-20 truncate">{d.label}</span>
                         </a>
+                      ) : d.legacyKey === 'baptismCertificate' && membershipInHouseBaptism(app) ? (
+                        <span key={d.key} className="text-xs font-semibold px-2.5 py-1 rounded-full border bg-emerald-50 text-emerald-700 border-emerald-200">
+                          ✓ {membershipInHouseBaptism(app)} · certificate not required
+                        </span>
                       ) : (
                         <span key={d.key} className={`text-xs font-semibold px-2.5 py-1 rounded-full border ${membershipDocumentProvided(app, d) ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-50 text-slate-500 border-slate-200'}`}>
                           {membershipDocumentProvided(app, d) ? '✓' : '—'} {d.label}{membershipDocumentProvided(app, d) ? ' handed over (check received)' : ': not confirmed'}
@@ -268,7 +285,7 @@ export default function MembershipApplicationModal({ entry, prefill, userName, u
               {app.status === 'approved' && (
                 <button type="button"
                   onClick={() => openMembershipCertificate(membershipCertificateData(
-                    { name: entry.name, membershipNumber: entry.membershipNumber, serviceAttended: entry.serviceAttended }, app))}
+                    { name: entry.name, membershipNumber: entry.membershipNumber, serviceAttended: entry.serviceAttended, memberSince: memberSinceOf(entry, app) }, app))}
                   className="w-full min-h-[44px] rounded-xl bg-[#0d5c46] text-white text-sm font-bold hover:bg-[#168a68] disabled:opacity-60">
                   View Membership Certificate
                 </button>
@@ -276,7 +293,7 @@ export default function MembershipApplicationModal({ entry, prefill, userName, u
               {app.status === 'approved' && (
                 <button type="button"
                   onClick={() => openMembershipIdCard(membershipCertificateData(
-                    { name: entry.name, membershipNumber: entry.membershipNumber, serviceAttended: entry.serviceAttended }, app))}
+                    { name: entry.name, membershipNumber: entry.membershipNumber, serviceAttended: entry.serviceAttended, memberSince: memberSinceOf(entry, app) }, app))}
                   className="w-full min-h-[44px] rounded-xl border border-[#0d5c46] text-[#0d5c46] text-sm font-bold hover:bg-emerald-50">
                   View Membership ID Card
                 </button>

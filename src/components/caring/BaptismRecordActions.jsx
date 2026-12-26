@@ -4,6 +4,7 @@ import { Eye, Download, FileText, ClipboardCheck, MoreVertical, Pencil, Camera }
 import { subscribeBaptismExamKey } from '../../services/firestore'
 import { baptismFormHtml, examApplicantName, applicantFullName } from '../../utils/baptismFormPrint'
 import { downloadBaptismExamPaper } from '../../utils/baptismExamPaperPdf'
+import { lastExamPaper, examPaperPdfData } from '../../utils/baptismExamPaper'
 import { gradeExam } from '../../constants/baptismExam'
 import BaptismApplicationEditForm from './BaptismApplicationEditForm'
 import { baptismEditResultNote } from '../../utils/applicationPcsSync'
@@ -17,15 +18,6 @@ const ICON_BTN = 'inline-flex items-center justify-center w-8 h-8 rounded-lg tex
 const LETTERS = 'ABCDE'
 const safeName = (s) => String(s || 'Applicant').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-') || 'Applicant'
 const formFilled = (app) => !!app && app.status !== 'pending'
-
-/** The latest submitted exam paper: { questions, answers, at } or null. */
-function lastPaper(app) {
-  const attempts = app?.exam?.attempts || []
-  const last = attempts[attempts.length - 1]
-  if (!last) return null
-  const questions = last.questions || (app.examSet?.key === last.setKey ? app.examSet?.questions : null) || []
-  return questions.length ? { last, questions, answers: last.answers || {} } : null
-}
 
 /** A4 application sheet → one-page PDF (rendered off-screen, scaled to fit A4). */
 async function downloadFormPdf(app, name) {
@@ -191,7 +183,7 @@ export default function BaptismRecordActions({ app: liveApp, name: nameProp, cla
   const [keyDoc, setKeyDoc] = useState(undefined) // staff-only answer key, read on demand
   const name = nameProp || examApplicantName(app) || applicantFullName(app) || 'Applicant'
   const filled = formFilled(app)
-  const paper = lastPaper(app)
+  const paper = lastExamPaper(app)
 
   const keyAnswers = paper?.last.answerKey
     || (keyDoc?.answers && keyDoc.setKey === paper?.last.setKey ? keyDoc.answers : null)
@@ -216,16 +208,7 @@ export default function BaptismRecordActions({ app: liveApp, name: nameProp, cla
     setBusy('')
   }
   const downloadForm = () => run('form', () => downloadFormPdf(app, name))
-  const downloadExam = () => run('exam', async () => {
-    const k = await loadKey()
-    const ans = paper.last.answerKey || (k?.answers && k.setKey === paper.last.setKey ? k.answers : null)
-    const r = stored ? result : ans ? gradeExam(paper.answers, ans) : null
-    await downloadBaptismExamPaper({
-      name, questions: paper.questions, answers: paper.answers, answerKey: ans, answerLabel: 'Answer given',
-      score: r ? r.score : null, total: r ? r.total : paper.questions.length, passCount: r?.passCount ?? '—',
-      passed: !!r?.passed, submittedAt: paper.last.at,
-    }, { onePage: true })
-  })
+  const downloadExam = () => run('exam', async () => downloadBaptismExamPaper(await examPaperPdfData(app, name), { onePage: true }))
   const viewExam = () => { setOpen('exam'); loadKey() }
 
   const formTip = filled ? '' : ' (not submitted yet)'

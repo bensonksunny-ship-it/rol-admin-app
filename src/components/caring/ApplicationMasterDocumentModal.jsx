@@ -6,7 +6,8 @@ import ApplicationReceiptSheet from './ApplicationReceiptSheet'
 import { getMemberDisplayName } from '../../utils/displayName'
 import { INTERVIEW_QUESTIONS, INTERVIEW_ANSWERS } from '../../constants/membershipInterview'
 import { scheduleSummary, scheduleWhere } from '../../utils/meetingSchedule'
-import { membershipWaterBaptism, MEMBERSHIP_DEPOSIT_AMOUNT, CARING_DEPARTMENT_HEAD, depositReceiptNo } from '../../constants/membershipForm'
+import { membershipWaterBaptism, membershipFieldValue, MEMBERSHIP_DEPOSIT_AMOUNT, CARING_DEPARTMENT_HEAD, depositReceiptNo } from '../../constants/membershipForm'
+import { inHouseBaptismText } from '../../utils/baptismCertificate'
 
 const fmt = (d) => {
   const dt = d ? (typeof d?.toDate === 'function' ? d.toDate() : new Date(d)) : null
@@ -180,7 +181,7 @@ export default function ApplicationMasterDocumentModal({ entry, application, cel
                   return (
                     <li key={k} className={ok ? 'text-emerald-800 font-medium' : 'text-slate-500'}>
                       {ok ? '✔' : '○'} {label}{k === 'securityDeposit' ? ` (${amountText})` : ''}
-                      {k === 'baptismProof' && (ver?.baptismInHouse || wb.inHouse) && <span className="font-normal"> (baptised at ROLCC, not required)</span>}
+                      {k === 'baptismProof' && (ver?.baptismInHouse || wb.inHouse) && <span className="font-normal"> ({inHouseBaptismText(membershipFieldValue(application, 'baptismDate'))}, not required)</span>}
                     </li>
                   )
                 })}

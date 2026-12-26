@@ -1,4 +1,4 @@
-// Baptism Application pipeline: six stages (Dec 2026 order, user's call). The
+// Baptism Application pipeline: nine stages (Dec 2026 order, user's call). The
 // baptism batch is NOT a stage: it is an internal grouping Caring picks inside
 // Stage 6 (needed so "Mark Completed" records the person as Baptised).
 //
@@ -14,6 +14,16 @@
 //                             submitted, result pending → Caring approves & releases it.
 //   6. Baptism              — linked to a baptism batch, done only when that event is
 //                             marked Completed; until then "Baptism is in process".
+//   7. Documentation        — Caring prints the application form, the exam paper and the
+//                             government ID card → certificatePrints { form, exam, idCard },
+//                             then files them under a number → archiveFile { no, at, by }.
+//   8. Generate Certificate Number — Caring confirms the details and saves the number (never made up) →
+//                             certificateNo, certificateNoAt.
+//   9. Issue Certificate    — Caring marks it handed over → certificateIssued { at, by }.
+//
+// Caring's work ends at Stage 9: until then the application stays in progress on My
+// Workspace. Stages 7–9 are office work, so the applicant's own page counts only the
+// first six. The person is recorded as Baptised at Stage 6, on Mark Completed.
 //
 // Every stage is worked out from the record, so applications made under the older
 // order (…Approval → Batch → Exam → Baptised) land on these stages on their own. A
@@ -28,7 +38,26 @@ export const BAPTISM_STAGES = [
   { key: 'class', n: 4, label: 'Baptism Class' },
   { key: 'exam', n: 5, label: 'Confirmation (Exam)' },
   { key: 'completed', n: 6, label: 'Baptism' },
+  { key: 'certDocs', n: 7, label: 'Documentation' },
+  { key: 'certNumber', n: 8, label: 'Generate Certificate Number' },
+  { key: 'certIssue', n: 9, label: 'Issue Certificate' },
 ]
+
+/** Stages the applicant goes through (7–9 are Caring's certificate work). */
+export const BAPTISM_APPLICANT_STAGE_COUNT = 6
+/** Stage 7: the printouts that go in the office file. */
+export const BAPTISM_PRINTOUTS = [
+  { key: 'form', label: 'Application form' },
+  { key: 'exam', label: 'Baptism exam' },
+  { key: 'idCard', label: 'Government ID card' },
+]
+/** The file number after `no`, keeping its style ("BF-009" → "BF-010"); '' when it has no number. */
+export const nextFileNo = (no) => {
+  const m = String(no || '').match(/^(.*?)(\d+)$/)
+  return m ? m[1] + String(Number(m[2]) + 1).padStart(m[2].length, '0') : ''
+}
+/** The certificate stages, worked on after the baptism. */
+export const BAPTISM_CERTIFICATE_STAGES = ['certDocs', 'certNumber', 'certIssue']
 
 const SUBMITTED = ['submitted', 'info_requested', 'approved']
 
@@ -139,14 +168,33 @@ export function resolveBaptismStages(app, events = []) {
     ? { state: 'current', note: linked ? (ev?.date ? `Baptism is in process · ${fmt(ev.date)}` : 'Baptism is in process') : 'Baptism date not set yet' }
     : { state: 'waiting', note: '' }
 
-  const byKey = { application: appStage, approval: approvalStage, cellLeader: cellStage, class: classStage, exam: examStage, completed: doneStage }
+  // Stages 7–9. A certificate marked issued closes all three.
+  const certNo = String(app?.certificateNo || '').trim().replace(/^#\s*/, '')
+  const issued = !!app?.certificateIssued?.at
+  const waiting = { state: 'waiting', note: '' }
+  const toPrint = BAPTISM_PRINTOUTS.filter((p) => !app?.certificatePrints?.[p.key]?.at)
+  const fileNo = app?.archiveFile?.no || ''
+  const docsStage = fileNo || issued
+    ? { state: 'done', note: fileNo ? `Printed and filed · File No. ${fileNo}` : '' }
+    : completed ? { state: 'current', note: toPrint.length ? `To print: ${toPrint.map((p) => p.label).join(', ')}` : 'Printed · file number needed' } : waiting
+  const numberStage = certNo ? { state: 'done', note: `Certificate No. #${certNo}` }
+    : issued ? { state: 'done', note: '' }
+    : completed && docsStage.state === 'done' ? { state: 'current', note: 'Awaiting certificate number' } : waiting
+  const issueStage = issued
+    ? { state: 'done', label: 'Certificate Issued', note: certNo ? `Issued · #${certNo}` : 'Issued' }
+    : completed && numberStage.state === 'done' ? { state: 'current', note: 'Certificate not issued yet' } : waiting
+
+  const byKey = {
+    application: appStage, approval: approvalStage, cellLeader: cellStage, class: classStage, exam: examStage, completed: doneStage,
+    certDocs: docsStage, certNumber: numberStage, certIssue: issueStage,
+  }
   return BAPTISM_STAGES.map((s) => ({ ...s, ...byKey[s.key] }))
 }
 
 /** Application submitted — Verification (Stage 2) may go ahead. */
 export const baptismReadyForApproval = (app) => resolveBaptismStages(app)[0].state === 'done'
 
-/** "Stage 3 of 6" / "All 6 stages complete". */
+/** "Stage 3 of 9" / "All 9 stages complete". */
 export function baptismStageSummary(app, events = []) {
   const stages = resolveBaptismStages(app, events)
   const cur = stages.find((s) => s.state !== 'done')

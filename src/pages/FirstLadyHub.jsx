@@ -160,7 +160,7 @@ function PCSViewOnly() {
   const [riverKidsChildren, setRiverKidsChildren] = useState([])
 
   useEffect(() => {
-    getPCSEntries().then(setEntries).catch(() => setEntries([])).finally(() => setLoading(false))
+    getPCSEntries().then((list) => setEntries(list.filter((e) => !e.relocated))).catch(() => setEntries([])).finally(() => setLoading(false))
   }, [])
 
   // Church-wide data needed to score attendance — loaded once, independent of

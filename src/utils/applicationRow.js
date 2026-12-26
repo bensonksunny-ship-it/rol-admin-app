@@ -20,6 +20,7 @@ export const stageText = (levels, cur) => `Stage ${levels.indexOf(cur) + 1} of $
 /** The one status worth surfacing on a collapsed row (most urgent first), or null. */
 export function priorityBadge(app, cur) {
   if (app.status === 'rejected') return { label: 'Not approved', cls: 'bg-red-100 text-red-700 border-red-200' }
+  if (app.pipeline?.completed?.at) return { label: 'Completed', cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' }
   if (app.closedAt) return { label: 'Closed', cls: 'bg-slate-100 text-slate-600 border-slate-200' }
   if (app.status === 'info_requested') return { label: 'More info requested', cls: 'bg-orange-100 text-orange-800 border-orange-200' }
   // Marriage "Suggest Change" requests waiting for Caring.

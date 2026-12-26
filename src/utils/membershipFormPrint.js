@@ -1,7 +1,7 @@
 import {
   MEMBERSHIP_CHURCH_NAME, MEMBERSHIP_FORM_TITLE, MEMBERSHIP_DEPOSIT_AMOUNT, depositReceiptNo,
   MEMBERSHIP_PREFILL_FIELDS, MEMBERSHIP_APPLICANT_FIELDS, MEMBERSHIP_DOCUMENTS, MEMBERSHIP_DECISIONS,
-  membershipFieldValue, membershipFullName, membershipDocumentProvided, hasValue,
+  membershipFieldValue, membershipFullName, membershipDocumentProvided, membershipInHouseBaptism, hasValue,
 } from '../constants/membershipForm'
 
 const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -52,8 +52,9 @@ export function openMembershipFormPrint(app, { verification } = {}) {
   if (pending) rows.push(`<tr>${cell(pending.label, val(pending), { span: 2 })}</tr>`)
 
   const talents = [...(app.applicant?.talents || []), app.applicant?.talentsOther].filter(hasValue).join(', ')
-  const docs = MEMBERSHIP_DOCUMENTS.map((d) =>
-    `<span style="margin-right:16px">${membershipDocumentProvided(app, d) ? '☑' : '☐'} ${esc(d.label)}</span>`).join('')
+  const docs = MEMBERSHIP_DOCUMENTS.map((d) => (d.legacyKey === 'baptismCertificate' && membershipInHouseBaptism(app)
+    ? `<div>☑ ${esc(membershipInHouseBaptism(app))} (certificate not required)</div>`
+    : `<span style="margin-right:16px">${membershipDocumentProvided(app, d) ? '☑' : '☐'} ${esc(d.label)}</span>`)).join('')
   const decision = MEMBERSHIP_DECISIONS[app.status] || 'Awaiting applicant'
 
   // Payment Receipt voucher (membership security deposit).

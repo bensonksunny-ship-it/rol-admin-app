@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { setPCSAwayStatus, completeMinistryRolesForRelocation } from '../../services/firestore'
+import { setPCSAwayStatus, relocatePCSEntry, restoreRelocatedPCSEntry } from '../../services/firestore'
 import { buildAwayPatch, buildReturnPatch, awaySummary, todayISO, AWAY_BADGE_CLS } from '../../utils/awayStatus'
 import { formatDisplayDate } from '../../utils/date'
-import { buildRelocatedPatch, buildUnrelocatePatch, churchTillDate, DEFAULT_STANDING, RELOCATED_BADGE_CLS } from '../../utils/relocation'
+import { churchTillDate, restoreSummary, DEFAULT_STANDING, RELOCATED_BADGE_CLS } from '../../utils/relocation'
 import DateInput from '../DateInput'
 
 /**
@@ -11,10 +11,12 @@ import DateInput from '../DateInput'
  * only — "Until" is informational; switching back to Active is what ends it
  * (and archives the period so those weeks stay skipped by absence counters).
  */
+// Relocated is different: it makes the person former in every department (and Active
+// brings it all back) through a Cloud Function — `canRelocate` = Caring Director / Founder.
 // `startEditing` opens straight into the Away form (e.g. a "Mark as Away" button).
 // `suggestedFrom` — { date, attendedOn, source } from the person's last Sunday / cell
 // attendance (see suggestAwayStart); pre-fills a new Away's start date, else today.
-export default function PcsAwayControl({ entry, updatedBy, onSaved, canEdit = true, startEditing: openOnMount = false, suggestedFrom = null }) {
+export default function PcsAwayControl({ entry, updatedBy, onSaved, onRelocationSaved, canEdit = true, canRelocate = false, startEditing: openOnMount = false, suggestedFrom = null }) {
   const defaultFrom = () => entry.awayFrom || suggestedFrom?.date || todayISO()
   const [editing, setEditing] = useState(openOnMount && canEdit)
   const [from, setFrom] = useState(defaultFrom)
@@ -22,6 +24,7 @@ export default function PcsAwayControl({ entry, updatedBy, onSaved, canEdit = tr
   const [note, setNote] = useState(entry.awayNote || '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [result, setResult] = useState('')
   // Relocated / Moved Out form (third status)
   const [relocEditing, setRelocEditing] = useState(false)
   const [lastDate, setLastDate] = useState('')
@@ -36,14 +39,6 @@ export default function PcsAwayControl({ entry, updatedBy, onSaved, canEdit = tr
     setError('')
     try {
       await setPCSAwayStatus(entry.id, patch, updatedBy)
-      // Relocated → close out their River Kids / department / Worship roles as
-      // Completed on the last attendance date (team rosters are separate records).
-      if (patch.relocated && patch.relocatedLastDate) {
-        const { failed } = await completeMinistryRolesForRelocation({
-          visitorId: entry.visitorId, phone: entry.phone, lastDate: patch.relocatedLastDate, by: updatedBy,
-        }).catch((err) => { console.error(err); return { failed: 1 } })
-        if (failed) setError('Marked Relocated, but some ministry roles could not be closed — ask that department to mark them Former.')
-      }
       onSaved?.(patch)
       setEditing(false)
       setRelocEditing(false)
@@ -55,7 +50,26 @@ export default function PcsAwayControl({ entry, updatedBy, onSaved, canEdit = tr
     }
   }
 
+  // Relocate / bring back; `run` returns the function's result, `describe` its summary line.
+  const saveRelocation = async (run, describe) => {
+    setSaving(true)
+    setError('')
+    setResult('')
+    try {
+      const res = await run()
+      setResult(describe(res))
+      setRelocEditing(false)
+      onRelocationSaved?.(res.patch)
+    } catch (err) {
+      console.error('pcsRelocation failed:', err)
+      setError(['functions/failed-precondition', 'functions/permission-denied'].includes(err?.code) ? err.message : 'Could not save. Nothing was changed. Please try again.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const startRelocating = () => {
+    if (!canRelocate) return
     setEditing(false)
     // Pre-fill with their last recorded Sunday / cell attendance when known.
     const initialLast = entry.relocatedLastDate || suggestedFrom?.attendedOn || todayISO()
@@ -69,8 +83,10 @@ export default function PcsAwayControl({ entry, updatedBy, onSaved, canEdit = tr
   }
 
   const goActive = () => {
-    if (entry.relocated) save(buildUnrelocatePatch(entry))
-    else if (entry.away) save(buildReturnPatch(entry))
+    if (entry.relocated) {
+      if (!canRelocate || !window.confirm(`Bring ${entry.name} back to active PCS? Their cell, ministries and leadership will be restored.`)) return
+      saveRelocation(() => restoreRelocatedPCSEntry(entry.id), restoreSummary)
+    } else if (entry.away) save(buildReturnPatch(entry))
     else { setEditing(false); setRelocEditing(false) }
   }
 
@@ -91,7 +107,7 @@ export default function PcsAwayControl({ entry, updatedBy, onSaved, canEdit = tr
         <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden text-xs font-semibold">
           <button
             type="button"
-            disabled={!canEdit || saving}
+            disabled={!canEdit || saving || (entry.relocated && !canRelocate)}
             onClick={goActive}
             className={`px-3 py-1.5 transition-colors ${!entry.away && !entry.relocated && !editing && !relocEditing ? 'bg-emerald-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'} disabled:opacity-60`}
           >
@@ -99,7 +115,8 @@ export default function PcsAwayControl({ entry, updatedBy, onSaved, canEdit = tr
           </button>
           <button
             type="button"
-            disabled={!canEdit || saving}
+            disabled={!canEdit || saving || entry.relocated}
+            title={entry.relocated ? 'Bring them back to Active first' : undefined}
             onClick={startEditing}
             className={`px-3 py-1.5 border-l border-slate-200 transition-colors ${(entry.away && !relocEditing) || editing ? 'bg-sky-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'} disabled:opacity-60`}
           >
@@ -107,7 +124,8 @@ export default function PcsAwayControl({ entry, updatedBy, onSaved, canEdit = tr
           </button>
           <button
             type="button"
-            disabled={!canEdit || saving}
+            disabled={!canRelocate || saving}
+            title={!canRelocate ? 'Only the Caring Director or the Founder can do this' : undefined}
             onClick={startRelocating}
             className={`px-3 py-1.5 border-l border-slate-200 transition-colors ${(entry.relocated && !editing) || relocEditing ? 'bg-violet-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'} disabled:opacity-60`}
           >
@@ -121,7 +139,7 @@ export default function PcsAwayControl({ entry, updatedBy, onSaved, canEdit = tr
           <span className={`text-xs font-semibold px-2.5 py-1 rounded-full border ${RELOCATED_BADGE_CLS}`}>
             Moved out{entry.relocatedDestination ? ` to ${entry.relocatedDestination}` : ''} · last attended {formatDisplayDate(entry.relocatedLastDate)} · part of church till {formatDisplayDate(churchTillDate(entry))} · {entry.relocatedStanding || DEFAULT_STANDING}
           </span>
-          {canEdit && (
+          {canRelocate && (
             <button type="button" onClick={startRelocating} className="text-xs font-medium text-violet-700 hover:underline flex-shrink-0">
               Edit
             </button>
@@ -164,7 +182,7 @@ export default function PcsAwayControl({ entry, updatedBy, onSaved, canEdit = tr
             <span className="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-0.5">Standing Note</span>
             <input type="text" value={standing} onChange={(e) => setStanding(e.target.value)} className={inp} />
           </label>
-          <p className="text-[11px] text-slate-400">No absence warnings after the last attendance date. Switch back to Active if they move back.</p>
+          <p className="text-xs text-slate-600">They move to Former in PCS, and become former in their cell, leadership, ministries and app roles. Switch back to Active to restore everything.</p>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setRelocEditing(false)} disabled={saving} className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-600 hover:bg-slate-50">
               Cancel
@@ -173,7 +191,10 @@ export default function PcsAwayControl({ entry, updatedBy, onSaved, canEdit = tr
               type="button"
               disabled={saving || !tillDate}
               title={!tillDate ? 'Part of Church Till Date is required' : undefined}
-              onClick={() => save(buildRelocatedPatch(entry, { lastDate, destination, standing, tillDate }))}
+              onClick={() => saveRelocation(
+                () => relocatePCSEntry(entry.id, { lastDate, destination, standing, tillDate }),
+                ({ closed, toCheck }) => `Now a former member.${closed.length ? ` Closed: ${closed.join(', ')}.` : ''}${toCheck.length ? ` Please check: ${toCheck.join('; ')}.` : ''}`,
+              )}
               className="px-3 py-1.5 rounded-lg bg-violet-600 text-white text-xs font-bold hover:bg-violet-700 disabled:opacity-50"
             >
               {saving ? 'Saving…' : entry.relocated ? 'Update' : 'Mark Relocated'}
@@ -244,6 +265,7 @@ export default function PcsAwayControl({ entry, updatedBy, onSaved, canEdit = tr
         </div>
       )}
 
+      {result && <p className="text-xs text-slate-600 break-words">{result}</p>}
       {error && <p className="text-xs text-red-600">{error}</p>}
     </div>
   )

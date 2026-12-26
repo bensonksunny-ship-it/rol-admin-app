@@ -44,7 +44,8 @@ function statusBadges(p, isSeniorPastorName, seniorPastorTitle, seniorPastorFull
   if (isSeniorPastorName(p.name)) badges.push({ label: seniorPastorTitle, bg: 'bg-gradient-to-r from-amber-100 to-yellow-100', text: 'text-amber-800', border: 'border-amber-300', title: seniorPastorFullTitle })
   if (isMember)      badges.push({ label: 'Member',  bg: 'bg-amber-100',   text: 'text-amber-700',   border: 'border-amber-200'   })
   if (hasActiveCell) badges.push({ label: 'Cell',    bg: 'bg-emerald-100', text: 'text-emerald-700', border: 'border-emerald-200' })
-  if (p.pcs)         badges.push({ label: 'PCS',     bg: 'bg-indigo-100',  text: 'text-indigo-700',  border: 'border-indigo-200'  })
+  if (p.pcs?.relocated) badges.push({ label: 'Relocated', bg: 'bg-slate-100', text: 'text-slate-600', border: 'border-slate-200' })
+  else if (p.pcs)    badges.push({ label: 'PCS',     bg: 'bg-indigo-100',  text: 'text-indigo-700',  border: 'border-indigo-200'  })
   if (hasMinistry)   badges.push({ label: 'Ministry', bg: 'bg-violet-100', text: 'text-violet-700',  border: 'border-violet-200'  })
   if (badges.length === 0) badges.push({ label: 'Visitor', bg: 'bg-slate-100', text: 'text-slate-500', border: 'border-slate-200' })
   return badges

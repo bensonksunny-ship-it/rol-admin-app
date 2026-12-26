@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getMemberProfile } from '../../services/firestore'
 import {
-  membershipFieldValue, membershipFullName, MEMBERSHIP_DOCUMENTS, membershipDocumentProvided, hasValue,
+  membershipFieldValue, membershipFullName, MEMBERSHIP_DOCUMENTS, membershipDocumentProvided, membershipInHouseBaptism, hasValue,
 } from '../../constants/membershipForm'
 import { childDisplayName, childAgeText } from '../../utils/familyDetails'
 
@@ -111,7 +111,8 @@ export default function MembershipApplicationPreview({ application, entry, scrol
       <Section title="Attachments">
         <ul className="space-y-1.5 text-sm">
           {MEMBERSHIP_DOCUMENTS.map((d) => {
-            const ok = membershipDocumentProvided(application, d)
+            const inHouse = d.legacyKey === 'baptismCertificate' ? membershipInHouseBaptism(application) : ''
+            const ok = !!inHouse || membershipDocumentProvided(application, d)
             const scan = application.documents?.[d.legacyKey]
             return (
               <li key={d.key} className="flex items-center gap-2">
@@ -121,7 +122,7 @@ export default function MembershipApplicationPreview({ application, entry, scrol
                   ? <a href={scan} target="_blank" rel="noreferrer" className="text-xs font-semibold text-indigo-700 hover:underline">View scan</a>
                   : application.attachments?.[`${d.legacyKey}DeletedFromStorage`]
                   ? <span className="text-xs font-semibold text-slate-600">Downloaded &amp; Printed (Deleted from Storage)</span>
-                  : <span className="text-xs text-slate-400">{ok ? 'Handed in (physical)' : 'Not confirmed'}</span>}
+                  : <span className="text-xs text-slate-400">{inHouse ? `${inHouse} · not required` : ok ? 'Handed in (physical)' : 'Not confirmed'}</span>}
               </li>
             )
           })}

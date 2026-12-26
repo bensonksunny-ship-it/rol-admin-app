@@ -59,8 +59,9 @@ function formLevel(app) {
 export function applicationLevels(type, app, events = [], live = {}) {
   if (!app) return []
   if (type === 'baptism') {
-    // Six stages in one order (utils/baptismProgress.js): Baptism Application →
-    // Verification → Cell Leader Sign Off → Baptism Class → Confirmation (Exam) → Baptism.
+    // Nine stages in one order (utils/baptismProgress.js): Baptism Application →
+    // Verification → Cell Leader Sign Off → Baptism Class → Confirmation (Exam) → Baptism →
+    // Documentation → Generate Certificate Number → Issue Certificate.
     return resolveBaptismStages(app, events).map((s) => ({ key: s.key, label: s.label, state: s.state, note: s.note }))
   }
   if (type === 'membership') {

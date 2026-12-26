@@ -17,7 +17,7 @@ import { isFounder as isFounderUser } from '../../utils/access'
 import { isSeniorPastorName } from '../../utils/seniorPastor'
 import useRefreshPendingApplication from '../../hooks/useRefreshPendingApplication'
 import {
-  MARRIAGE_APPLICANT_FIELDS, MARRIAGE_PARTNER_FIELDS, MARRIAGE_WEDDING_FIELDS, MARRIAGE_CELL_FIELDS, MARRIAGE_DOCUMENTS,
+  MARRIAGE_APPLICANT_FIELDS, MARRIAGE_PARTNER_FIELDS, MARRIAGE_WEDDING_FIELDS, MARRIAGE_CELL_FIELDS, MARRIAGE_DOCUMENTS, marriageInHouseBaptism,
   MARRIAGE_PERSON_FIELDS, marriageFieldValue, marriageCoupleName, marriageSides, marriagePersonFields, marriagePersonKey,
   marriageFormApplicant, hasValue,
 } from '../../constants/marriageForm'
@@ -101,6 +101,9 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
     brideName: couple.brideName, groomName: couple.groomName,
     applicantDisplayName: couple.applicantDisplayName || '', partnerDisplayName: couple.partnerDisplayName || '',
     partnerInPcs: partnerPcsId ? 'yes' : '',
+    // Baptised at our church → the form shows the date and asks for no certificate.
+    baptisedInHouse: facts?.baptisedInHouse ? 'yes' : '',
+    partnerBaptisedInHouse: partnerPcsId && partnerLoaded.id === partnerPcsId && partnerLoaded.baptisedInHouse ? 'yes' : '',
     ...applicantStamp,
     ...(partnerDetails || {}),
     ...(eventDetails || {}),
@@ -150,7 +153,8 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
   // (older links had none and stay closed on the public page until this runs).
   const restamped = useRef(new Set())
   useEffect(() => {
-    if (!app || app.status !== 'pending' || !coupleNames || !stampReady || restamped.current.has(app.id + coupleKey)) return
+    // Without the PCS facts (SP Office) there is nothing newer to stamp: it would only blank details.
+    if (!facts || !app || app.status !== 'pending' || !coupleNames || !stampReady || restamped.current.has(app.id + coupleKey)) return
     const pre = app.prefill || {}
     const same = Object.entries(coupleNames).every(([k, v]) => (pre[k] || '') === (v || '')) && app.linkedEventId === couple.eventId
     if (same) return
@@ -432,8 +436,11 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
                     <ul className="space-y-1.5">
                       {MARRIAGE_DOCUMENTS.map((d) => (
                         <li key={d.key} className="flex items-center gap-2 text-sm">
-                          <span className={docs[d.key] ? 'text-emerald-600' : 'text-slate-400'}>{docs[d.key] ? '☑' : '☐'}</span>
-                          <span className="flex-1 min-w-0 text-slate-800">{marriageDocumentLabel(d, sides)}</span>
+                          <span className={docs[d.key] || marriageInHouseBaptism(app, d) ? 'text-emerald-600' : 'text-slate-400'}>{docs[d.key] || marriageInHouseBaptism(app, d) ? '☑' : '☐'}</span>
+                          <span className="flex-1 min-w-0 text-slate-800">
+                            {marriageDocumentLabel(d, sides)}
+                            {marriageInHouseBaptism(app, d) && <span className="block text-xs font-semibold text-emerald-700">{marriageInHouseBaptism(app, d)} · certificate not required</span>}
+                          </span>
                           {docs[d.key] && <>
                             <img src={docs[d.key]} alt="" className="w-10 h-10 object-cover rounded border border-slate-200" />
                             <a href={docs[d.key]} download={`${d.key}.jpg`} className="text-xs font-bold text-blue-700 hover:underline">Download</a>

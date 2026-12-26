@@ -426,11 +426,6 @@ service cloud.firestore {
       allow read: if isSignedIn();
       allow create: if isSignedIn() && (isFullAccess() || canAccessDept(request.resource.data.department));
       allow update, delete: if isSignedIn() && (isFullAccess() || canAccessDept(resource.data.department));
-      // Caring marking someone Relocated closes their team roles out as Former
-      // (completeMinistryRolesForRelocation) — only those fields, only to Former.
-      allow update: if isSignedIn() && canAccessDept('Caring') &&
-        request.resource.data.isFormer == true &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isFormer', 'formerDate', 'formerReason', 'formerSetBy']);
     }
 
     // Church member profiles (baptism, marriage, leadership history) — Caring holds highest authority
@@ -807,7 +802,8 @@ service cloud.firestore {
     }
     function pcsStaffUpdate(keys) {
       return isFullAccess()
-        || (!keys.hasAny(['deaconOffice']) && deptAccessNoFull('Caring')
+        // `relocated` is written only by the pcsRelocation function, with everything it closes.
+        || (!keys.hasAny(['deaconOffice', 'relocated']) && deptAccessNoFull('Caring')
             // Remove from PCS / duplicate merge (→ status inactive) is not the Caring
             // Assistant's; the status test short-circuits for every other edit.
             && (request.resource.data.get('status', '') != 'inactive'

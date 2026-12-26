@@ -85,7 +85,7 @@ export default function BaptismCertificateDetailsModal({ certs, onCancel, onSave
         const v = values[i]
         const confirmed = { fatherName: t(v.fatherName), motherName: t(v.motherName), dob: v.dob, certificateNo: t(v.certificateNo) }
         if (!c.pcsEntryId && !c.visitorId) throw new Error(`${nameOf(c)} has no PCS profile — add them to PCS first.`)
-        await saveBaptismCertificateDetails({ pcsEntryId: c.pcsEntryId, visitorId: c.visitorId, ...confirmed }, by)
+        await saveBaptismCertificateDetails({ pcsEntryId: c.pcsEntryId, visitorId: c.visitorId, applicationId: c.applicationId, ...confirmed }, by)
         updated.push({ ...c, ...confirmed })
       }
       setBusy(false)

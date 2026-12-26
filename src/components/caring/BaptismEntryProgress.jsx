@@ -7,7 +7,7 @@ const fmt = (v) => {
   return d && !isNaN(d.getTime()) ? d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : ''
 }
 
-/** PCS profile: the 6-stage Baptism progress for this person's latest application
+/** PCS profile: the 9-stage Baptism progress for this person's latest application
  *  (renders nothing until they have one). A withheld application (Withhold on the
  *  Baptism Applications ribbon) shows as a Withheld card with "Continue Application",
  *  which puts it back on the ribbon and re-opens its notifications. */

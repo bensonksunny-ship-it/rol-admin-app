@@ -5,6 +5,7 @@
 // QR page (/membership-apply) and the printed A4 sheet all read from this file.
 
 import { hasValue } from './baptismForm'
+import { inHouseBaptismText } from '../utils/baptismCertificate'
 import { sharedDocOnFile } from '../utils/sharedDocuments'
 
 export { hasValue }
@@ -93,6 +94,12 @@ export const membershipFullName = (app) => app?.applicant?.legalFullName
  */
 export const membershipWaterBaptism = (app) =>
   (app?.declarationResponse?.selfDeclarationSigned ? app.declarationResponse : null) || app?.applicant?.waterBaptism || null
+
+/** "Baptism taken at … on DD/MM/YYYY" when the applicant was baptised at our church
+ *  (no certificate needed), else ''. */
+export const membershipInHouseBaptism = (app) =>
+  (app?.prefill?.baptisedInHouse === 'yes' || app?.applicant?.waterBaptism?.inHouse === true
+    ? inHouseBaptismText(membershipFieldValue(app, 'baptismDate')) : '')
 
 /** Office decision on a submitted application. */
 export const MEMBERSHIP_DECISIONS = {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { subscribeMarriageApplicationsForEntry } from '../../services/firestore'
 import { pendingChangeRequests } from '../../utils/marriageCouple'
-import { resolveMarriageStages, currentMarriageStage, MARRIAGE_STAGE_COUNT } from '../../utils/marriagePipeline'
+import { resolveMarriageStages, currentMarriageStage, marriageMarkedCompleted, MARRIAGE_STAGE_COUNT } from '../../utils/marriagePipeline'
 import { resolveBaptismStages } from '../../utils/baptismProgress'
 import { BAPTISM_IN_PROCESS_LABEL, currentStage, MEMBERSHIP_STAGES } from '../../utils/membershipPipeline'
 import { formatShortDate } from '../../utils/date'
@@ -81,12 +81,14 @@ export function MarriageInProcessCard({ pcsEntryId, events = [], proposedDate = 
   if (!latest) {
     return (
       <InProcessCard title="Marriage in Process" status={{ label: 'No application yet', tone: 'pending' }}
-        detail={detail || 'On a Marriage event; the application has not been opened yet.'}
+        detail={[detail, !onInitiate && 'The application opens once both partners are on the Marriage event (Caring → Events).'].filter(Boolean).join(' · ')
+          || 'On a Marriage event; the application has not been opened yet.'}
         onView={onInitiate} viewLabel="Initiate Marriage Application" disabled={disabled} disabledTitle={disabledTitle} />
     )
   }
   const expired = latest.status === 'pending' && latest.expiresAt && latest.expiresAt < new Date()
-  const status = latest.withheld ? { label: 'Withheld', tone: 'warn' }
+  const status = marriageMarkedCompleted(latest) ? { label: 'Application completed', tone: 'ok' }
+    : latest.withheld ? { label: 'Withheld', tone: 'warn' }
     : expired ? { label: 'Link expired', tone: 'warn' }
     : latest.status === 'pending' ? { label: 'Link sent', tone: 'pending' }
     : latest.status === 'info_requested' ? { label: 'Info requested', tone: 'pending' }
@@ -101,7 +103,7 @@ export function MarriageInProcessCard({ pcsEntryId, events = [], proposedDate = 
   )
 }
 
-/** Baptism is in process: the active baptism application (6 stages) and/or its scheduled baptism. */
+/** Baptism is in process: the active baptism application (9 stages) and/or its scheduled baptism. */
 export function BaptismInProcessCard({ app, events = [], scheduledEvent = null, scheduledDate = '', person, onView, disabled = false, disabledTitle = '' }) {
   const stages = app ? resolveBaptismStages(app, events) : []
   const cur = stages.find((s) => s.state !== 'done') || null

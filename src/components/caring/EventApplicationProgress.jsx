@@ -4,8 +4,10 @@ import { certificateMissing, certificateNumber } from '../../utils/baptismCertif
 import { participantTitle } from '../../constants/caringEvents'
 import { findApplication } from '../../utils/eventApplicationMatch'
 import { applicationLevels, currentLevel, applicationFinished } from '../../utils/applicationProgress'
+import { BAPTISM_CERTIFICATE_STAGES } from '../../utils/baptismProgress'
 import { stageText } from '../../utils/applicationRow'
 import { StageProgress, StageList } from '../workspace/applicationRowParts'
+import BaptismStageActions from '../workspace/BaptismStageActions'
 import MarriagePipelineTracker from './MarriagePipelineTracker'
 import MarriageChangeReview from './MarriageChangeReview'
 import BaptismRecordActions from './BaptismRecordActions'
@@ -81,6 +83,9 @@ function baptismStageDate(key, app, ev) {
     case 'cellLeader': return ddmmyyyy(app?.cellLeaderSignoff?.at)
     case 'class': return ddmmyyyy(app?.classAttended?.at)
     case 'exam': return ddmmyyyy(app?.exam?.manualPass?.at || last?.releasedAt || last?.at)
+    case 'certDocs': return ddmmyyyy(app?.archiveFile?.at)
+    case 'certNumber': return ddmmyyyy(app?.certificateNoAt)
+    case 'certIssue': return ddmmyyyy(app?.certificateIssued?.at)
     case 'completed': return ddmmyyyy(ev?.date ? `${ev.date}T00:00:00` : '')
     default: return ''
   }
@@ -91,7 +96,7 @@ function baptismStageDate(key, app, ev) {
  * PCS, Application Form, Exam Paper, Certificate of Baptism. Closes on backdrop, Escape
  * or ×. The viewers / editors / certificate windows it opens sit on top of it.
  */
-function CandidateModal({ r, ev, serial, rights, certItems, loadCert, onOpenProfile, onClose }) {
+function CandidateModal({ r, ev, events, serial, rights, certItems, loadCert, onOpenProfile, onClose }) {
   const rootRef = useRef(null)
   useEffect(() => {
     // Escape closes only this popup when it is the top layer (a viewer opened from it closes first).
@@ -133,6 +138,10 @@ function CandidateModal({ r, ev, serial, rights, certItems, loadCert, onOpenProf
                           {l.label}{isCur && l.state !== 'blocked' ? ' — Pending' : ''}
                         </p>
                         {l.note && <p className="text-xs text-slate-500 break-words">{l.note}</p>}
+                        {/* Stages 7–9 are worked on right here too, as on My Workspace. */}
+                        {isCur && rights.canCaring && BAPTISM_CERTIFICATE_STAGES.includes(l.key) && (
+                          <div className="mt-2"><BaptismStageActions app={r.app} cur={l} events={events} rights={{ canAct: true, canDecide: !!rights.canDecide, by: rights.by || '' }} /></div>
+                        )}
                       </div>
                       {date && <span className="shrink-0 text-xs font-semibold text-slate-500 tabular-nums">{date}</span>}
                     </li>
@@ -142,7 +151,7 @@ function CandidateModal({ r, ev, serial, rights, certItems, loadCert, onOpenProf
             ) : <p className="mt-1 text-sm text-slate-600">{r.status.detail || 'No application yet.'}</p>}
           </section>
           <BaptismRecordActions variant="panel" app={r.app} name={r.name} canEdit={!!rights.canCaring} />
-          {loadCert && <CertificateStatus load={() => loadCert(r.p)} actions={certItems} />}
+          {loadCert && <CertificateStatus key={r.app?.certificateNo || 'none'} load={() => loadCert(r.p)} actions={certItems} />}
         </div>
       </div>
     </div>,
@@ -234,7 +243,7 @@ export default function EventApplicationProgress({ ev, apps = [], events = [], b
           })}
         </ul>
         {sel && (
-          <CandidateModal r={sel} ev={ev} serial={serialOf ? serialOf(sel.p) : ''} rights={rights}
+          <CandidateModal r={sel} ev={ev} events={events} serial={serialOf ? serialOf(sel.p) : ''} rights={rights}
             certItems={(menuItems && menuItems(sel.p)) || []} loadCert={loadCert}
             onOpenProfile={sel.app && onOpenProfile ? () => onOpenProfile(sel.app, sel.name) : null}
             onClose={() => setOpenKey(null)} />

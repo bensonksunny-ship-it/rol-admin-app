@@ -91,6 +91,8 @@ export function eventForApplication(app, events) {
 
 /** Display status: Pending Review · Info Requested · Not Approved · Approved · Event Scheduled · Completed. */
 export function applicationStatus(app, events) {
+  // Old marriage application closed by the Founder / Senior Pastor (markMarriageCompleted).
+  if (app.pipeline?.completed?.at) return { label: 'Completed', cls: 'bg-slate-100 text-slate-700 border-slate-200' }
   const ev = eventForApplication(app, events)
   if (ev) return ev.status === 'completed'
     ? { label: 'Completed', cls: 'bg-slate-100 text-slate-700 border-slate-200' }

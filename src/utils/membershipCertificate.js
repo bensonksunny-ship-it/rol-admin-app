@@ -249,16 +249,16 @@ export async function downloadMembershipCertificate(c, bytes = null) {
 
 /**
  * Certificate data from the PCS profile + their membership application.
- * Member Since = year the application was approved; emergency contact from the
+ * Member Since = year of memberSince (see memberSinceOf), else the year the application was approved; emergency contact from the
  * application. Missing values print as "—".
  */
-export function membershipCertificateData({ name, membershipNumber, serviceAttended }, app) {
+export function membershipCertificateData({ name, membershipNumber, serviceAttended, memberSince }, app) {
   const v = (k) => String(app?.applicant?.[k] || app?.prefill?.[k] || '').trim()
   const decided = app?.status === 'approved' && app.decidedAt ? new Date(app.decidedAt) : null
   return {
     name: String(name || '').trim(),
     membershipNumber: String(membershipNumber || '').trim(),
-    memberSince: decided && !isNaN(decided.getTime()) ? decided.getFullYear() : '',
+    memberSince: memberSince ? String(memberSince).slice(0, 4) : decided && !isNaN(decided.getTime()) ? decided.getFullYear() : '',
     congregation: String(serviceAttended || '').trim(),
     emergencyContact: v('emergencyPhone'),
   }

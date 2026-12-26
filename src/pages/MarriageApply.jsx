@@ -6,7 +6,7 @@ import {
   MARRIAGE_CHURCH_NAME, MARRIAGE_FORM_TITLE, MARRIAGE_INTRO_POINTS, MARRIAGE_DECLARATION_TEXT,
   MARRIAGE_APPLICANT_EXTRA_FIELDS, MARRIAGE_WEDDING_FIELDS, MARRIAGE_CELL_FIELDS, MARRIAGE_DOCUMENTS,
   MARRIAGE_DOCUMENTS_NOTE, MARRIAGE_FORM_APPLICANT_RELATIONS, MARRIAGE_PERM_ADDRESS_LABEL,
-  marriagePersonFields, marriagePersonKey, marriageAgeFrom, hasValue,
+  marriagePersonFields, marriagePersonKey, marriageAgeFrom, marriageInHouseBaptism, hasValue,
 } from '../constants/marriageForm'
 import { imageFileToDataUrl } from '../utils/imageDataUrl'
 import SignaturePad from '../components/SignaturePad'
@@ -75,7 +75,7 @@ export default function MarriageApply() {
         const ownCertKey = a.prefill?.applicantRole === 'bride' ? 'baptismBride' : a.prefill?.applicantRole === 'groom' ? 'baptismGroom' : ''
         setDocs({
           ...(shared.idProof?.url ? { identityCard: shared.idProof.url } : {}),
-          ...(ownCertKey && shared.baptismCertificate?.url ? { [ownCertKey]: shared.baptismCertificate.url } : {}),
+          ...(ownCertKey && a.prefill?.baptisedInHouse !== 'yes' && shared.baptismCertificate?.url ? { [ownCertKey]: shared.baptismCertificate.url } : {}),
         })
         setFamily(initialFamilyState(a.prefill))
         setAnswers({ formApplicantRelation: 'Self', preferredEngagementDate: a.prefill?.preferredEngagementDate || '' })
@@ -398,7 +398,16 @@ export default function MarriageApply() {
           {sectionTitle('Documents', 'text-amber-700 border-amber-700')}
           <p className="text-xs text-slate-500 mt-3">Attach a photo or scan of each (optional — you can also bring copies to the office). <b>{MARRIAGE_DOCUMENTS_NOTE}</b></p>
           <ol className="mt-3 space-y-2">
-            {MARRIAGE_DOCUMENTS.map((d, i) => (
+            {MARRIAGE_DOCUMENTS.map((d, i) => (marriageInHouseBaptism(app, d) ? (
+              // Baptised at our church: the church has the record, nothing to attach.
+              <li key={d.key} className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2">
+                <span className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 bg-emerald-100 text-emerald-700">✓</span>
+                <span className="flex-1 min-w-0 text-sm text-slate-800">
+                  {roleLabel(d.role)}: <b>{marriageInHouseBaptism(app, d)}</b>
+                  <span className="block text-xs text-emerald-800">No baptism certificate needed.</span>
+                </span>
+              </li>
+            ) : (
               <li key={d.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-slate-200 px-3 py-2">
                 <span className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${docs[d.key] ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>{docs[d.key] ? '✓' : i + 1}</span>
                 <span className="flex-1 min-w-0 text-sm text-slate-800">{docLabel(d)}</span>
@@ -418,7 +427,7 @@ export default function MarriageApply() {
                   <SharedDocNote doc={sharedFor(d)} current={docs[d.key]} what={d.key === 'identityCard' ? 'ID card' : 'baptism certificate'} replaceHint={false} className="basis-full" />
                 )}
               </li>
-            ))}
+            )))}
           </ol>
         </section>
 

@@ -10,10 +10,11 @@ const DOT = {
 const LABEL = { done: 'text-emerald-700', current: 'text-amber-800', blocked: 'text-red-700', waiting: 'text-slate-400' }
 
 /**
- * The six Baptism stages: Baptism Application → Verification → Cell Leader Sign Off →
- * Baptism Class → Confirmation (Exam) → Baptism (utils/baptismProgress.js). Baptism
+ * The nine Baptism stages: Baptism Application → Verification → Cell Leader Sign Off →
+ * Baptism Class → Confirmation (Exam) → Baptism → Documentation → Generate Certificate
+ * Number → Issue Certificate (utils/baptismProgress.js). Baptism
  * events are read live (or passed in as `events`) for the Baptism stage.
- * compact: one line of six pills (Applications queue rows). Otherwise a stepper
+ * compact: one line of pills (Applications queue rows). Otherwise a stepper
  * with each stage's note (staff modal, PCS profile).
  */
 export default function BaptismStageTracker({ app, events: given = null, compact = false }) {
@@ -42,7 +43,7 @@ export default function BaptismStageTracker({ app, events: given = null, compact
       <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden mb-3">
         <div className="h-full rounded-full bg-emerald-500 transition-[width] duration-500" style={{ width: `${(done / stages.length) * 100}%` }} />
       </div>
-      <ol className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+      <ol className="grid grid-cols-3 sm:grid-cols-5 gap-2">
         {stages.map((s) => (
           <li key={s.key} className="min-w-0 flex flex-col items-center text-center">
             <span className={`w-7 h-7 rounded-full border-2 flex items-center justify-center text-xs font-black ${DOT[s.state]}`}>

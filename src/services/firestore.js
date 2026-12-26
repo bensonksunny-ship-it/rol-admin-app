@@ -3991,6 +3991,8 @@ function mapPCSDoc(d) {
     leadershipPosition: data.leadershipPosition || '',
     addedAt: toDate(data.addedAt),
     addedBy: data.addedBy || '',
+    // Church membership start, 'YYYY' or 'YYYY-MM-DD', entered in PCS → Church Members (see memberSinceOf).
+    memberSince: data.memberSince || '',
     status: data.status || 'active',
     removedAt: toDate(data.removedAt),
     removedBy: data.removedBy || '',
@@ -4022,6 +4024,8 @@ function mapPCSDoc(d) {
     relocatedDestination: data.relocatedDestination || '',
     relocatedStanding: data.relocatedStanding || '',
     relocatedOn: data.relocatedOn || '',
+    relocationApplied: !!data.relocationApplied,
+    relocationClosed: Array.isArray(data.relocationClosed) ? data.relocationClosed : [],
     // Official end of church membership for a Relocated person — see utils/relocation.js
     churchJourney: {
       partOfChurchTillDate: data.churchJourney?.partOfChurchTillDate || '',
@@ -4079,44 +4083,19 @@ export async function returnPCSEntryFromAway(entry, { via, dateStr, by }) {
   })
 }
 
-/** Write a PCS entry's Away/Active availability (patch from buildAwayPatch / buildReturnPatch). */
-/**
- * Relocation write-through: every department-team (River Kids, Media, …) and
- * Worship-team row for this person that isn't already Former is closed out as
- * Former ("Completed") with formerDate = their last attendance date — or an earlier
- * formerDate already on the row, so a role that ended long ago keeps its real end.
- * formerReason: 'relocated' drives the PCS history line. Field set matches the
- * Caring carve-out on department_team_members in firestore.rules.
- * Returns { completed, failed }.
- */
-export async function completeMinistryRolesForRelocation({ visitorId, phone, lastDate, by }) {
-  if (!db || (!visitorId && !phone) || !lastDate) return { completed: 0, failed: 0 }
-  const normalPhone = String(phone || '').replace(/\s+/g, '')
-  const end = String(lastDate).slice(0, 10)
-  const snaps = await Promise.all(['department_team_members', 'worship_team_members'].flatMap((col) => [
-    visitorId ? getDocs(query(collection(db, col), where('visitorId', '==', visitorId))).catch(() => null) : null,
-    normalPhone ? getDocs(query(collection(db, col), where('phone', '==', normalPhone))).catch(() => null) : null,
-  ]))
-  const seen = new Set()
-  const targets = []
-  snaps.forEach((snap) => snap?.docs.forEach((d) => {
-    if (seen.has(d.ref.path)) return
-    seen.add(d.ref.path)
-    const data = d.data()
-    if (data.isFormer === true || data.status === 'former') return
-    const existing = String(data.formerDate || '').slice(0, 10)
-    targets.push({ ref: d.ref, formerDate: existing && existing < end ? existing : end })
-  }))
-  const results = await Promise.allSettled(targets.map((t) => updateDoc(t.ref, {
-    isFormer: true,
-    formerDate: t.formerDate,
-    formerReason: 'relocated',
-    formerSetBy: by || 'unknown',
-  })))
-  const failed = results.filter((r) => r.status === 'rejected')
-  failed.forEach((r) => console.error('completeMinistryRolesForRelocation:', r.reason))
-  return { completed: results.length - failed.length, failed: failed.length }
+// Relocated / Moved Out: done by the pcsRelocation Cloud Function (functions/relocation.js),
+// which closes — and on return restores — the person's cell, leadership, team, board and
+// app-role records together. firestore.rules refuse a direct write of `relocated`.
+const callPcsRelocation = async (data) => {
+  if (!functions) throw new Error('Not connected. Please try again.')
+  return (await httpsCallable(functions, 'pcsRelocation', { timeout: 300000 })(data)).data
 }
+/** Mark Relocated, or edit its details: { lastDate, tillDate, destination, standing }. → { patch, closed, toCheck } */
+export const relocatePCSEntry = (entryId, details) => callPcsRelocation({ action: 'relocate', entryId, ...details })
+/** Back to active PCS with every saved record. → { patch, restored, skipped } */
+export const restoreRelocatedPCSEntry = (entryId) => callPcsRelocation({ action: 'restore', entryId })
+/** Close the open records of people marked Relocated before this existed. → { done, failed } */
+export const applyPendingRelocations = () => callPcsRelocation({ action: 'applyPending' })
 
 // ─── Membership Onboarding Pipeline (utils/membershipPipeline.js) ─────────────
 const nowIso = () => new Date().toISOString()
@@ -4262,6 +4241,7 @@ export async function cancelMembershipPipeline(entry, { by = '' } = {}) {
   }
 }
 
+/** Write a PCS entry's Away/Active availability (patch from buildAwayPatch / buildReturnPatch). */
 export async function setPCSAwayStatus(id, patch, updatedBy = '') {
   if (!db || !id) return
   await updateDoc(doc(db, CARING_PCS_COLLECTION, id), {
@@ -4380,6 +4360,8 @@ export async function addPCSEntry(data) {
   //    transaction, so two simultaneous adds resolve to the same document.
   const existing = await findActivePCSEntryFor(data)
   if (existing) {
+    // Relocated (former): adding them again brings back their old records too.
+    if (existing.relocated) await restoreRelocatedPCSEntry(existing.id)
     const fill = {}
     ;['phone', 'email', 'dob', 'nativity', 'currentPlace', 'serviceAttended', 'howKnown', 'attendedDate'].forEach(k => {
       if (!existing[k] && data[k]) fill[k] = String(data[k])
@@ -4437,6 +4419,7 @@ export async function updatePCSEntry(id, data) {
   if (data.attendedDate !== undefined) payload.attendedDate = String(data.attendedDate).slice(0, 10)
   if (data.year !== undefined) payload.year = data.year ? Number(data.year) : null
   if (data.membershipNumber !== undefined) payload.membershipNumber = String(data.membershipNumber)
+  if (data.memberSince !== undefined) payload.memberSince = String(data.memberSince || '').slice(0, 10)
   if (data.leadershipPosition !== undefined) payload.leadershipPosition = String(data.leadershipPosition)
   if (data.engagementType !== undefined) payload.engagementType = normalizeEngagementType(data.engagementType)
   if (data.displayName !== undefined) payload.displayName = String(data.displayName).trim()
@@ -7395,6 +7378,10 @@ export async function getMemberProfile(visitorId) {
     baptismSerialNo:  d.baptismSerialNo  || '',
     // Entered by Caring at Print / Download when no batch serial exists.
     baptismCertificateNo: d.baptismCertificateNo || '',
+    // Office file holding the printed form, exam and ID card — archiveBaptismFile.
+    baptismFileNo: d.baptismFileNo || '',
+    // When Caring marked the certificate issued (ISO) — markBaptismCertificateIssued.
+    baptismCertificateIssuedAt: d.baptismCertificateIssuedAt || '',
     baptismOfficiant: d.baptismOfficiant || '',
     // Set when that Caring Events baptism was marked Completed (an in-house baptism).
     baptismEventId:   d.baptismEventId   || '',
@@ -7455,7 +7442,7 @@ export async function upsertMemberProfile(visitorId, data, updatedBy = '') {
     'isDirector','directorOf','directorSince','leaderSince','leaderUntil','ministryNotes',
     'ministryHistory','membershipStatus','membershipDocs','permanentAddress','photoUrl',
     'hasKids','children','parents','isFirstChurch','previousChurchName','previousChurchPlace',
-    'baptismCertificateNo',
+    'baptismCertificateNo','baptismCertificateIssuedAt','baptismFileNo',
   ]
   for (const k of allowed) {
     if (data[k] !== undefined) payload[k] = data[k]
@@ -9657,6 +9644,24 @@ export function subscribeMembershipApplicationByToken(token, onChange, onError) 
     (err) => { console.error('subscribeMembershipApplicationByToken:', err); onError?.(err) })
 }
 
+/** PCS → Church Members: approved applications by PCS entry id (latest decision wins). */
+export async function getApprovedMembershipApplications() {
+  if (!db) return new Map()
+  const snap = await getDocs(query(collection(db, MEMBERSHIP_APPLICATIONS), where('status', '==', 'approved')))
+  const map = new Map()
+  snap.docs.map(mapMembershipApplication)
+    .sort((a, b) => (a.decidedAt?.getTime() || 0) - (b.decidedAt?.getTime() || 0))
+    .forEach((a) => { if (a.pcsEntryId) map.set(a.pcsEntryId, a) })
+  return map
+}
+
+/** Visitor ids whose profile says "Member" (the status is not stored on the PCS entry). */
+export async function getMemberStatusVisitorIds() {
+  if (!db) return new Set()
+  const snap = await getDocs(query(collection(db, MEMBER_PROFILES_COLLECTION), where('membershipStatus', '==', 'member')))
+  return new Set(snap.docs.map((d) => d.id))
+}
+
 /** Caring: live list of applications for one PCS entry, newest first. */
 export function subscribeMembershipApplicationsForEntry(pcsEntryId, onChange, onError) {
   if (!db || !pcsEntryId) { onChange([]); return () => {} }
@@ -10454,6 +10459,29 @@ export async function setMarriageStage(token, key, rec, by = '', extraUpdates = 
   return rec ? value : null
 }
 
+/**
+ * Founder / Senior Pastor: close an old marriage application as Completed without
+ * recording its remaining stages. It also becomes 'approved', so it leaves the
+ * review lists; the earlier status is kept for undoMarriageCompleted. The Marriage
+ * event and PCS are not touched.
+ */
+export async function markMarriageCompleted(app, { by = '', note = '' } = {}) {
+  if (!db || !app?.id) throw new Error('Missing application')
+  await updateDoc(doc(db, MARRIAGE_APPLICATIONS, app.id), {
+    'pipeline.completed': { at: nowIso(), by: by || '', note: String(note || '').trim(), prevStatus: app.status || 'submitted' },
+    ...(app.status === 'approved' ? {} : { status: 'approved', decidedBy: by || '', decidedAt: Timestamp.now() }),
+  })
+}
+
+export async function undoMarriageCompleted(app) {
+  if (!db || !app?.id) throw new Error('Missing application')
+  const prev = app.pipeline?.completed?.prevStatus || 'approved'
+  await updateDoc(doc(db, MARRIAGE_APPLICATIONS, app.id), {
+    'pipeline.completed': deleteField(),
+    ...(prev === 'approved' ? {} : { status: prev, decidedBy: deleteField(), decidedAt: deleteField() }),
+  })
+}
+
 /** Mirror the couple's PCS baptism / membership onto the application. */
 export async function setMarriagePipelineFacts(token, facts) {
   if (!db || !token) return
@@ -10938,7 +10966,8 @@ export async function withApplicationCertificateFields(certs, apps = []) {
   }))
 }
 
-export async function saveBaptismCertificateDetails({ pcsEntryId = '', visitorId = '', fatherName, motherName, dob, certificateNo }, updatedBy = '') {
+/** `applicationId` = the application on the Baptism event, when the caller knows it. */
+export async function saveBaptismCertificateDetails({ pcsEntryId = '', visitorId = '', applicationId = '', fatherName, motherName, dob, certificateNo }, updatedBy = '') {
   if (!db) throw new Error('Database not available')
   const clean = (v) => String(v ?? '').trim()
   const values = {}
@@ -10952,21 +10981,68 @@ export async function saveBaptismCertificateDetails({ pcsEntryId = '', visitorId
   if (!vid) throw new Error('This person has no PCS profile to save to.')
   await upsertMemberProfile(vid, values, updatedBy)
   if (pcsEntryId && values.dob) await updatePCSEntry(pcsEntryId, { dob: values.dob }).catch((e) => console.warn('PCS dob', e))
-  // The Baptism application record (latest one that was not cancelled).
-  if (pcsEntryId) {
+  // The Baptism application record: the one on the event, else the latest not cancelled.
+  if (pcsEntryId || applicationId) {
     try {
-      const app = await latestBaptismApplicationDoc(pcsEntryId)
+      const linked = applicationId ? await getDoc(doc(db, BAPTISM_APPLICATIONS, applicationId)) : null
+      const app = linked?.exists() ? linked : await latestBaptismApplicationDoc(pcsEntryId)
       if (app) {
         const upd = {}
         if (values.fatherName) upd['applicant.fatherName'] = values.fatherName
         if (values.motherName) upd['applicant.motherName'] = values.motherName
         if (values.dob) upd['applicant.dob'] = values.dob
-        if (values.baptismCertificateNo) upd.certificateNo = values.baptismCertificateNo
+        if (values.baptismCertificateNo) {
+          upd.certificateNo = values.baptismCertificateNo
+          // The same number saved again keeps its first date.
+          if (app.data().certificateNo !== values.baptismCertificateNo || !app.data().certificateNoAt) upd.certificateNoAt = nowIso()
+        }
         if (Object.keys(upd).length) await updateDoc(app.ref, upd)
       }
-    } catch (e) { console.warn('Baptism application certificate details', e) }
+    } catch (e) {
+      // The stage is read from the application: a failed write must not look saved.
+      if (applicationId) throw e
+      console.warn('Baptism application certificate details', e)
+    }
   }
   return values
+}
+
+/** Stage 7: tick / untick one printout (BAPTISM_PRINTOUTS key) as printed. */
+export async function setBaptismPrintout(app, key, printed, { by = '' } = {}) {
+  if (!db || !app?.id) throw new Error('Missing application')
+  await updateDoc(doc(db, BAPTISM_APPLICATIONS, app.id), {
+    [`certificatePrints.${key}`]: printed ? { at: nowIso(), by: by || 'Caring' } : deleteField(),
+  })
+}
+
+/** The file number used last for a baptism file ('' when none has been filed yet). */
+export async function getLastBaptismFileNo() {
+  if (!db) return ''
+  const snap = await getDocs(query(collection(db, BAPTISM_APPLICATIONS), orderBy('archiveFile.at', 'desc'), limit(1)))
+  return snap.docs[0]?.data().archiveFile?.no || ''
+}
+
+/** Stage 7, last step: the printouts are filed under this number. Refuses a number
+ *  another person's baptism file has. Also kept on the member profile (PCS → Baptised). */
+export async function archiveBaptismFile(app, fileNo, { by = '' } = {}) {
+  const no = String(fileNo || '').trim()
+  if (!db || !app?.id) throw new Error('Missing application')
+  if (!no) throw new Error('Enter the file number.')
+  const same = await getDocs(query(collection(db, BAPTISM_APPLICATIONS), where('archiveFile.no', '==', no)))
+  if (same.docs.some((d) => d.id !== app.id)) throw new Error(`File No. ${no} is already used for another baptism file.`)
+  const visitorId = app.visitorId || (app.pcsEntryId ? (await getPCSEntryById(app.pcsEntryId))?.visitorId : '') || ''
+  if (visitorId) await upsertMemberProfile(visitorId, { baptismFileNo: no }, by)
+  await updateDoc(doc(db, BAPTISM_APPLICATIONS, app.id), { archiveFile: { no, at: nowIso(), by: by || 'Caring' } })
+}
+
+/** Stage 9: Caring marks the Certificate of Baptism handed over. Ends the application's
+ *  work; the date is also kept on the member profile (PCS → Baptised). */
+export async function markBaptismCertificateIssued(app, { by = '' } = {}) {
+  if (!db || !app?.id) throw new Error('Missing application')
+  const at = nowIso()
+  const visitorId = app.visitorId || (app.pcsEntryId ? (await getPCSEntryById(app.pcsEntryId))?.visitorId : '') || ''
+  if (visitorId) await upsertMemberProfile(visitorId, { baptismCertificateIssuedAt: at }, by)
+  await updateDoc(doc(db, BAPTISM_APPLICATIONS, app.id), { certificateIssued: { at, by: by || 'Caring' } })
 }
 
 export async function updateApplication(type, token, data) {
@@ -11106,7 +11182,7 @@ export function subscribeApplicationsForEntry(type, pcsEntryId, onChange, onErro
 // Attendance is recorded by name / visitor id on the attendance sheets, so it is
 // not moved; the master's own records carry on as before.
 const PCS_MERGE_FILL_FIELDS = ['phone', 'email', 'dob', 'nativity', 'currentPlace', 'serviceAttended', 'howKnown',
-  'attendedDate', 'membershipNumber', 'leadershipPosition', 'displayName', 'personId', 'year']
+  'attendedDate', 'membershipNumber', 'memberSince', 'leadershipPosition', 'displayName', 'personId', 'year']
 const MEMBER_PROFILE_FILL_FIELDS = ['phone', 'email', 'dob', 'nativity', 'currentPlace', 'gender', 'baptised', 'baptismDate',
   'baptismPlace', 'baptismChurch', 'maritalStatus', 'marriageDate', 'spouseName', 'spouseVisitorId', 'previousChurchName',
   'previousChurchPlace', 'membershipStatus', 'permanentAddress', 'photoUrl', 'hasKids']
