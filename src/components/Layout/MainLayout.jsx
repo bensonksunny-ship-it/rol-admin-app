@@ -6,6 +6,7 @@ import DesktopDepartmentNav from './DesktopDepartmentNav'
 import DepartmentDock from '../workspace/DepartmentDock'
 import PageAccessBar from '../access/PageAccessBar'
 import SharedDocumentsSync from '../caring/SharedDocumentsSync'
+import BaptismRollSync from '../caring/BaptismRollSync'
 import ChristmasTheme from '../ChristmasTheme'
 import PublishedEventsBanner from '../events/PublishedEventsBanner'
 import { hasAccess } from '../../utils/access'
@@ -47,6 +48,7 @@ export default function MainLayout() {
   return (
     <div className="min-h-screen">
       {syncSharedDocs && <SharedDocumentsSync />}
+      {syncSharedDocs && <BaptismRollSync />}
       {/* Snow + Santa + festive accents while a published Christmas event has the theme on. */}
       <ChristmasTheme />
       <Sidebar

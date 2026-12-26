@@ -10,6 +10,7 @@ import {
 } from '../../services/firestore'
 import useRefreshPendingApplication from '../../hooks/useRefreshPendingApplication'
 import { baptismFieldValue, visibleBaptismFields, hasValue } from '../../constants/baptismForm'
+import { baptismRollText } from '../../utils/baptismRoll'
 import { openBaptismFormPrint, applicantFullName } from '../../utils/baptismFormPrint'
 import BaptismStagesPanel from './BaptismStagesPanel'
 import LinkedEventCard from './LinkedEventCard'
@@ -159,9 +160,9 @@ export default function BaptismApplicationModal({ entry, prefill, userEmail, onC
           ) : (
             <>
               <div className="flex flex-wrap items-center gap-2">
-                {app.formId
-                  ? <span className="text-sm font-black text-[#1e3a5f] border-2 border-[#1e3a5f] rounded-lg px-2.5 py-0.5">{app.formId}</span>
-                  : <span className="text-xs font-bold text-slate-500 border border-dashed border-slate-300 rounded-lg px-2.5 py-0.5">Form ID not assigned</span>}
+                {baptismRollText(app) || app.formId
+                  ? <span className="text-sm font-black text-[#1e3a5f] border-2 border-[#1e3a5f] rounded-lg px-2.5 py-0.5">{baptismRollText(app) || app.formId}</span>
+                  : <span className="text-xs font-bold text-slate-500 border border-dashed border-slate-300 rounded-lg px-2.5 py-0.5">Batch and Roll No. show once added to a baptism batch</span>}
                 <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${expired ? 'bg-red-100 text-red-700 border-red-200' : STATUS_CLS[app.status] || STATUS_CLS.pending}`}>
                   {expired ? 'Link expired' : app.status === 'submitted' ? `Submitted ${fmt(app.submittedAt)}` : 'Waiting for applicant'}
                 </span>
@@ -222,8 +223,9 @@ export default function BaptismApplicationModal({ entry, prefill, userEmail, onC
               {app.status !== 'pending' && <BaptismStagesPanel app={app} entry={entry} by={userEmail} />}
 
               {/* Formal Batch No. + Serial No. → Form ID "B-<batch> / <serial>" — office
-                  processing, so only once the applicant has submitted. */}
-              {app.status === 'submitted' && <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-2">
+                  processing, so only once the applicant has submitted, and only until the
+                  person is on a batch (its batch code and roll number then show by themselves). */}
+              {app.status === 'submitted' && !baptismRollText(app) && <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-2">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Assign Batch &amp; Serial No.</p>
                 {hasValue(app.applicant?.baptismPlace) && (
                   <p className="text-xs text-slate-500">

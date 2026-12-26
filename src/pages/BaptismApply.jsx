@@ -8,6 +8,7 @@ import {
   BAPTISM_CHURCH_NAME, BAPTISM_FORM_TITLE, BAPTISM_DECLARATION_POINTS, BAPTISM_DECLARATION_TEXT,
   BAPTISM_PASTOR_SIGNOFF, BAPTISM_FIELDS, hasValue, GENDER_REQUIRED_MESSAGE,
 } from '../constants/baptismForm'
+import { baptismRollText } from '../utils/baptismRoll'
 import { openBaptismFormPrint, examApplicantName } from '../utils/baptismFormPrint'
 import SignaturePad from '../components/SignaturePad'
 import SharedDocNote from '../components/caring/SharedDocNote'
@@ -233,8 +234,8 @@ export default function BaptismApply() {
           <span>Place: <b className="text-white">{app.place || answers.baptismPlace || app.applicant?.baptismPlace}</b></span>
         )}
         <span>Date: <b className="text-white">{fmtDate(app.submittedAt || new Date())}</b></span>
-        {/* Form ID (B-<batch> / <serial>) appears once the church office assigns it. */}
-        {app.formId && <span className="font-black text-white border border-white/40 rounded-md px-2 py-0.5">{app.formId}</span>}
+        {/* Batch + Roll No. appear once the person is on a baptism batch. */}
+        {(baptismRollText(app) || app.formId) && <span className="font-black text-white border border-white/40 rounded-md px-2 py-0.5">{baptismRollText(app) || app.formId}</span>}
       </div>
     </div>
 

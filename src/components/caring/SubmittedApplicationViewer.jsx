@@ -1,3 +1,4 @@
+import { baptismRollText } from '../../utils/baptismRoll'
 import { createPortal } from 'react-dom'
 import { APPLICATION_TYPES, applicationStatus, eventForApplication } from '../../utils/pastoralApplications'
 import { isoToDMY } from '../../utils/date'
@@ -33,7 +34,7 @@ export default function SubmittedApplicationViewer({ type, app, events, onClose,
         <div className="p-6 sm:p-8 space-y-5">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className={`font-bold px-2.5 py-0.5 rounded-full border ${status.cls}`}>{status.label}</span>
-            {app.formId && <span className="font-bold text-slate-700 border border-slate-300 rounded-md px-2 py-0.5">{app.formId}</span>}
+            {(baptismRollText(app) || app.formId) && <span className="font-bold text-slate-700 border border-slate-300 rounded-md px-2 py-0.5">{baptismRollText(app) || app.formId}</span>}
             <span className="text-slate-500">Submitted {fmtStamp(app.submittedAt) || '—'}</span>
             {ev && <span className="text-slate-500">· Event: {ev.batchCode || ev.title || ev.type} ({isoToDMY(ev.date)})</span>}
           </div>
