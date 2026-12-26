@@ -14,6 +14,7 @@ import { serialLabel } from '../../constants/caringEvents'
 import MarriageChangeReview from './MarriageChangeReview'
 import MarriageCompletePanel from './MarriageCompletePanel'
 import MarriageCertificatePreview from './MarriageCertificatePreview'
+import { downloadMarriageBanns, marriageBannsMissing } from '../../utils/marriageBanns'
 import { marriageCertificateData } from '../../utils/marriageCertificate'
 import { imageFileToDataUrl } from '../../utils/imageDataUrl'
 import SharedDocumentsPanel from './SharedDocumentsPanel'
@@ -188,6 +189,14 @@ function StageWindow({ stage, stages, app, events, rights, by, facts, cellGroup,
     setBusy(false)
   }
   const save = (value, extra, done = '') => run(() => setMarriageStage(app.id, stage.key, value, by, extra), done)
+  const downloadBanns = async () => {
+    setBusy(true); setError(''); setMsg('')
+    try { await downloadMarriageBanns(app, ev, form.sundays) } catch (e) {
+      console.error('Marriage banns PDF', e)
+      setError('Could not create the PDF. Refresh the page and try again.')
+    }
+    setBusy(false)
+  }
   const undo = () => {
     if (!window.confirm(`Undo “${stage.label}”?`)) return
     if (stage.key === 'pastoralApproval') run(() => recordMarriagePastoralApproval(app, null, by))
@@ -463,7 +472,10 @@ function StageWindow({ stage, stages, app, events, rights, by, facts, cellGroup,
           ? `Preferred ${fmt(marriageFieldValue(app, 'preferredEngagementDate'))} — create a Marriage Engagement event in Caring → Events`
           : 'Not applicable — no engagement event or preferred date']]} />
       )
-      case 'banns': return (
+      case 'banns': {
+        const missing = marriageBannsMissing(app, ev)
+        const noName = sides.some((s) => !s.name)
+        return (
         <div className="space-y-3">
           <p className="text-xs text-slate-500">Banns of marriage for <b>{sides.map((s) => s.name).filter(Boolean).join(' & ')}</b> (Official Names).</p>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -473,6 +485,14 @@ function StageWindow({ stage, stages, app, events, rights, by, facts, cellGroup,
               </Field>
             ))}
           </div>
+          {(isCur || stage.finished) && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+              <p className="text-xs text-slate-600">One-page notice to read out or display, filled in from the application. Sundays left empty above are blank on it.</p>
+              {missing.length > 0 && <p className="text-xs text-amber-800">Not on the application, so left out: {missing.join(', ')}.</p>}
+              <button type="button" disabled={busy || noName} onClick={downloadBanns} className={`${SECONDARY} bg-white`}>Download Banns (PDF)</button>
+              {noName && <p className="text-xs text-red-600">Both names are needed before the banns can be downloaded.</p>}
+            </div>
+          )}
           <label className="flex items-center gap-2 text-sm text-slate-700">
             <input type="checkbox" disabled={!canEdit} checked={!!form.cleared} onChange={(e) => set('cleared', e.target.checked)} className="w-4 h-4 accent-indigo-600" />
             Banns cleared — no objections raised
@@ -483,7 +503,8 @@ function StageWindow({ stage, stages, app, events, rights, by, facts, cellGroup,
             <button type="button" disabled={busy || form.sundays.filter(Boolean).length < 3 || !form.cleared} onClick={() => save(pick(form, ['sundays', 'cleared', 'notes']))} className={PRIMARY}>Banns Cleared</button>
           </div>}
         </div>
-      )
+        )
+      }
       case 'marriage': return (
         <Facts rows={ev ? [
           ['Marriage event', ev.batchCode || 'Linked'], ['Solemnization date', fmt(ev.date) || 'To be fixed'], ['Venue', ev.venue || '—'],

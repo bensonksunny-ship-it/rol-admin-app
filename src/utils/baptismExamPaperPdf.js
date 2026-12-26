@@ -5,6 +5,7 @@
 import { BAPTISM_CHURCH_NAME } from '../constants/baptismForm'
 import { BAPTISM_EXAM_PASS_PERCENT, examPassCount } from '../constants/baptismExam'
 import { formatShortDate } from './date'
+import { downloadSheetPdf, fileNamePart } from './sheetPdf'
 
 const LETTERS = 'ABCDE'
 const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -109,22 +110,6 @@ export function openBaptismExamPaperPrint(paper) {
 }
 
 /** Download PDF: the sheet drawn off-screen onto exactly one A4 page. */
-export async function downloadBaptismExamPaper(paper) {
-  const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import('html2canvas'), import('jspdf')])
-  const frame = document.createElement('iframe')
-  frame.setAttribute('aria-hidden', 'true')
-  Object.assign(frame.style, { position: 'fixed', left: '-10000px', top: '0', width: '794px', height: '1123px', border: '0' })
-  document.body.appendChild(frame)
-  try {
-    const d = frame.contentDocument
-    d.open(); d.write(baptismExamPaperHtml(paper)); d.close()
-    await new Promise((r) => setTimeout(r, 50))
-    const canvas = await html2canvas(d.querySelector('.sheet'), { scale: 3, backgroundColor: '#ffffff', windowWidth: 794, windowHeight: 1123 })
-    const pdf = new jsPDF({ unit: 'mm', format: 'a4' })
-    pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, 210, 297)
-    const safe = String(paper.name || 'Applicant').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-') || 'Applicant'
-    pdf.save(`Baptism-Exam-${safe}.pdf`)
-  } finally {
-    frame.remove()
-  }
+export function downloadBaptismExamPaper(paper) {
+  return downloadSheetPdf(baptismExamPaperHtml(paper), `Baptism-Exam-${fileNamePart(paper.name, 'Applicant')}.pdf`)
 }
