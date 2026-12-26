@@ -83,7 +83,7 @@ function baptismStageDate(key, app, ev) {
     case 'cellLeader': return ddmmyyyy(app?.cellLeaderSignoff?.at)
     case 'class': return ddmmyyyy(app?.classAttended?.at)
     case 'exam': return ddmmyyyy(app?.exam?.manualPass?.at || last?.releasedAt || last?.at)
-    case 'certDocs': return ddmmyyyy(app?.archiveFile?.at)
+    case 'certDocs': return ddmmyyyy(app?.archiveFile?.at || Object.values(app?.certificatePrints || {}).map((p) => p?.at || '').sort().pop())
     case 'certNumber': return ddmmyyyy(app?.certificateNoAt)
     case 'certIssue': return ddmmyyyy(app?.certificateIssued?.at)
     case 'completed': return ddmmyyyy(ev?.date ? `${ev.date}T00:00:00` : '')

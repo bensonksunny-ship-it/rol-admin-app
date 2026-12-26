@@ -7,6 +7,8 @@ import { getMemberDisplayName } from '../../utils/displayName'
 import { INTERVIEW_QUESTIONS, INTERVIEW_ANSWERS } from '../../constants/membershipInterview'
 import { scheduleSummary, scheduleWhere } from '../../utils/meetingSchedule'
 import { membershipWaterBaptism, membershipFieldValue, MEMBERSHIP_DEPOSIT_AMOUNT, CARING_DEPARTMENT_HEAD, depositReceiptNo } from '../../constants/membershipForm'
+import useIdNumberGate from '../../hooks/useIdNumberGate'
+import { idCheckRows } from '../../utils/idVerification'
 import { inHouseBaptismText } from '../../utils/baptismCertificate'
 
 const fmt = (d) => {
@@ -95,7 +97,8 @@ function printNode(node, title) {
  */
 // `actions`: optional controls shown above the record, outside what is printed /
 // exported (Withhold / Cancel from the pipeline, Continue Application on a withheld one).
-export default function ApplicationMasterDocumentModal({ entry, application, cellName = '', onClose, actions = null }) {
+export default function ApplicationMasterDocumentModal({ entry, application: liveApplication, cellName = '', onClose, actions = null }) {
+  const { app: application, guard, gate } = useIdNumberGate('membership', liveApplication, { entry })
   const docRef = useRef(null)
   const [exporting, setExporting] = useState(false)
   const [error, setError] = useState('')
@@ -146,9 +149,9 @@ export default function ApplicationMasterDocumentModal({ entry, application, cel
         className="w-full sm:max-w-3xl max-h-[94dvh] overflow-y-auto bg-slate-100 rounded-t-2xl sm:rounded-2xl shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-4 py-3 flex flex-wrap items-center gap-2">
           <p className="flex-1 min-w-0 font-bold text-slate-800 truncate">Full Application Record</p>
-          <button type="button" onClick={() => setShowSheet(true)} className="px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 text-xs font-bold text-emerald-800 hover:bg-emerald-100">🧾 Form & Receipt (A4)</button>
-          <button type="button" onClick={print} className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50">📄 Print Full Application Record</button>
-          <button type="button" disabled={exporting} onClick={exportPdf} className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 disabled:opacity-50">{exporting ? 'Exporting…' : '⬇ Export PDF'}</button>
+          <button type="button" onClick={() => guard(() => setShowSheet(true))} className="px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 text-xs font-bold text-emerald-800 hover:bg-emerald-100">🧾 Form & Receipt (A4)</button>
+          <button type="button" onClick={() => guard(print)} className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50">📄 Print Full Application Record</button>
+          <button type="button" disabled={exporting} onClick={() => guard(exportPdf)} className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 disabled:opacity-50">{exporting ? 'Exporting…' : '⬇ Export PDF'}</button>
           <button type="button" onClick={onClose} aria-label="Close" className="w-9 h-9 rounded-full hover:bg-slate-100 flex items-center justify-center text-lg text-slate-500">×</button>
           {error && <p className="w-full text-xs text-red-600">{error}</p>}
         </div>
@@ -163,7 +166,7 @@ export default function ApplicationMasterDocumentModal({ entry, application, cel
             </header>
 
             <p className="text-[10px] font-extrabold uppercase tracking-[0.12em] text-slate-500 mb-2">Section A · Stage 3 · Applicant Submission</p>
-            <MembershipApplicationPreview application={application} entry={entry} scroll={false} />
+            <MembershipApplicationPreview application={application?.id ? application : liveApplication} entry={entry} scroll={false} />
             {(wb.selfDeclarationSigned || legacyDecl) && (
               <p className="mt-2 text-xs text-emerald-800">✔ Baptism self-declaration signed{declaredAt ? ` on ${fmt(declaredAt)}` : ''}.</p>
             )}
@@ -175,6 +178,7 @@ export default function ApplicationMasterDocumentModal({ entry, application, cel
                 </p>
                 <p className="text-xs text-emerald-800 pl-1 break-all">{ver?.verifiedBy || ver?.by || CARING_DEPARTMENT_HEAD.email}</p>
               </div>
+              {!application?.id && idCheckRows('membership', application).map(([k, v]) => <p key={k} className="mb-2 text-sm"><b>{k}:</b> {v}</p>)}
               <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-sm mb-3">
                 {VERIFICATION_ITEMS.map(([k, label]) => {
                   const ok = !!ver?.checklist?.[k]
@@ -267,6 +271,7 @@ export default function ApplicationMasterDocumentModal({ entry, application, cel
     </div>
     {/* Sibling, not child: React click events bubble through portals, so a
         child would also trigger this modal's backdrop close. */}
+    {gate}
     {showSheet && <ApplicationReceiptSheet entry={entry} application={application} onClose={() => setShowSheet(false)} />}
     </>,
     document.body

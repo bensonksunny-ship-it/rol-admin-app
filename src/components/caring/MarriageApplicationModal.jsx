@@ -15,6 +15,7 @@ import { openMarriageFormPrint, marriageDocumentLabel } from '../../utils/marria
 import MarriagePipelineTracker from './MarriagePipelineTracker'
 import { isFounder as isFounderUser } from '../../utils/access'
 import { isSeniorPastorName } from '../../utils/seniorPastor'
+import useIdNumberGate from '../../hooks/useIdNumberGate'
 import useRefreshPendingApplication from '../../hooks/useRefreshPendingApplication'
 import {
   MARRIAGE_APPLICANT_FIELDS, MARRIAGE_PARTNER_FIELDS, MARRIAGE_WEDDING_FIELDS, MARRIAGE_CELL_FIELDS, MARRIAGE_DOCUMENTS, marriageInHouseBaptism,
@@ -136,6 +137,7 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
 
   // Newest first; the office can switch to an earlier one from the list below the header.
   const app = apps?.find((a) => a.id === selectedId) || apps?.[0] || null
+  const { guard, gate } = useIdNumberGate('marriage', app)
   const savedEngDate = app ? marriageFieldValue(app, 'preferredEngagementDate') : ''
   // A pending link created before this person had a cell stays locked on the QR page — re-stamp it.
   useRefreshPendingApplication(app, prefill, updateMarriageApplication)
@@ -475,7 +477,7 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
               )}
 
               <div className="flex flex-wrap gap-3 pt-4 border-t border-slate-200/80">
-                <button type="button" onClick={() => { if (!openMarriageFormPrint(app)) setError('Allow pop-ups to print the form.') }}
+                <button type="button" onClick={() => guard((a) => { if (!openMarriageFormPrint(a)) setError('Allow pop-ups to print the form.') })}
                   className="px-4 min-h-[44px] rounded-xl bg-[#1e3a5f] text-white text-sm font-bold hover:bg-[#16304f]">
                   Print / PDF form
                 </button>
@@ -486,6 +488,7 @@ export default function MarriageApplicationModal({ entry, officialName, couple, 
           )}
           {loadNote && <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">{loadNote}</p>}
           {error && <p className="text-sm text-red-600">{error}</p>}
+          {gate}
         </div>
       </div>
     </div>,

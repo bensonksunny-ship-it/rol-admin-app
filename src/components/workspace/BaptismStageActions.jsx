@@ -51,8 +51,7 @@ async function copyText(text) {
  *                            Release Result · Allow Retake · Mark Exam Passed
  *   6 Baptism              → batch selector + Add to Batch, then Mark Completed / Baptised
  *                            (the batch is an internal grouping, not a stage)
- *   7 Documentation        → print + tick: application form, exam paper, government ID card;
- *                            then the file number → File in Records
+ *   7 Documentation        → print + tick: application form, exam paper, government ID card
  *   8 Generate Certificate Number → Enter Certificate Number (with parents, date of birth)
  *   9 Issue Certificate    → Print / Download Certificate · Mark Certificate Issued
  *

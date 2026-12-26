@@ -17,8 +17,8 @@
 //   6. Baptism              — linked to a baptism batch, done only when that event is
 //                             marked Completed; until then "Baptism is in process".
 //   7. Documentation        — Caring prints the application form, the exam paper and the
-//                             government ID card → certificatePrints { form, exam, idCard },
-//                             then files them under a number → archiveFile { no, at, by }.
+//                             government ID card → certificatePrints { form, exam, idCard };
+//                             all three printed completes it.
 //   8. Generate Certificate Number — Caring confirms the details and saves the number (never made up) →
 //                             certificateNo, certificateNoAt.
 //   9. Issue Certificate    — Caring marks it handed over → certificateIssued { at, by }.
@@ -53,11 +53,6 @@ export const BAPTISM_PRINTOUTS = [
   { key: 'exam', label: 'Baptism exam' },
   { key: 'idCard', label: 'Government ID card' },
 ]
-/** The file number after `no`, keeping its style ("BF-009" → "BF-010"); '' when it has no number. */
-export const nextFileNo = (no) => {
-  const m = String(no || '').match(/^(.*?)(\d+)$/)
-  return m ? m[1] + String(Number(m[2]) + 1).padStart(m[2].length, '0') : ''
-}
 /** The certificate stages, worked on after the baptism. */
 export const BAPTISM_CERTIFICATE_STAGES = ['certDocs', 'certNumber', 'certIssue']
 
@@ -180,10 +175,10 @@ export function resolveBaptismStages(app, events = []) {
   const issued = !!app?.certificateIssued?.at
   const waiting = { state: 'waiting', note: '' }
   const toPrint = BAPTISM_PRINTOUTS.filter((p) => !app?.certificatePrints?.[p.key]?.at)
-  const fileNo = app?.archiveFile?.no || ''
-  const docsStage = fileNo || issued
-    ? { state: 'done', note: fileNo ? `Printed and filed · File No. ${fileNo}` : '' }
-    : completed ? { state: 'current', note: toPrint.length ? `To print: ${toPrint.map((p) => p.label).join(', ')}` : 'Printed · file number needed' } : waiting
+  // archiveFile: applications filed under a file number before that step was removed (Dec 2026).
+  const docsStage = !toPrint.length || app?.archiveFile?.no || issued
+    ? { state: 'done', note: toPrint.length ? '' : 'Printed' }
+    : completed ? { state: 'current', note: `To print: ${toPrint.map((p) => p.label).join(', ')}` } : waiting
   const numberStage = certNo ? { state: 'done', note: `Certificate No. #${certNo}` }
     : issued ? { state: 'done', note: '' }
     : completed && docsStage.state === 'done' ? { state: 'current', note: 'Awaiting certificate number' } : waiting

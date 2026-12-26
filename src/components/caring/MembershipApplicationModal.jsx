@@ -9,6 +9,7 @@ import { copyImageDataUrlToClipboard } from '../../utils/shareImage'
 import {
   createMembershipApplication, subscribeMembershipApplicationsForEntry, updateMembershipApplication, deleteMembershipApplication, closeMembershipApplication,
 } from '../../services/firestore'
+import useIdNumberGate from '../../hooks/useIdNumberGate'
 import useRefreshPendingApplication from '../../hooks/useRefreshPendingApplication'
 import {
   MEMBERSHIP_PREFILL_FIELDS, MEMBERSHIP_APPLICANT_FIELDS, MEMBERSHIP_DOCUMENTS, MEMBERSHIP_DECISIONS,
@@ -62,6 +63,7 @@ export default function MembershipApplicationModal({ entry, prefill, userName, u
   }), [entry.id])
 
   const app = apps?.[0] || null
+  const { guard, gate } = useIdNumberGate('membership', app)
   // A pending link created before this person had a cell stays locked on the QR page — re-stamp it.
   useRefreshPendingApplication(app, prefill, updateMembershipApplication)
   // Baptised at our church since the link was made (or an older link): put the baptism on
@@ -300,7 +302,7 @@ export default function MembershipApplicationModal({ entry, prefill, userName, u
               )}
 
               <div className="flex flex-wrap gap-3 pt-4 border-t border-slate-200/80">
-                <button type="button" onClick={() => openMembershipFormPrint({ ...app, officeNotes: notes }, { verification: entry.membershipPipeline?.stages?.verification })} className="flex-1 min-h-[44px] rounded-xl bg-[#1e3a5f] text-white text-sm font-bold">
+                <button type="button" onClick={() => guard((a) => openMembershipFormPrint({ ...a, officeNotes: notes }, { verification: entry.membershipPipeline?.stages?.verification }))} className="flex-1 min-h-[44px] rounded-xl bg-[#1e3a5f] text-white text-sm font-bold">
                   Print / Export PDF
                 </button>
                 {(canDecide || app.status === 'pending') && <button type="button" onClick={withdraw} className="px-4 min-h-[44px] rounded-xl border border-red-200 text-red-600 text-sm font-semibold hover:bg-red-50">Withdraw</button>}
@@ -310,6 +312,7 @@ export default function MembershipApplicationModal({ entry, prefill, userName, u
           )}
           {loadNote && <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">{loadNote}</p>}
           {error && <p className="text-sm text-red-600">{error}</p>}
+          {gate}
         </div>
       </div>
     </div>,

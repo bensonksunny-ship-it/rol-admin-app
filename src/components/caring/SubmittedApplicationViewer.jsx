@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { APPLICATION_TYPES, applicationStatus, eventForApplication } from '../../utils/pastoralApplications'
 import { isoToDMY } from '../../utils/date'
 import SharedDocumentsPanel from './SharedDocumentsPanel'
+import useIdNumberGate from '../../hooks/useIdNumberGate'
 import { idCheckRows } from '../../utils/idVerification'
 
 const fmtStamp = (d) => {
@@ -13,7 +14,8 @@ const fmtStamp = (d) => {
 const DOC_LABELS = { idProof: 'ID card', baptismCertificate: 'Baptism certificate', membershipPayment: '₹500 Membership Payment Screenshot' }
 
 /** Read-only view of exactly what an applicant submitted — fields, photo, signature, timestamp. */
-export default function SubmittedApplicationViewer({ type, app, events, onClose, footer = null }) {
+export default function SubmittedApplicationViewer({ type, app: liveApp, events, onClose, footer = null }) {
+  const { app, guard, gate } = useIdNumberGate(type, liveApp)
   const t = APPLICATION_TYPES[type]
   if (!t || !app) return null
   const status = applicationStatus(app, events)
@@ -80,8 +82,9 @@ export default function SubmittedApplicationViewer({ type, app, events, onClose,
           )}
 
           <div className="flex flex-wrap gap-2">
-            {t.print && <button type="button" onClick={() => t.print(app)} className="min-h-[40px] px-4 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50">Print / PDF</button>}
+            {t.print && <button type="button" onClick={() => guard((a) => t.print(a))} className="min-h-[40px] px-4 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50">Print / PDF</button>}
             {footer}
+            {gate}
           </div>
         </div>
       </div>

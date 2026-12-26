@@ -7389,7 +7389,7 @@ export async function getMemberProfile(visitorId) {
     baptismSerialNo:  d.baptismSerialNo  || '',
     // Entered by Caring at Print / Download when no batch serial exists.
     baptismCertificateNo: d.baptismCertificateNo || '',
-    // Office file holding the printed form, exam and ID card — archiveBaptismFile.
+    // Office file holding the printed form, exam and ID card (older records; no longer entered).
     baptismFileNo: d.baptismFileNo || '',
     // When Caring marked the certificate issued (ISO) — markBaptismCertificateIssued.
     baptismCertificateIssuedAt: d.baptismCertificateIssuedAt || '',
@@ -11024,26 +11024,6 @@ export async function setBaptismPrintout(app, key, printed, { by = '' } = {}) {
   await updateDoc(doc(db, BAPTISM_APPLICATIONS, app.id), {
     [`certificatePrints.${key}`]: printed ? { at: nowIso(), by: by || 'Caring' } : deleteField(),
   })
-}
-
-/** The file number used last for a baptism file ('' when none has been filed yet). */
-export async function getLastBaptismFileNo() {
-  if (!db) return ''
-  const snap = await getDocs(query(collection(db, BAPTISM_APPLICATIONS), orderBy('archiveFile.at', 'desc'), limit(1)))
-  return snap.docs[0]?.data().archiveFile?.no || ''
-}
-
-/** Stage 7, last step: the printouts are filed under this number. Refuses a number
- *  another person's baptism file has. Also kept on the member profile (PCS → Baptised). */
-export async function archiveBaptismFile(app, fileNo, { by = '' } = {}) {
-  const no = String(fileNo || '').trim()
-  if (!db || !app?.id) throw new Error('Missing application')
-  if (!no) throw new Error('Enter the file number.')
-  const same = await getDocs(query(collection(db, BAPTISM_APPLICATIONS), where('archiveFile.no', '==', no)))
-  if (same.docs.some((d) => d.id !== app.id)) throw new Error(`File No. ${no} is already used for another baptism file.`)
-  const visitorId = app.visitorId || (app.pcsEntryId ? (await getPCSEntryById(app.pcsEntryId))?.visitorId : '') || ''
-  if (visitorId) await upsertMemberProfile(visitorId, { baptismFileNo: no }, by)
-  await updateDoc(doc(db, BAPTISM_APPLICATIONS, app.id), { archiveFile: { no, at: nowIso(), by: by || 'Caring' } })
 }
 
 /** Stage 9: Caring marks the Certificate of Baptism handed over. Ends the application's

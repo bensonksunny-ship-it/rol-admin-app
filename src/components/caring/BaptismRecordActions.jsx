@@ -6,6 +6,7 @@ import { baptismFormHtml, examApplicantName, applicantFullName } from '../../uti
 import { baptismExamPaperHtml, downloadBaptismExamPaper } from '../../utils/baptismExamPaperPdf'
 import { lastExamPaper, buildExamPaper, examPaperPdfData } from '../../utils/baptismExamPaper'
 import BaptismApplicationEditForm from './BaptismApplicationEditForm'
+import useIdNumberGate from '../../hooks/useIdNumberGate'
 import { baptismEditResultNote } from '../../utils/applicationPcsSync'
 
 // Docs / Records for one Baptism application (Caring → Events: the Baptism Service
@@ -157,7 +158,7 @@ export default function BaptismRecordActions({ app: liveApp, name: nameProp, cla
   const [editing, setEditing] = useState(false)
   const [patched, setPatched] = useState(null) // { for: liveApp, value }
   const [editNote, setEditNote] = useState('')
-  const app = patched?.for === liveApp ? patched.value : liveApp
+  const { app, guard, gate } = useIdNumberGate('baptism', patched?.for === liveApp ? patched.value : liveApp)
   const [autoCamera, setAutoCamera] = useState(false) // Retake Photo: the edit form opens with the camera
   const closeForm = () => { setOpen(''); setEditing(false); setEditNote(''); setAutoCamera(false) }
   const openEdit = (camera = false) => { setOpen('form'); setEditing(true); setEditNote(''); setAutoCamera(camera) }
@@ -188,7 +189,7 @@ export default function BaptismRecordActions({ app: liveApp, name: nameProp, cla
     try { await fn() } catch (e) { console.error(`Baptism records (${label})`, e); setError('Could not create the PDF. Refresh the page and try again.') }
     setBusy('')
   }
-  const downloadForm = () => run('form', () => downloadFormPdf(app, name))
+  const downloadForm = () => guard((a) => run('form', () => downloadFormPdf(a, name)))
   const downloadExam = () => run('exam', async () => downloadBaptismExamPaper(await examPaperPdfData(app, name)))
   const viewExam = () => { setOpen('exam'); loadKey() }
 
@@ -202,6 +203,7 @@ export default function BaptismRecordActions({ app: liveApp, name: nameProp, cla
 
   const modals = (
     <>
+      {gate}
       {open === 'form' && filled && (
         <Shell title={`Baptism Application — ${name}`} onClose={editing ? () => setEditing(false) : closeForm}
           actions={editing ? null : (

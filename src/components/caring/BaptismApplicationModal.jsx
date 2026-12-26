@@ -8,6 +8,7 @@ import {
   createBaptismApplication, subscribeBaptismApplicationsForEntry, updateBaptismApplication, deleteBaptismApplication,
   assignBaptismBatch, getNextBaptismSerial,
 } from '../../services/firestore'
+import useIdNumberGate from '../../hooks/useIdNumberGate'
 import useRefreshPendingApplication from '../../hooks/useRefreshPendingApplication'
 import { baptismFieldValue, visibleBaptismFields, hasValue } from '../../constants/baptismForm'
 import { baptismRollText } from '../../utils/baptismRoll'
@@ -55,6 +56,7 @@ export default function BaptismApplicationModal({ entry, prefill, userEmail, onC
   }), [entry.id])
 
   const app = apps?.[0] || null
+  const { guard, gate } = useIdNumberGate('baptism', app)
   // A pending link created before this person had a cell stays locked on the QR page — re-stamp it.
   useRefreshPendingApplication(app, prefill, updateBaptismApplication)
   const link = app ? `${window.location.origin}/baptism-apply?token=${app.id}` : ''
@@ -264,7 +266,7 @@ export default function BaptismApplicationModal({ entry, prefill, userEmail, onC
               )}
 
               <div className="flex flex-wrap gap-3 pt-4 border-t border-slate-200/80">
-                <button type="button" onClick={() => openBaptismFormPrint({ ...app, officeNotes: notes })} className="flex-1 min-h-[44px] rounded-xl bg-[#1e3a5f] text-white text-sm font-bold">
+                <button type="button" onClick={() => guard((a) => openBaptismFormPrint({ ...a, officeNotes: notes }))} className="flex-1 min-h-[44px] rounded-xl bg-[#1e3a5f] text-white text-sm font-bold">
                   Print / Export PDF
                 </button>
                 {(canDecide || app.status === 'pending') && <button type="button" onClick={withdraw} className="px-4 min-h-[44px] rounded-xl border border-red-200 text-red-600 text-sm font-semibold hover:bg-red-50">Withdraw</button>}
@@ -274,6 +276,7 @@ export default function BaptismApplicationModal({ entry, prefill, userEmail, onC
           )}
           {loadNote && <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">{loadNote}</p>}
           {error && <p className="text-sm text-red-600">{error}</p>}
+          {gate}
         </div>
       </div>
     </div>,

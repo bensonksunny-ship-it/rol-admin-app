@@ -6,6 +6,7 @@ import {
   membershipFieldValue, membershipFullName, hasValue, MEMBERSHIP_DECISIONS,
   MEMBERSHIP_DEPOSIT_AMOUNT, depositReceiptNo, MEMBERSHIP_CHURCH_NAME,
 } from '../../constants/membershipForm'
+import { formatIdNumber } from '../../utils/idVerification'
 import { CHURCH_ADDRESS, CHURCH_CONTACT } from '../../utils/membershipCertificate'
 
 // Same cleaned signature / stamp images the membership certificate uses.
@@ -170,6 +171,8 @@ export default function ApplicationReceiptSheet({ entry, application, onClose })
                     <Item label="Date of Birth" value={fmt(v('dob')) || v('dob')} />
                     <Item label="Date of Baptism" value={fmt(v('baptismDate')) || v('baptismDate')} />
                     <Item label="Baptised At" value={v('baptismChurch')} />
+                    <Item label="Government ID Card" value={application?.idVerification?.idType} />
+                    <Item label="ID Card Number" value={formatIdNumber(application?.idVerification?.idType, application?.idVerification?.idNumber)} />
                     <Item label="Cell" value={v('cellName')} />
                     <Item label="Verified (Office)" value={fmt(verifiedAt)} />
                   </dl>

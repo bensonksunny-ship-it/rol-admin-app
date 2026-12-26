@@ -31,6 +31,12 @@ export function idNumberProblem(type, no) {
 /** The answer to "does the name match?", dropped when the name has changed since. */
 export const nameMatchOf = (check, name) => (check?.nameMatch && same(check.checkedName, name) ? check.nameMatch : '')
 
+/** ID type or number not (properly) recorded: what is needed, or ''. Blocks downloads (useIdNumberGate). */
+export const idNumberMissing = (check) => [
+  !check?.idType && 'type of ID card',
+  !cleanIdNumber(check?.idNumber) ? 'ID card number' : idNumberProblem(check?.idType, check?.idNumber) && 'a valid ID card number',
+].filter(Boolean).join(', ')
+
 /** What is still needed, in words; [] when the ID check is complete. */
 export function idCheckMissing(check, name) {
   const match = nameMatchOf(check, name)
@@ -60,13 +66,13 @@ export const marriageIdPatch = (side, patch) => Object.fromEntries(
 /** Recorded checks as [label, text] rows, for the application view and the printed form. */
 export function idCheckRows(type, app) {
   const text = (c) => [
-    [c.idType, formatIdNumber(c.idType, c.idNumber)].filter(Boolean).join(' '),
+    [c.idType, `No. ${formatIdNumber(c.idType, c.idNumber)}`].filter(Boolean).join(', '),
     c.nameMatch === 'yes' ? 'Name matches the ID' : c.nameMatch === 'no' ? 'Name does NOT match the ID' : '',
   ].filter(Boolean).join(' · ')
   if (type === 'marriage') {
     const rec = app?.pipeline?.stages?.verification
     return marriageSides(app).map((s) => [s.label, marriageIdCheck(rec, s.side)])
-      .filter(([, c]) => c.idNumber).map(([label, c]) => [`Government ID (${label})`, text(c)])
+      .filter(([, c]) => c.idNumber).map(([label, c]) => [`Government ID card (${label})`, text(c)])
   }
-  return app?.idVerification?.idNumber ? [['Government ID', text(app.idVerification)]] : []
+  return app?.idVerification?.idNumber ? [['Government ID card', text(app.idVerification)]] : []
 }
