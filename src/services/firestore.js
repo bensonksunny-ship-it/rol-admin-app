@@ -10463,7 +10463,7 @@ export async function setMarriageStage(token, key, rec, by = '', extraUpdates = 
   if (!db || !token || !key) throw new Error('Missing stage')
   const value = rec ? { ...rec, status: rec.status || 'completed', completedAt: nowIso(), by: by || '' } : deleteField()
   await updateDoc(doc(db, MARRIAGE_APPLICATIONS, token), { [`pipeline.stages.${key}`]: value, ...extraUpdates })
-  // Verification (Stage 4) and Pastoral Approval (Stage 9) → submitted details into PCS.
+  // Verification (Stage 4) and Pastoral Approval (Stage 10) → submitted details into PCS.
   if (rec && (rec.status || 'completed') === 'completed' && (key === 'verification' || key === 'pastoralApproval')) {
     await syncVerifiedApplicationToPcs('marriage', token, { stage: key === 'verification' ? 'verified' : 'approved', by })
   }
@@ -10513,7 +10513,7 @@ export async function recordMarriageDirectorMeeting(app, rec, by = '') {
   })
 }
 
-/** Stage 9: Pastoral Approval is also the decision on the application. */
+/** Stage 10: Pastoral Approval is also the decision on the application. */
 export async function recordMarriagePastoralApproval(app, rec, by = '') {
   return setMarriageStage(app.id, 'pastoralApproval', rec, by, rec
     ? { status: 'approved', decidedBy: rec.approvedBy || by || '', decidedAt: Timestamp.now() }
