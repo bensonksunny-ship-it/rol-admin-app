@@ -6,7 +6,7 @@ import {
 } from '../../services/firestore'
 import {
   resolveMarriageStages, currentMarriageStage, marriageStageSummary, marriageStageBlock, marriageRoleBlock,
-  undoableMarriageStage, marriageEventFor, engagementEventFor, LEGAL_ID_TYPES, BOARD_DECISIONS, MARRIAGE_STAGE_COUNT,
+  undoableMarriageStage, marriageEventFor, engagementEventFor, BOARD_DECISIONS, MARRIAGE_STAGE_COUNT,
   marriageLiveFacts, marriageMembershipScope,
 } from '../../utils/marriagePipeline'
 import { marriageSides, marriageFieldValue, marriageInHouseBaptism, MARRIAGE_DOCUMENTS } from '../../constants/marriageForm'
@@ -17,6 +17,8 @@ import MarriageCertificatePreview from './MarriageCertificatePreview'
 import { marriageCertificateData } from '../../utils/marriageCertificate'
 import { imageFileToDataUrl } from '../../utils/imageDataUrl'
 import SharedDocumentsPanel from './SharedDocumentsPanel'
+import IdCheckFields from './IdCheckFields'
+import { idCheckMissing, marriageIdCheck, marriageIdPatch } from '../../utils/idVerification'
 import { CHURCH_MEMBER_LABEL, CHURCH_MEMBERSHIP_IN_PROCESS_LABEL, NOT_CHURCH_MEMBER_LABEL, MEMBERSHIP_NOT_REQUIRED_LABEL } from '../../utils/membershipPipeline'
 
 // Stage 2: Church Membership (not "on PCS"). `required` false (or the label to show)
@@ -262,7 +264,8 @@ function StageWindow({ stage, stages, app, events, rights, by, facts, cellGroup,
         const notOursLabel = (side) => side === 'partner' ? 'Not required (partner not from our church)' : 'Not required (not from our church)'
         const missing = [
           ...sides.flatMap((s) => [
-            !vf[`${s.side}IdType`] || !vf[`${s.side}IdOk`] ? `${s.label}'s Legal ID` : '',
+            ...idCheckMissing(marriageIdCheck(vf, s.side), s.name).map((m) => `${s.label}: ${m}`),
+            !vf[`${s.side}IdOk`] ? `${s.label}'s Legal ID seen` : '',
             baptismNeeded(s.side) && (!vf[`${s.side}Baptism`] || !vf[`${s.side}BaptismOk`]) ? `${s.label}'s baptism proof` : '',
           ]),
           !vf.membershipProof || !vf.membershipOk ? 'Membership' : '',
@@ -276,12 +279,10 @@ function StageWindow({ stage, stages, app, events, rights, by, facts, cellGroup,
           {sides.map((s) => (
             <div key={s.side} className="rounded-xl border border-slate-200 p-3 space-y-2">
               <p className="text-xs font-extrabold uppercase tracking-wider text-slate-600">{s.label} — {s.name}</p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <Field label="Legal ID">
-                  <select disabled={!canVerify} value={vf[`${s.side}IdType`]} onChange={(e) => set(`${s.side}IdType`, e.target.value)} className={inp}>
-                    <option value="">Select…</option>{LEGAL_ID_TYPES.map((t) => <option key={t}>{t}</option>)}
-                  </select>
-                </Field>
+              <IdCheckFields name={s.name} value={marriageIdCheck(vf, s.side)} disabled={!canVerify}
+                onChange={(patch) => setForm((f) => ({ ...f, ...marriageIdPatch(s.side, patch) }))}
+                mismatchHelp="Correct the Official Name on their PCS profile (or accept their suggested change) before verifying." />
+              <div>
                 {baptismNeeded(s.side) ? (
                   <Field label="Baptism proof">
                     <select disabled={!canVerify} value={vf[`${s.side}Baptism`]} onChange={(e) => set(`${s.side}Baptism`, e.target.value)} className={inp}>
@@ -541,7 +542,7 @@ function StageWindow({ stage, stages, app, events, rights, by, facts, cellGroup,
   )
 }
 
-const VERIFY_KEYS = ['applicantIdType', 'applicantIdOk', 'applicantBaptism', 'applicantBaptismOk', 'partnerIdType', 'partnerIdOk', 'partnerBaptism', 'partnerBaptismOk', 'membershipProof', 'membershipOk']
+const VERIFY_KEYS = ['applicantIdType', 'applicantIdNumber', 'applicantNameMatch', 'applicantCheckedName', 'applicantIdOk', 'applicantBaptism', 'applicantBaptismOk', 'partnerIdType', 'partnerIdNumber', 'partnerNameMatch', 'partnerCheckedName', 'partnerIdOk', 'partnerBaptism', 'partnerBaptismOk', 'membershipProof', 'membershipOk']
 const IN_HOUSE_BAPTISM_PROOF = 'Baptised at River of Life Christian Church (PCS)'
 
 /**

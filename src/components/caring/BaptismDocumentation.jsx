@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { subscribePersonDocuments, setBaptismPrintout, getLastBaptismFileNo, archiveBaptismFile } from '../../services/firestore'
 import { BAPTISM_PRINTOUTS, nextFileNo } from '../../utils/baptismProgress'
 import { openBaptismFormPrint } from '../../utils/baptismFormPrint'
-import { downloadBaptismExamPaper } from '../../utils/baptismExamPaperPdf'
+import { openBaptismExamPaperPrint } from '../../utils/baptismExamPaperPdf'
 import { lastExamPaper, examPaperPdfData } from '../../utils/baptismExamPaper'
 import { openIdCardPrint } from '../../utils/idCardPrint'
 import { imageFileToDataUrl } from '../../utils/imageDataUrl'
@@ -58,7 +58,9 @@ export default function BaptismDocumentation({ app, name, by }) {
     }
     setBusy('')
   }
-  const printExam = () => run('print', async () => downloadBaptismExamPaper(await examPaperPdfData(app, name), { onePage: true, print: true }), 'Could not prepare the exam paper. Please try again.')
+  const printExam = () => run('print', async () => {
+    if (!openBaptismExamPaperPrint(await examPaperPdfData(app, name))) setError('The browser blocked the print window. Allow pop-ups and try again.')
+  }, 'Could not prepare the exam paper. Please try again.')
   const printId = () => { setError(openIdCardPrint(idUrl, name) ? '' : 'The browser blocked the print window. Allow pop-ups and try again.') }
 
   const rows = {

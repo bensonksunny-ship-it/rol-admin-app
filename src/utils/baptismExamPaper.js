@@ -1,5 +1,7 @@
 import { subscribeBaptismExamKey } from '../services/firestore'
 import { gradeExam } from '../constants/baptismExam'
+import { baptismFieldValue } from '../constants/baptismForm'
+import { baptismRoll } from './baptismRoll'
 
 /** The latest submitted exam paper: { last, questions, answers } or null. */
 export function lastExamPaper(app) {
@@ -18,17 +20,30 @@ const readExamKey = (appId) => new Promise((resolve) => {
   if (done) unsub()
 })
 
-/** Everything downloadBaptismExamPaper needs for the latest paper (staff copy), or null. */
-export async function examPaperPdfData(app, name) {
+/** Header details of the exam sheet: cell group and baptism batch code ('' when unknown). */
+export const examPaperDetails = (app) => ({
+  cellName: String(app?.cellLeaderRequest?.cellName || (app && baptismFieldValue(app, 'cellName')) || '').trim(),
+  batch: app ? baptismRoll(app).batch || '' : '',
+})
+
+/** The latest paper as baptismExamPaperPdf.js wants it (staff copy), or null. */
+export function buildExamPaper(app, name, keyAnswers = null) {
   const paper = lastExamPaper(app)
   if (!paper) return null
   const { last, questions, answers } = paper
-  const key = last.answerKey ? null : await readExamKey(app.id)
-  const answerKey = last.answerKey || (key?.answers && key.setKey === last.setKey ? key.answers : null)
+  const answerKey = last.answerKey || keyAnswers
   const r = Number.isFinite(last.score) ? last : answerKey ? gradeExam(answers, answerKey) : null
   return {
-    name, questions, answers, answerKey, answerLabel: 'Answer given',
-    score: r ? r.score : null, total: r ? r.total : questions.length, passCount: r?.passCount ?? '—',
+    name, ...examPaperDetails(app), questions, answers, answerKey,
+    score: r ? r.score : null, total: r ? r.total : questions.length, passCount: r?.passCount,
     passed: !!r?.passed, submittedAt: last.at,
   }
+}
+
+/** Same, reading the staff-only answer key first when the paper doesn't carry it. */
+export async function examPaperPdfData(app, name) {
+  const last = lastExamPaper(app)?.last
+  if (!last) return null
+  const key = last.answerKey ? null : await readExamKey(app.id)
+  return buildExamPaper(app, name, key?.answers && key.setKey === last.setKey ? key.answers : null)
 }

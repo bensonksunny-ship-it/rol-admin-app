@@ -4145,6 +4145,17 @@ export async function setMembershipStage(entryId, stageKey, rec, by = '') {
   return value
 }
 
+/**
+ * Stage 4: the government ID number + name check (utils/idVerification.js). Kept on the
+ * application, or for a paper form in person_documents (staff only). Never on the PCS
+ * entry, which every signed-in user can read.
+ */
+export async function saveMembershipIdCheck({ applicationId = '', pcsEntryId = '', check }) {
+  if (!db || !(applicationId || pcsEntryId)) throw new Error('Missing application')
+  if (applicationId) await updateDoc(doc(db, MEMBERSHIP_APPLICATIONS, applicationId), { idVerification: check })
+  else await setDoc(doc(db, PERSON_DOCUMENTS, pcsEntryId), { pcsEntryId, idVerification: check, updatedAt: nowIso() }, { merge: true })
+}
+
 /** Stage 8: certificate & card issued → pipeline complete, person becomes a Member
  *  (membershipStatus 'member' + membership number on PCS and their profile). */
 export async function completeMembershipPipeline(entry, { membershipNumber, by = '' }) {

@@ -3,9 +3,8 @@ import { createPortal } from 'react-dom'
 import { Eye, Download, FileText, ClipboardCheck, MoreVertical, Pencil, Camera } from 'lucide-react'
 import { subscribeBaptismExamKey } from '../../services/firestore'
 import { baptismFormHtml, examApplicantName, applicantFullName } from '../../utils/baptismFormPrint'
-import { downloadBaptismExamPaper } from '../../utils/baptismExamPaperPdf'
-import { lastExamPaper, examPaperPdfData } from '../../utils/baptismExamPaper'
-import { gradeExam } from '../../constants/baptismExam'
+import { baptismExamPaperHtml, downloadBaptismExamPaper } from '../../utils/baptismExamPaperPdf'
+import { lastExamPaper, buildExamPaper, examPaperPdfData } from '../../utils/baptismExamPaper'
 import BaptismApplicationEditForm from './BaptismApplicationEditForm'
 import { baptismEditResultNote } from '../../utils/applicationPcsSync'
 
@@ -15,7 +14,6 @@ import { baptismEditResultNote } from '../../utils/applicationPcsSync'
 // shown — never an internal id.
 
 const ICON_BTN = 'inline-flex items-center justify-center w-8 h-8 rounded-lg text-[#1e3a5f] hover:bg-slate-100 disabled:text-slate-300 disabled:hover:bg-transparent disabled:cursor-not-allowed'
-const LETTERS = 'ABCDE'
 const safeName = (s) => String(s || 'Applicant').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-') || 'Applicant'
 const formFilled = (app) => !!app && app.status !== 'pending'
 
@@ -64,38 +62,23 @@ function Shell({ title, onClose, actions, children }) {
   )
 }
 
-function ExamSheet({ name, paper, keyAnswers, result }) {
-  const { questions, answers, last } = paper
-  const when = last.at ? new Date(last.at) : null
+const SHEET_W = 794; const SHEET_H = 1123 // A4 at 96 dpi
+
+/** The A4 exam sheet exactly as it prints, scaled down to fit narrow screens. */
+function ExamSheet({ paper }) {
+  const boxRef = useRef(null)
+  const [scale, setScale] = useState(1)
+  useEffect(() => {
+    const ro = new ResizeObserver(([e]) => setScale(Math.min(1, e.contentRect.width / SHEET_W)))
+    ro.observe(boxRef.current)
+    return () => ro.disconnect()
+  }, [])
   return (
-    <div className="mx-auto my-4 w-full max-w-[794px] bg-white shadow p-5 sm:p-8 text-slate-800">
-      <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Baptism Confirmation (Exam)</p>
-      <p className="text-lg font-bold text-[#1e3a5f]">{name}</p>
-      <p className="mt-1 text-sm text-slate-600">
-        {result ? <><b className="text-slate-900">{result.score} / {result.total}</b> · {result.passed ? <span className="text-emerald-700 font-semibold">Pass</span> : <span className="text-amber-800 font-semibold">Below the pass mark ({result.passCount})</span>}</> : 'Score not available yet'}
-        {when && !isNaN(when.getTime()) ? ` · Submitted ${when.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}` : ''}
-      </p>
-      <ol className="mt-4 space-y-2.5 text-sm">
-        {questions.map((q, i) => {
-          const pick = answers[q.id]
-          const answered = Number.isInteger(Number(pick)) && q.options[pick] != null
-          const right = keyAnswers && answered && Number(pick) === Number(keyAnswers[q.id])
-          return (
-            <li key={q.id} className="border-b border-slate-100 pb-2">
-              <p className="font-semibold">
-                {keyAnswers && <span className={right ? 'text-emerald-700' : 'text-red-700'}>{right ? '✓ ' : '✗ '}</span>}
-                {i + 1}. {q.text}
-              </p>
-              <p className="pl-4 text-slate-600">
-                Answer: {answered ? `${LETTERS[pick]}. ${q.options[pick]}` : <span className="italic text-slate-400">Not answered</span>}
-                {keyAnswers && !right && q.options[keyAnswers[q.id]] != null && (
-                  <span className="text-emerald-700"> · Correct: {LETTERS[keyAnswers[q.id]]}. {q.options[keyAnswers[q.id]]}</span>
-                )}
-              </p>
-            </li>
-          )
-        })}
-      </ol>
+    <div className="p-2 sm:p-4">
+      <div ref={boxRef} className="mx-auto w-full max-w-[794px] overflow-hidden bg-white shadow" style={{ height: SHEET_H * scale }}>
+        <iframe title={`Exam paper — ${paper.name}`} srcDoc={baptismExamPaperHtml(paper)} className="block border-0"
+          style={{ width: SHEET_W, height: SHEET_H, transform: `scale(${scale})`, transformOrigin: 'top left' }} />
+      </div>
     </div>
   )
 }
@@ -188,8 +171,6 @@ export default function BaptismRecordActions({ app: liveApp, name: nameProp, cla
   const keyAnswers = paper?.last.answerKey
     || (keyDoc?.answers && keyDoc.setKey === paper?.last.setKey ? keyDoc.answers : null)
   const stored = paper && Number.isFinite(paper.last.score) ? paper.last : null
-  const result = stored ? { score: stored.score, total: stored.total, passCount: stored.passCount, passed: !!stored.passed }
-    : keyAnswers ? gradeExam(paper.answers, keyAnswers) : null
 
   // One read of the staff-only key (first snapshot, then unsubscribe).
   const loadKey = () => {
@@ -204,11 +185,11 @@ export default function BaptismRecordActions({ app: liveApp, name: nameProp, cla
 
   const run = async (label, fn) => {
     setBusy(label); setError('')
-    try { await fn() } catch (e) { console.error(`Baptism records (${label})`, e); setError('Could not create the PDF. Please try again.') }
+    try { await fn() } catch (e) { console.error(`Baptism records (${label})`, e); setError('Could not create the PDF. Refresh the page and try again.') }
     setBusy('')
   }
   const downloadForm = () => run('form', () => downloadFormPdf(app, name))
-  const downloadExam = () => run('exam', async () => downloadBaptismExamPaper(await examPaperPdfData(app, name), { onePage: true }))
+  const downloadExam = () => run('exam', async () => downloadBaptismExamPaper(await examPaperPdfData(app, name)))
   const viewExam = () => { setOpen('exam'); loadKey() }
 
   const formTip = filled ? '' : ' (not submitted yet)'
@@ -247,7 +228,7 @@ export default function BaptismRecordActions({ app: liveApp, name: nameProp, cla
       {open === 'exam' && paper && (
         <Shell title={`Exam Paper — ${name}`} onClose={() => setOpen('')}
           actions={<button type="button" disabled={!!busy} onClick={downloadExam} className="min-h-[36px] px-3 rounded-lg bg-white text-[#1e3a5f] text-xs font-bold hover:bg-blue-50 disabled:opacity-60 inline-flex items-center gap-1.5"><Download className="w-4 h-4" />{busy === 'exam' ? 'Preparing…' : 'Download PDF'}</button>}>
-          <ExamSheet name={name} paper={paper} keyAnswers={keyAnswers} result={result} />
+          <ExamSheet paper={buildExamPaper(app, name, keyAnswers)} />
         </Shell>
       )}
     </>

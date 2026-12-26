@@ -3,6 +3,7 @@ import { getMemberProfile } from '../../services/firestore'
 import {
   membershipFieldValue, membershipFullName, MEMBERSHIP_DOCUMENTS, membershipDocumentProvided, membershipInHouseBaptism, hasValue,
 } from '../../constants/membershipForm'
+import { idCheckRows } from '../../utils/idVerification'
 import { childDisplayName, childAgeText } from '../../utils/familyDetails'
 
 const fmt = (d) => {
@@ -134,6 +135,9 @@ export default function MembershipApplicationPreview({ application, entry, scrol
               : <span className="text-xs text-slate-400">Not uploaded</span>}
           </li>
         </ul>
+        {idCheckRows('membership', application).map(([k, text]) => (
+          <p key={k} className="mt-2 text-sm text-slate-700 break-words"><b>{k}:</b> {text}</p>
+        ))}
         {application.signatureDataUrl && (
           <div className="mt-2">
             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Signature</p>

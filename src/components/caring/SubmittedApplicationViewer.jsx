@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { APPLICATION_TYPES, applicationStatus, eventForApplication } from '../../utils/pastoralApplications'
 import { isoToDMY } from '../../utils/date'
 import SharedDocumentsPanel from './SharedDocumentsPanel'
+import { idCheckRows } from '../../utils/idVerification'
 
 const fmtStamp = (d) => {
   const dt = d instanceof Date ? d : d ? new Date(d) : null
@@ -54,6 +55,10 @@ export default function SubmittedApplicationViewer({ type, app, events, onClose,
                 ))}
               </div>
             </section>
+          ))}
+
+          {idCheckRows(type, app).map(([k, v]) => (
+            <p key={k} className="text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 break-words"><b>{k}:</b> {v}</p>
           ))}
 
           {docs.length > 0 && (

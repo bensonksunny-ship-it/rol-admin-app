@@ -3,7 +3,9 @@
 // Stage 6 (needed so "Mark Completed" records the person as Baptised).
 //
 //   1. Baptism Application  — the candidate submits the QR form (status 'submitted').
-//   2. Verification         — Caring approves (status 'approved'); Request Info / Reject here.
+//   2. Verification         — Caring fills in the government ID number, checks the name
+//                             against it (idVerification), then approves (status 'approved').
+//                             Being on a baptism batch does not count as verified.
 //   3. Cell Leader Sign Off — Caring presses "Notify Cell Leader"; the leader confirms
 //                             readiness from their My Workspace ribbon →
 //                             cellLeaderSignoff { status: 'completed' | 'not_ready' }.
@@ -111,6 +113,11 @@ export function baptismExamResult(app) {
 /** Stage 4 done: Caring ticked "Class attended", or (older records) the exam was passed. */
 export const baptismClassDone = (app) => !!app?.classAttended?.at || !!baptismExamResult(app)?.passed
 
+/** Stage 2 done: approved, already baptised, or (older records on a batch) past this stage. */
+export const baptismVerified = (app, events = []) => app?.status === 'approved'
+  || baptismEventFor(app, events)?.status === 'completed'
+  || (baptismBatchLinked(app, events) && !!(app.cellLeaderSignoff?.status || app.cellLeaderRequest?.status || baptismClassDone(app) || baptismExamResult(app)))
+
 /**
  * Each stage's state for one application, in pipeline order:
  * [{ key, n, label, state: 'done' | 'current' | 'waiting' | 'blocked', note }]
@@ -125,7 +132,7 @@ export function resolveBaptismStages(app, events = []) {
   const exam = baptismExamResult(app)
   const ev = baptismEventFor(app, events)
   const linked = baptismBatchLinked(app, events)
-  const approved = app?.status === 'approved' || linked
+  const approved = baptismVerified(app, events)
   const rejected = app?.status === 'rejected'
   const completed = ev?.status === 'completed'
   const classDone = baptismClassDone(app) || completed

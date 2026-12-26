@@ -9,6 +9,7 @@ import { baptismExamResult } from '../../utils/baptismProgress'
 import { examErrorText } from '../../constants/baptismExam'
 import { getMemberDisplayName } from '../../utils/displayName'
 import { baptismCertificateForApplication } from '../../utils/baptismCertificateData'
+import BaptismIdVerification from './BaptismIdVerification'
 import BaptismExamReview from '../caring/BaptismExamReview'
 import BaptismDocumentation from '../caring/BaptismDocumentation'
 import BaptismCertificateDetailsModal from '../caring/BaptismCertificateDetailsModal'
@@ -42,7 +43,7 @@ async function copyText(text) {
  * to the current step) so Caring finishes a step without leaving the dashboard:
  *
  *   1 Baptism Application  → Send / Resend Application Link · Mark Submitted
- *   2 Verification         → Approve · Request Info (Approve held back from the Caring Assistant)
+ *   2 Verification         → government ID number + name check, then Approve · Request Info (Approve held back from the Caring Assistant)
  *   3 Cell Leader Sign Off → cell selector + Assign & Notify Cell Leader · Sign Off / Approve
  *   4 Baptism Class        → Mark Class Attended (opens the exam)
  *   5 Confirmation (Exam)  → the applicant presses Proceed to Exam in their application
@@ -255,19 +256,7 @@ export default function BaptismStageActions({ app, cur, events = [], rights }) {
   }
 
   if (key === 'approval') {
-    body = (
-      <>
-        {rights.canDecide ? (
-          <button type="button" disabled={!!busy} className={GREEN}
-            onClick={() => run('approve', async () => {
-              await updateApplication('baptism', app.id, { status: 'approved', decidedBy: by, decidedAt: new Date() })
-              await syncApplicationToProfile('baptism', app, by).catch(() => {})
-            }, 'Verified. Next: Cell Leader Sign Off.')}>
-            {busy === 'approve' ? 'Saving…' : 'Approve / Verify'}
-          </button>
-        ) : (
-          <span className={`${BTN} bg-amber-50 border border-amber-200 text-amber-800`}>Awaiting Director&apos;s decision</span>
-        )}
+    body = (      <BaptismIdVerification app={app} rights={rights} busy={busy} run={run}>
         <button type="button" disabled={!!busy} onClick={() => setInfoOpen((v) => !v)}
           className={`${BTN} border border-orange-200 bg-white text-orange-700 hover:bg-orange-50`}>Request Info</button>
         {infoOpen && (
@@ -284,7 +273,7 @@ export default function BaptismStageActions({ app, cur, events = [], rights }) {
             </button>
           </div>
         )}
-      </>
+      </BaptismIdVerification>
     )
   }
 

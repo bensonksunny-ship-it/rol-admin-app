@@ -8,6 +8,7 @@ import { examApplicantName } from '../utils/baptismFormPrint'
 import ExamQuestionForm from '../components/applications/ExamQuestionForm'
 import { CheckCircle2, ClipboardCheck, Download, PartyPopper, PlayCircle, RotateCcw, XCircle } from 'lucide-react'
 import { downloadBaptismExamPaper } from '../utils/baptismExamPaperPdf'
+import { examPaperDetails } from '../utils/baptismExamPaper'
 
 export function Shell({ name, children }) {
   return (
@@ -70,7 +71,7 @@ const readFlag = (key) => { try { return !!key && localStorage.getItem(key) === 
  * "You're all set for the baptism" (remembered on this device via `storageKey`).
  * Shared with the staff preview.
  */
-export function ExamResultSheet({ name, questions, answers = {}, answerKey = null, score, total, passCount, passed, submittedAt, storageKey = '', failNote = '' }) {
+export function ExamResultSheet({ name, questions, answers = {}, answerKey = null, score, total, passCount, passed, submittedAt, storageKey = '', failNote = '', details = null }) {
   const [downloaded, setDownloaded] = useState(() => readFlag(storageKey))
   const [downloading, setDownloading] = useState(false)
   const [dlError, setDlError] = useState('')
@@ -79,7 +80,7 @@ export function ExamResultSheet({ name, questions, answers = {}, answerKey = nul
   const download = async () => {
     setDownloading(true); setDlError('')
     try {
-      await downloadBaptismExamPaper({ name, questions, answers, answerKey, score, total, passCount, passed, submittedAt })
+      await downloadBaptismExamPaper({ ...details, name, questions, answers, answerKey, score, total, passCount, passed, submittedAt })
       setDownloaded(true)
       try { if (storageKey) localStorage.setItem(storageKey, '1') } catch { /* private mode */ }
     } catch (e) {
@@ -216,7 +217,7 @@ export function ExamStage({ app, name }) {
   if (app.exam?.status === 'released' && app.exam.result && lastAttempt) {
     const r = app.exam.result
     return (
-      <ExamResultSheet name={name} questions={app.examSet?.questions || []} answers={lastAttempt.answers || {}}
+      <ExamResultSheet name={name} questions={app.examSet?.questions || []} answers={lastAttempt.answers || {}} details={examPaperDetails(app)}
         answerKey={app.exam.answerKey || null} score={r.score} total={r.total} passCount={r.passCount} passed={!!r.passed}
         submittedAt={lastAttempt.at} storageKey={`baptismExamPaper:${app.id}:${app.exam.releasedAt || ''}`} />
     )
@@ -318,7 +319,7 @@ function ReexamIntro({ name, app, prev, questionCount, onStart }) {
             {showPrev ? 'Hide' : 'View'} your previous answer sheet
           </button>
           {showPrev && (
-            <ExamResultSheet name={name} questions={prev.questions} answers={prev.answers || {}} answerKey={prev.answerKey || null}
+            <ExamResultSheet name={name} questions={prev.questions} answers={prev.answers || {}} details={examPaperDetails(app)} answerKey={prev.answerKey || null}
               score={prev.score} total={prev.total} passCount={passCount} passed={false} submittedAt={prev.at}
               failNote="This was your previous exam. Press Start Re-examination above when you are ready." />
           )}

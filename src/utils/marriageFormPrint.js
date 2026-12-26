@@ -5,6 +5,7 @@ import {
   marriageFieldValue, marriagePersonKey, marriageSides, marriageFormApplicant, marriageApplicantName,
   marriagePartnerName, marriageInHouseBaptism, hasValue,
 } from '../constants/marriageForm'
+import { idCheckRows } from './idVerification'
 
 const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 // DD/MM/YYYY, as on the paper form.
@@ -133,6 +134,7 @@ export function openMarriageFormPrint(app) {
         const inHouse = marriageInHouseBaptism(app, d)
         return `<div>${docs[d.key] || inHouse ? '☑' : '☐'} ${i + 1}. ${esc(marriageDocumentLabel(d, sides))}${inHouse ? `: ${esc(inHouse)} (certificate not required)` : ''}</div>`
       }).join('')}
+      ${idCheckRows('marriage', app).map(([k, v]) => `<div style="margin-top:3px"><b>${esc(k)}:</b> ${esc(v)}</div>`).join('')}
       <div style="font-size:8.5px;color:#475569;margin-top:4px"><b>Note:</b> ${esc(MARRIAGE_DOCUMENTS_NOTE)}</div>
     </td></tr></table>
   </section>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getAllCellGroupMembers, getCellGroups, requestBaptismCellSignoff, extendBaptismExam, assignBaptismExamSet, interviewCoveredMessage } from '../../services/firestore'
 import { findPcsCellMember } from '../../utils/pcsEngagement'
-import { baptismExamResult, baptismExamLink, baptismClassDone } from '../../utils/baptismProgress'
+import { baptismExamResult, baptismExamLink, baptismClassDone, baptismVerified } from '../../utils/baptismProgress'
 import { examSetLabel, examErrorText } from '../../constants/baptismExam'
 import { getMemberDisplayName } from '../../utils/displayName'
 import BaptismExamReview from './BaptismExamReview'
@@ -87,7 +87,7 @@ export default function BaptismStagesPanel({ app, entry, by }) {
             ✓ Ready — signed off by <b>{signoff.by || 'the cell leader'}</b>{signoff.at ? ` on ${fmt(signoff.at)}` : ''}.
             {signoff.notes && <span className="block text-xs text-slate-500 mt-1">“{signoff.notes}”</span>}
           </p>
-        ) : !(app.status === 'approved' || app.linkedEventId) && !req?.status ? (
+        ) : !baptismVerified(app) && !req?.status ? (
           <p className="text-xs text-slate-400">Opens once the application is verified (Stage 2).</p>
         ) : (
           <>

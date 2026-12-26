@@ -3,6 +3,7 @@ import {
   BAPTISM_PASTOR_SIGNOFF, baptismFieldValue, visibleBaptismFields, hasValue,
 } from '../constants/baptismForm'
 import { baptismRoll } from './baptismRoll'
+import { idCheckRows } from './idVerification'
 
 const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const fmtDate = (d) => {
@@ -100,6 +101,7 @@ export function baptismFormHtml(app, { autoPrint = false } = {}) {
 
     <div style="margin-top:auto;padding-top:14px">
       <div style="font-size:8.5px;font-weight:800;text-transform:uppercase;letter-spacing:.15em;color:#475569;border-bottom:1.5px solid #475569;padding-bottom:3px">For Office Use</div>
+      ${idCheckRows('baptism', app).map(([k, v]) => `<div style="font-size:10.5px;color:#1f2937;margin-top:5px"><b>${esc(k)}:</b> ${esc(v)}</div>`).join('')}
       <div style="display:flex;justify-content:space-between;gap:20px;margin-top:6px">
         <div style="flex:1">
           <div style="font-size:7.5px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:#64748b">Notes</div>

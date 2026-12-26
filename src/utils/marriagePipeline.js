@@ -29,7 +29,7 @@ export const MARRIAGE_STAGES = [
   { key: 'application',      n: 3,  label: 'Application',             auto: true,
     detail: 'On a Marriage event, form submitted, suggested changes reviewed' },
   { key: 'verification',     n: 4,  label: 'Verification',            who: 'caring', action: 'Verify Documents',
-    detail: 'Legal ID, baptism proof and membership checked' },
+    detail: 'Legal ID number and name, baptism proof and membership checked' },
   { key: 'directorMeeting',  n: 5,  label: 'Meeting with Caring Director', who: 'decide', action: 'Record Meeting',
     detail: 'Meeting held; premarital counselling scheduled' },
   { key: 'cellLeaderSigning', n: 6, label: 'Cell Leader Signing',     who: 'caring', auto: true, action: 'Cell Leader Signature',
@@ -51,7 +51,6 @@ export const MARRIAGE_STAGES = [
 ]
 export const MARRIAGE_STAGE_COUNT = MARRIAGE_STAGES.length
 
-export const LEGAL_ID_TYPES = ['Aadhaar', 'Passport', 'Voter ID', 'Driving Licence']
 export const BOARD_DECISIONS = ['Approved', 'Deferred']
 
 const fmt = (d) => {

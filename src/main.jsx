@@ -97,6 +97,12 @@ if (import.meta.env.DEV && 'serviceWorker' in navigator) {
   })
 }
 
+// Some parts (PDF downloads) load on demand. After an app update their old files are gone
+// from the server, so a tab opened before it can't load them until it is refreshed.
+window.addEventListener('vite:preloadError', () => {
+  if (navigator.onLine && window.confirm('The app has been updated. Refresh now, then try again? Anything typed but not saved will be lost.')) window.location.reload()
+})
+
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <Root />

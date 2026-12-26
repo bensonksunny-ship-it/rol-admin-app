@@ -3,6 +3,7 @@ import {
   MEMBERSHIP_PREFILL_FIELDS, MEMBERSHIP_APPLICANT_FIELDS, MEMBERSHIP_DOCUMENTS, MEMBERSHIP_DECISIONS,
   membershipFieldValue, membershipFullName, membershipDocumentProvided, membershipInHouseBaptism, hasValue,
 } from '../constants/membershipForm'
+import { idCheckRows } from './idVerification'
 
 const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 // DD/MM/YYYY, as printed on the paper form.
@@ -114,6 +115,7 @@ export function openMembershipFormPrint(app, { verification } = {}) {
       <tr><td colspan="2" style="border:1px solid #334155;padding:5px 7px">
         <div style="font-size:8px;font-weight:700;color:#475569">Documents to be presented with the form</div>
         <div style="font-size:10.5px;color:#0f172a;margin-top:2px">${docs}</div>
+        ${idCheckRows('membership', app).map(([k, v]) => `<div style="font-size:10.5px;color:#0f172a;margin-top:3px"><b>${esc(k)}:</b> ${esc(v)}</div>`).join('')}
       </td></tr>
     </table>
 

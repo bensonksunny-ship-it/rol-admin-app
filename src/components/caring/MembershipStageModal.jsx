@@ -2,21 +2,23 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useAuth } from '../../context/AuthContext'
 import { canMakeCaringDecisions } from '../../utils/access'
-import { getPCSEntries, requestMembershipInterview, getAllCellGroupMembers, getCellGroups, requestCellLeaderApproval, interviewCoveredMessage, getMemberProfile, returnMembershipApplicationForRevision } from '../../services/firestore'
+import { getPCSEntries, requestMembershipInterview, getAllCellGroupMembers, getCellGroups, requestCellLeaderApproval, interviewCoveredMessage, getMemberProfile, returnMembershipApplicationForRevision, saveMembershipIdCheck, subscribePersonDocuments } from '../../services/firestore'
 import { findPcsCellMember } from '../../utils/pcsEngagement'
 import { auth } from '../../lib/firebase'
 import MembershipApplicationPreview from './MembershipApplicationPreview'
 import BaptismProofStatus from './BaptismProofStatus'
 import { inHouseBaptism } from '../../utils/baptismCertificate'
 import IdProofAttachment from './IdProofAttachment'
+import IdCheckFields from './IdCheckFields'
+import { idCheckMissing, idCheckRecord, idCheckRows } from '../../utils/idVerification'
 import SharedDocumentsPanel from './SharedDocumentsPanel'
 import MembershipPaymentProof from './MembershipPaymentProof'
 import ConductInterviewModal from '../workspace/ConductInterviewModal'
 import { VERIFICATION_CHECKLIST, revisionItem, flaggedItemsText, membershipRevisionLink } from '../../constants/membershipRevision'
-import { membershipFieldValue, MEMBERSHIP_DEPOSIT_AMOUNT, depositReceiptNo } from '../../constants/membershipForm'
+import { membershipFieldValue, membershipFullName, MEMBERSHIP_DEPOSIT_AMOUNT, depositReceiptNo } from '../../constants/membershipForm'
 import { advanceBlockReason, currentStage } from '../../utils/membershipPipeline'
 import { deaconStatusOf } from '../../utils/deaconOffice'
-import { getMemberDisplayName } from '../../utils/displayName'
+import { getMemberDisplayName, getOfficialName } from '../../utils/displayName'
 import DateInput from '../DateInput'
 
 const todayIso = () => new Date().toISOString().slice(0, 10)
@@ -402,7 +404,32 @@ export default function MembershipStageModal({
   const [memberNo, setMemberNo] = useState(entry.membershipNumber || '')
   // Stage 4 item 4: security deposit receipt (shown on the Full Application Record).
   const [deposit, setDeposit] = useState({ receiptNo: depositReceiptNo(), amount: String(MEMBERSHIP_DEPOSIT_AMOUNT), mode: 'Cash', reference: '', date: todayIso(), receivedBy: by || '' })
-  const allChecked = VERIFICATION_CHECKLIST.every((c) => isChecked(c.key))
+  // Stage 4 item 2: the ID card's number, and its name against the application's.
+  const idName = membershipFullName(application) || getOfficialName(entry)
+  const [idEdit, setIdEdit] = useState({})
+  const [paperIdCheck, setPaperIdCheck] = useState(null) // no online application
+  const [savingId, setSavingId] = useState(false)
+  const [idError, setIdError] = useState('')
+  useEffect(() => {
+    if (stage.key !== 'verification' || application?.id) return undefined
+    return subscribePersonDocuments(entry.id, (d) => setPaperIdCheck(d?.idVerification || null), () => {})
+  }, [stage.key, application?.id, entry.id])
+  const savedIdCheck = application?.id ? application.idVerification : paperIdCheck
+  const idCheck = { ...(savedIdCheck || {}), ...idEdit }
+  const idMissing = idCheckMissing(idCheck, idName)
+  const completeVerification = async (rec) => {
+    setSavingId(true); setIdError('')
+    try {
+      await saveMembershipIdCheck({ applicationId: application?.id, pcsEntryId: entry.id, check: idCheckRecord(idCheck, by) })
+      done(rec)
+    } catch (e) {
+      console.error('saveMembershipIdCheck', e)
+      setIdError(e?.code === 'permission-denied' ? "You don't have permission to save the ID check." : 'Could not save the ID check. Please try again.')
+    }
+    setSavingId(false)
+  }
+  const allTicked = VERIFICATION_CHECKLIST.every((c) => isChecked(c.key))
+  const allChecked = allTicked && !idMissing.length
   const btn = 'w-full min-h-[44px] rounded-xl bg-indigo-600 text-white text-sm font-bold hover:bg-indigo-700 disabled:opacity-50'
   const inp = 'w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white'
   const done = (rec) => { onComplete(stage, rec); onClose() }
@@ -438,6 +465,7 @@ export default function MembershipStageModal({
               {stage.extra?.acceptedJesus && <div className="text-xs">Cell leader's call checklist: all 3 confirmed{stage.extra.notes ? ` · "${stage.extra.notes}"` : ''}</div>}
               {stage.extra?.interviewDate && <div className="text-xs">Interview held {fmt(stage.extra.interviewDate)}{stage.extra.interviewer ? ` · Deacon ${stage.extra.interviewer}` : ''}</div>}
               {stage.extra?.checklist && <div className="text-xs">All {VERIFICATION_CHECKLIST.length} verification checks ticked</div>}
+              {isVerification && idCheckRows('membership', { idVerification: savedIdCheck }).map(([k, v]) => <div key={k} className="text-xs">{k}: {v}</div>)}
             </div>
           ) : stage.auto ? (
             <p className="text-sm text-slate-500 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">Completes automatically from church records — nothing to do here.</p>
@@ -515,6 +543,12 @@ export default function MembershipStageModal({
                     {c.key === 'idCopy' && !flagged && (
                       <IdProofAttachment application={application} by={by} canPurge={canCaring || canPastor} />
                     )}
+                    {c.key === 'idCopy' && !flagged && (
+                      <div className="px-3 pb-3">
+                        <IdCheckFields name={idName} value={idCheck} disabled={savingId} onChange={(patch) => setIdEdit((v) => ({ ...v, ...patch }))}
+                          mismatchHelp={application?.id ? 'Flag item 1 and return the application so they can correct their name.' : 'Correct the Official Name on their PCS profile first.'} />
+                      </div>
+                    )}
                     {/* Already on file from another application of this person (shared vault) */}
                     {c.key === 'idCopy' && !flagged && !application?.documents?.idProof && (
                       <div className="pl-7 pr-1 pb-1"><SharedDocumentsPanel app={application} only={['idProof']} title="Already on file" compact /></div>
@@ -569,7 +603,7 @@ export default function MembershipStageModal({
                   </div>
                 )
               })}
-              <button type="button" disabled={busy || !allChecked} onClick={() => done({
+              <button type="button" disabled={busy || savingId || !allChecked} onClick={() => completeVerification({
                 verifiedBy: by,
                 verifierUid: auth?.currentUser?.uid || '',
                 verifiedAt: new Date().toISOString(),
@@ -578,8 +612,10 @@ export default function MembershipStageModal({
                 ...(baptisedInHouse ? { baptismInHouse: true } : {}),
                 deposit: Object.fromEntries(Object.entries(deposit).map(([k, v]) => [k, String(v || '').trim()])),
               })} className={btn}>
-                Mark Verification Complete
+                {savingId ? 'Saving…' : 'Mark Verification Complete'}
               </button>
+              {allTicked && idMissing.length > 0 && <p className="text-[11px] text-amber-700 text-center">ID card, still needed: {idMissing.join(', ')}.</p>}
+              {idError && <p className="text-xs text-red-600 text-center">{idError}</p>}
               {!allChecked && (
                 <>
                   <button type="button" disabled={returning || !flaggedCodes.length || !application?.id || application.status === 'pending'} onClick={returnForRevision}
