@@ -5,7 +5,7 @@ import {
   addDepartmentEvent,
   updateDepartmentEvent,
   deleteDepartmentEvent,
-  syncChristmasAppTheme,
+  syncEventAppTheme,
   eventChristmasThemeOn,
   getCellGroups,
   getCellGroupMembers,
@@ -18,32 +18,8 @@ import NonCellAttendeesCard from './NonCellAttendeesCard'
 import EventLiveShareButton from './EventLiveShareButton'
 import EventPublishButton from './EventPublishButton'
 import useEventLiveSync from './useEventLiveSync'
+import { isNewYearEvent, eventNewYearThemeOn } from '../../utils/newYearTheme'
 import { CalendarDays, CheckCircle2, ClipboardPaste, Clock, Pencil, PartyPopper, Play, RotateCcw, SkipForward, Timer as TimerIcon, ListChecks, Plus, Radio, Sparkles, Trash2, Users, Wallet } from 'lucide-react'
-
-// ── Events tab look: a colour per event (by type word in the name, else a stable pick) ──
-const EVENT_ACCENTS = {
-  rose: { stripe: 'bg-rose-500', badge: 'bg-gradient-to-br from-rose-500 to-pink-500', soft: 'bg-rose-50 text-rose-700', ring: 'ring-rose-300 border-rose-200 bg-rose-50/60' },
-  emerald: { stripe: 'bg-emerald-500', badge: 'bg-gradient-to-br from-emerald-500 to-teal-500', soft: 'bg-emerald-50 text-emerald-700', ring: 'ring-emerald-300 border-emerald-200 bg-emerald-50/60' },
-  amber: { stripe: 'bg-amber-500', badge: 'bg-gradient-to-br from-amber-500 to-orange-500', soft: 'bg-amber-50 text-amber-700', ring: 'ring-amber-300 border-amber-200 bg-amber-50/60' },
-  violet: { stripe: 'bg-violet-500', badge: 'bg-gradient-to-br from-violet-500 to-indigo-500', soft: 'bg-violet-50 text-violet-700', ring: 'ring-violet-300 border-violet-200 bg-violet-50/60' },
-  sky: { stripe: 'bg-sky-500', badge: 'bg-gradient-to-br from-sky-500 to-blue-500', soft: 'bg-sky-50 text-sky-700', ring: 'ring-sky-300 border-sky-200 bg-sky-50/60' },
-}
-const ACCENT_RULES = [
-  [/anniversar|wedding|valentine|love/i, 'rose'],
-  [/christmas|carol|harvest|thanks/i, 'emerald'],
-  [/easter|good friday|new year|watch ?night|festival|celebrat/i, 'amber'],
-  [/conference|camp|retreat|seminar|revival|crusade|convention/i, 'violet'],
-  [/youth|kids|children|vbs|sports|outing|picnic/i, 'sky'],
-]
-function eventAccent(ev) {
-  const name = String(ev?.name || '')
-  const hit = ACCENT_RULES.find(([re]) => re.test(name))
-  if (hit) return EVENT_ACCENTS[hit[1]]
-  const keys = Object.keys(EVENT_ACCENTS)
-  let h = 0
-  for (const ch of String(ev?.id || name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0
-  return EVENT_ACCENTS[keys[h % keys.length]]
-}
 
 /** The event's day: its set date ('YYYY-MM-DD'), else when it was created. */
 function eventDay(ev) {
@@ -73,7 +49,7 @@ function nearestEventId(events) {
 /** Live stage of an event from its programs' recorded start times. */
 function eventLiveStatus(ev) {
   const programs = Array.isArray(ev?.programs) ? ev.programs : []
-  if (!programs.length) return { key: 'empty', label: 'No programs', detail: 'Add programs to run it live', pill: 'bg-slate-100 text-slate-500' }
+  if (!programs.length) return { key: 'empty', label: 'No programs', detail: '', pill: 'bg-slate-100 text-slate-500' }
   const sorted = [...programs].sort((a, b) => Number(a.programNo ?? 0) - Number(b.programNo ?? 0))
   const started = sorted.filter((p) => p.realtime?.startAtMs != null)
   if (!started.length) return { key: 'ready', label: 'Not started', detail: `${sorted.length} program${sorted.length === 1 ? '' : 's'} ready`, pill: 'bg-indigo-50 text-indigo-600' }
@@ -168,12 +144,14 @@ export default function EventManagementTabs({ activeTab, department, canEdit, us
     getDepartmentEvents(department.name)
       .then((list) => {
         setDeptEvents(list)
+        // A New Year event published before the New Year theme existed picks it up here.
+        if (canEdit) list.filter((e) => e.isPublished && isNewYearEvent(e)).forEach((e) => syncEventAppTheme(e, e.publishedBy).catch(() => {}))
         // Default to the event nearest today; keep a choice already made.
         setSelectedEventId((cur) => (cur && list.some((e) => e.id === cur) ? cur : nearestEventId(list)))
       })
       .catch(() => setDeptEvents([]))
       .finally(() => setEventsLoading(false))
-  }, [activeTab, department])
+  }, [activeTab, department, canEdit])
 
 
   useEffect(() => { setLiveConfirmOpen(false) }, [selectedEventId])
@@ -330,7 +308,6 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                         {deptEvents.length} event{deptEvents.length === 1 ? '' : 's'}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-500">Plan programs, budget and team, then run them live.</p>
                   </div>
                 </div>
                 {canEdit && (
@@ -417,15 +394,9 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                       <p className="mt-2 text-sm font-semibold text-slate-600">No events yet</p>
                       {canEdit && <p className="text-xs text-slate-500">Use + Add Event to create the first one.</p>}
                     </div>
-                  ) : (() => {
-                    const cur = deptEvents.find((e) => e.id === selectedEventId)
-                    const acc = cur ? eventAccent(cur) : null
-                    const live = cur ? eventLiveStatus(cur) : null
-                    const day = cur ? eventDay(cur) : null
-                    const count = cur?.programs?.length || 0
-                    return (
-                      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-3">
-                        <label className="flex-1 min-w-0 flex flex-col gap-1">
+                  ) : (
+                      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-3 sm:p-4">
+                        <label className="min-w-0 flex flex-col gap-1">
                           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Event</span>
                           <select
                             value={selectedEventId || ''}
@@ -443,23 +414,8 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                             })}
                           </select>
                         </label>
-                        {cur && (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {day && (
-                              <span className={`text-[11px] font-semibold px-2.5 py-1 rounded-full ${acc.soft}`}>{format(day, 'd MMM yyyy')}</span>
-                            )}
-                            <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600">
-                              {count} program{count === 1 ? '' : 's'}
-                            </span>
-                            <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full ${live.pill}`}>
-                              {live.key === 'live' && <span className="w-1.5 h-1.5 rounded-full bg-pink-500 animate-pulse" aria-hidden="true" />}
-                              {live.label}
-                            </span>
-                          </div>
-                        )}
                       </div>
-                    )
-                  })()}
+                  )}
                   <div className="w-full min-w-0 bg-white rounded-2xl border border-slate-200 shadow-sm p-3 sm:p-6">
                     {!selectedEventId ? (
                       <div className="space-y-4">
@@ -489,7 +445,7 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                       <>
                         {(() => {
                           const ev = deptEvents.find((e) => e.id === selectedEventId) || {}
-                          const acc = eventAccent(ev)
+                          const day = eventDay(ev)
                           const live = eventLiveStatus({ programs: eventForm.programs })
                           const totalMins = eventForm.programs.reduce((s, p) => s + (Number(p.duration) || 0), 0)
                           const start = normalizeTimeToHHmm(eventForm.programScheduleStartTime)
@@ -500,40 +456,28 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                               key: 'schedule', icon: Clock, label: 'Date & schedule', tab: 'program',
                               cls: 'from-sky-50 to-blue-50 border-sky-200', iconCls: 'bg-sky-500', labelCls: 'text-sky-700',
                               value: start ? `Starts ${start}` : 'Start time —',
-                              sub: ev.createdAt ? `Created ${format(ev.createdAt, 'd MMM yyyy')}` : '',
+                              sub: day ? format(day, 'dd/MM/yyyy') : '',
                             },
                             {
                               key: 'budget', icon: Wallet, label: 'Budget', tab: 'budget',
                               cls: 'from-emerald-50 to-teal-50 border-emerald-200', iconCls: 'bg-emerald-500', labelCls: 'text-emerald-700',
                               value: budgetLine || 'Not planned',
-                              sub: teamLine ? `Team: ${teamLine}` : 'Team not set',
+                              sub: teamLine ? `Team: ${teamLine}` : '',
                             },
                             {
                               key: 'programs', icon: ListChecks, label: 'Programs', tab: 'program',
                               cls: 'from-amber-50 to-orange-50 border-amber-200', iconCls: 'bg-amber-500', labelCls: 'text-amber-700',
                               value: `${eventForm.programs.length} program${eventForm.programs.length === 1 ? '' : 's'}`,
-                              sub: totalMins ? `${totalMins} min planned` : 'No durations yet',
+                              sub: totalMins ? `${totalMins} min planned` : '',
                             },
                             {
                               key: 'live', icon: Radio, label: 'Live stage', tab: null,
                               cls: 'from-purple-50 to-pink-50 border-purple-200', iconCls: 'bg-gradient-to-br from-purple-500 to-pink-500', labelCls: 'text-purple-700',
-                              value: live.label, sub: live.detail,
+                              value: live.key === 'empty' ? 'Not started' : live.label, sub: live.detail,
                             },
                           ]
                           return (
-                            <div className="mb-5 space-y-4">
-                              <div className="flex items-center gap-3 min-w-0">
-                                <span className={`w-10 h-10 flex-shrink-0 rounded-xl text-white flex items-center justify-center shadow-sm ${acc.badge}`}>
-                                  <Sparkles size={18} />
-                                </span>
-                                <div className="min-w-0">
-                                  <h3 className="text-lg font-bold text-slate-900 truncate">{ev.name || eventForm.name || 'Untitled'}</h3>
-                                  <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full ${live.pill}`}>
-                                    {live.key === 'live' && <span className="w-1.5 h-1.5 rounded-full bg-pink-500 animate-pulse" aria-hidden="true" />}
-                                    {live.label}
-                                  </span>
-                                </div>
-                              </div>
+                            <div className="mb-5">
                               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
                                 {cards.map(({ key, icon, label, tab, cls, iconCls, labelCls, value, sub }) => {
                                   const Icon = icon
@@ -561,51 +505,37 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                         {canEdit && selectedEventFull && (() => {
                           // Publish Event + Enable Christmas App Theme: a published event with the
                           // theme on (default on when its name says Christmas) turns on snow + Santa
-                          // for every signed-in user until its date passes.
+                          // for every signed-in user. A New Year event gets the New Year theme instead.
                           const ev = selectedEventFull
-                          const themeOn = eventChristmasThemeOn(ev)
-                          const live = ev.isPublished && themeOn && (!ev.date || ev.date >= format(new Date(), 'yyyy-MM-dd'))
+                          const newYear = isNewYearEvent(ev)
+                          const themeOn = newYear ? eventNewYearThemeOn(ev) : eventChristmasThemeOn(ev)
                           const save = async (patch) => {
                             const next = { ...ev, ...patch }
                             setDeptEvents((prev) => prev.map((e) => (e.id === ev.id ? next : e)))
                             try {
                               await updateDepartmentEvent(ev.id, patch)
-                              await syncChristmasAppTheme(next, userProfile?.displayName || userProfile?.name || '')
+                              await syncEventAppTheme(next, userProfile?.displayName || userProfile?.name || '')
                             } catch {
                               setDeptEvents((prev) => prev.map((e) => (e.id === ev.id ? ev : e)))
                               alert('Could not save. Please try again.')
                             }
                           }
-                          const Switch = ({ on, label, hint, onClick, tone }) => (
+                          const Switch = ({ on, label, onClick, tone }) => (
                             <button type="button" role="switch" aria-checked={on} onClick={onClick}
-                              className={`flex items-center justify-between gap-3 min-h-[52px] px-3 py-2 rounded-xl border text-left transition ${on ? tone : 'border-slate-200 bg-white hover:bg-slate-50'}`}>
-                              <span className="min-w-0">
-                                <span className="block text-sm font-semibold text-slate-800">{label}</span>
-                                <span className="block text-xs text-slate-500">{hint}</span>
-                              </span>
+                              className={`flex items-center justify-between gap-3 min-h-[44px] px-3 py-2 rounded-xl border text-left transition ${on ? tone : 'border-slate-200 bg-white hover:bg-slate-50'}`}>
+                              <span className="min-w-0 text-sm font-semibold text-slate-800">{label}</span>
                               <span aria-hidden="true" className={`relative w-11 h-6 flex-shrink-0 rounded-full transition ${on ? 'bg-emerald-600' : 'bg-slate-300'}`}>
                                 <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${on ? 'left-[22px]' : 'left-0.5'}`} />
                               </span>
                             </button>
                           )
                           return (
-                            <div className="mb-4 space-y-2">
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <div className="mb-4 grid grid-cols-1 sm:grid-cols-2 gap-2">
                                 <Switch on={ev.isPublished} label="Publish Event" tone="border-emerald-200 bg-emerald-50/60"
-                                  hint={ev.isPublished ? `Published${ev.publishedBy ? ` by ${ev.publishedBy}` : ''}${ev.publishedAt instanceof Date ? ` on ${format(ev.publishedAt, 'dd/MM/yyyy')}` : ''} · every department sees the program` : 'Draft: not published yet'}
                                   onClick={() => (!ev.isPublished || window.confirm('Unpublish this event? Other departments stop seeing its program until it is published again.')) && save({ isPublished: !ev.isPublished, publishedBy: userProfile?.displayName || userProfile?.name || '', ...(!ev.isPublished ? { publishedAt: new Date() } : {}) })} />
-                                <Switch on={themeOn} label="🎄 Enable Christmas App Theme" tone="border-red-200 bg-red-50/60"
-                                  hint="Snow, Santa and festive colours for everyone while published"
-                                  onClick={() => save({ christmasTheme: !themeOn })} />
+                                <Switch on={themeOn} label={newYear ? '🎆 Enable New Year App Theme' : '🎄 Enable Christmas App Theme'} tone={newYear ? 'border-amber-200 bg-amber-50/60' : 'border-red-200 bg-red-50/60'}
+                                  onClick={() => save(newYear ? { newYearTheme: !themeOn } : { christmasTheme: !themeOn })} />
                               </div>
-                              {live ? (
-                                <p className="text-xs font-semibold text-red-700 bg-gradient-to-r from-red-50 via-amber-50 to-emerald-50 border border-red-100 rounded-lg px-3 py-2">
-                                  🎅 Christmas theme is on across the app for every user until 25/12/{(ev.date || format(new Date(), 'yyyy')).slice(0, 4)}.
-                                </p>
-                              ) : themeOn && !ev.isPublished ? (
-                                <p className="text-xs text-slate-500 px-1">Publish the event to turn the Christmas theme on for everyone.</p>
-                              ) : null}
-                            </div>
                           )
                         })()}
                         <div className="flex items-center gap-2 overflow-x-auto scrollbar-hide whitespace-nowrap border-b border-slate-200 pb-3 mb-4">
@@ -648,7 +578,31 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                         {eventSubTab === 'program' && (
                           <div className="space-y-4">
                             <div className="flex flex-wrap items-center justify-between gap-3">
-                              <h3 className="text-sm font-semibold text-slate-800">Program</h3>
+                              <div className="w-full sm:w-auto flex items-center gap-3">
+                                <label htmlFor="event-schedule-start" className="flex-shrink-0 text-sm font-semibold text-slate-700">Schedule starts at</label>
+                                <input
+                                  id="event-schedule-start"
+                                  type="time"
+                                  disabled={!canEdit}
+                                  value={normalizeTimeToHHmm(eventForm.programScheduleStartTime)}
+                                  onChange={async (e) => {
+                                    const v = e.target.value
+                                    setEventForm((f) => ({ ...f, programScheduleStartTime: v }))
+                                    if (!selectedEventId || !canEdit) return
+                                    try {
+                                      await updateDepartmentEvent(selectedEventId, { programScheduleStartTime: v })
+                                      setDeptEvents((prev) =>
+                                        prev.map((ev) =>
+                                          ev.id === selectedEventId ? { ...ev, programScheduleStartTime: v } : ev
+                                        )
+                                      )
+                                    } catch {
+                                      alert('Failed to save schedule start time')
+                                    }
+                                  }}
+                                  className="flex-1 min-w-0 sm:flex-none sm:w-40 min-h-[44px] px-3 py-2 border border-slate-300 bg-white rounded-lg text-sm disabled:bg-slate-100"
+                                />
+                              </div>
                               {canEdit && (
                                 <div className="flex flex-wrap gap-2">
                                   <button
@@ -673,42 +627,7 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                               )}
                             </div>
 
-                            <div className="bg-sky-50/60 border border-sky-100 rounded-xl p-4 space-y-3">
-                              <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3">
-                                <label htmlFor="event-schedule-start" className="text-sm font-semibold text-slate-700">
-                                  Schedule starts at <span className="font-normal text-slate-500">(set once for this event)</span>
-                                </label>
-                                <input
-                                  id="event-schedule-start"
-                                  type="time"
-                                  disabled={!canEdit}
-                                  value={normalizeTimeToHHmm(eventForm.programScheduleStartTime)}
-                                  onChange={async (e) => {
-                                    const v = e.target.value
-                                    setEventForm((f) => ({ ...f, programScheduleStartTime: v }))
-                                    if (!selectedEventId || !canEdit) return
-                                    try {
-                                      await updateDepartmentEvent(selectedEventId, { programScheduleStartTime: v })
-                                      setDeptEvents((prev) =>
-                                        prev.map((ev) =>
-                                          ev.id === selectedEventId ? { ...ev, programScheduleStartTime: v } : ev
-                                        )
-                                      )
-                                    } catch {
-                                      alert('Failed to save schedule start time')
-                                    }
-                                  }}
-                                  className="w-full sm:w-40 min-h-[44px] px-3 py-2 border border-slate-300 bg-white rounded-lg text-sm disabled:bg-slate-100"
-                                />
-                              </div>
-                              <p className="text-xs leading-relaxed text-slate-500 border-t border-sky-100 pt-3">
-                                Each program’s start and end are worked out from this time plus the durations, in program-number order — so Add Program only asks for a duration.
-                              </p>
-                            </div>
-
-                            {eventForm.programs.length === 0 ? (
-                              <p className="text-sm text-slate-500">No programs yet. Add your first program to enable Live Control timer.</p>
-                            ) : (<>
+                            {eventForm.programs.length > 0 && (<>
                               <ul className="sm:hidden space-y-2">
                                 {(() => {
                                   const sorted = [...eventForm.programs].sort(

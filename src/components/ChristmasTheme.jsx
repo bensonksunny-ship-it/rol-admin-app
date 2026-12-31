@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Snowflake, X } from 'lucide-react'
 import { subscribeAppTheme, christmasThemeLive } from '../services/firestore'
+import { newYearThemeLive } from '../utils/newYearTheme'
+import NewYearTheme from './NewYearTheme'
 
 // Christmas app theme (Dec 2026): while a published Christmas event has the theme
 // on (settings/app_theme, written from Event Management), the login page and every
@@ -10,7 +12,8 @@ import { subscribeAppTheme, christmasThemeLive } from '../services/firestore'
 // (christmasThemeLive). Snow is pointer-events: none and sits under modals; the
 // small snowflake button pauses snow + Santa on this device; ✕ on the bubble
 // tucks Santa away for this browser session. Reduced-motion users get Santa
-// standing still and no snow.
+// standing still and no snow. A live New Year theme (settings/app_theme.newYear)
+// takes over from Christmas: see NewYearTheme.
 
 const FX_KEY = 'rol_xmas_fx'
 const SANTA_KEY = 'rol_xmas_santa_hidden'
@@ -144,6 +147,7 @@ function SantaFigure() {
  */
 export default function ChristmasTheme({ variant = 'app' }) {
   const [theme, setTheme] = useState(null)
+  const [newYear, setNewYear] = useState(null)
   const [fxOn, setFxOn] = useState(() => {
     try { return localStorage.getItem(FX_KEY) !== 'off' } catch { return true }
   })
@@ -153,8 +157,9 @@ export default function ChristmasTheme({ variant = 'app' }) {
   const [bubble, setBubble] = useState(true)
   const [now] = useState(() => new Date())
 
-  useEffect(() => subscribeAppTheme((t) => setTheme(t?.christmas || null)), [])
-  const live = christmasThemeLive(theme)
+  useEffect(() => subscribeAppTheme((t) => { setTheme(t?.christmas || null); setNewYear(t?.newYear || null) }), [])
+  const newYearLive = newYearThemeLive(newYear)
+  const live = !newYearLive && christmasThemeLive(theme)
 
   useEffect(() => {
     const el = document.documentElement
@@ -169,6 +174,7 @@ export default function ChristmasTheme({ variant = 'app' }) {
     return () => clearTimeout(t)
   }, [live, bubble, variant])
 
+  if (newYearLive) return <NewYearTheme year={Number(newYear.year)} variant={variant} />
   if (!live) return null
   const toggleFx = () => {
     const next = !fxOn

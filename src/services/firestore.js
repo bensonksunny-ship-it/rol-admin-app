@@ -32,6 +32,7 @@ import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage
 import { auth, db, storage, functions, httpsCallable } from '../lib/firebase'
 import { ROLES, deriveRoleFromPositions, departmentNameVariants } from '../constants/roles'
 import { renameEventParticipants } from '../utils/caringEventNames'
+import { isNewYearEvent, eventNewYearThemeOn, newYearOf, newYearThemeEnd, newYearThemeLive } from '../utils/newYearTheme'
 import { categorizeMemberByAttendance } from '../utils/cellMemberCategory'
 import { unlockDocId } from '../utils/financeEntryLock'
 import { normalizeEngagementType } from '../utils/pcsEngagement'
@@ -1242,11 +1243,12 @@ export async function getDepartmentEvents(department) {
       time: x.time || '',
       venue: x.venue || '',
       theme: x.theme || '',
-      // Publish Event + Enable Christmas App Theme (see syncChristmasAppTheme).
+      // Publish Event + Enable Christmas / New Year App Theme (see syncEventAppTheme).
       isPublished: x.isPublished === true,
       publishedAt: toDate(x.publishedAt),
       publishedBy: x.publishedBy || '',
       christmasTheme: typeof x.christmasTheme === 'boolean' ? x.christmasTheme : null,
+      newYearTheme: typeof x.newYearTheme === 'boolean' ? x.newYearTheme : null,
       createdAt: toDate(x.createdAt),
     }
   })
@@ -1300,6 +1302,7 @@ export async function updateDepartmentEvent(id, data, options = {}) {
     else { payload.unpublishedAt = serverTimestamp(); payload.unpublishedBy = String(data.publishedBy || '') }
   }
   if (data.christmasTheme !== undefined) payload.christmasTheme = data.christmasTheme === true
+  if (data.newYearTheme !== undefined) payload.newYearTheme = data.newYearTheme === true
   payload.updatedAt = Timestamp.now()
   await updateDoc(doc(db, DEPARTMENT_EVENTS_COLLECTION, id), payload)
   if (options.mirror !== false) mirrorEventToLive(id, payload).catch(() => {})
@@ -1310,8 +1313,8 @@ export async function deleteDepartmentEvent(id) {
   await deleteDoc(doc(db, DEPARTMENT_EVENTS_COLLECTION, id))
   // A deleted event's Live Control share link stops working too.
   revokeEventLiveLink(id).catch(() => {})
-  // ...and if it was driving the Christmas app theme, that ends.
-  syncChristmasAppTheme({ id, isPublished: false }).catch(() => {})
+  // ...and if it was driving the Christmas / New Year app theme, that ends.
+  syncEventAppTheme({ id, isPublished: false }).catch(() => {})
 }
 
 // Worship schedule by date: one doc per date, assignments = [{ role, memberId, memberName }]
@@ -13534,7 +13537,7 @@ const CHRISTMAS_NAME = /christmas|x-?mas/i
 
 /** Is the Christmas theme switched on for this event (explicitly, or by its name)? */
 export const eventChristmasThemeOn = (ev) =>
-  typeof ev?.christmasTheme === 'boolean' ? ev.christmasTheme : CHRISTMAS_NAME.test(String(ev?.name || ''))
+  !isNewYearEvent(ev) && (typeof ev?.christmasTheme === 'boolean' ? ev.christmasTheme : CHRISTMAS_NAME.test(String(ev?.name || '')))
 
 const todayIso = () => {
   const d = new Date()
@@ -13555,25 +13558,33 @@ export function subscribeAppTheme(onChange) {
 }
 
 /**
- * After an event's Publish / theme switch changes: turn the app theme on for it,
- * or off if it was the event driving the theme.
+ * After an event's Publish / theme switch changes: turn its app theme on, or off if
+ * it was the event driving it. New Year events drive settings/app_theme.newYear
+ * = { active, eventId, eventName, year, until }, all others .christmas; an event
+ * never holds both.
  */
-export async function syncChristmasAppTheme(ev, by) {
+export async function syncEventAppTheme(ev, by) {
   if (!db || !ev?.id) return
-  const active = ev.isPublished === true && eventChristmasThemeOn(ev) && christmasThemeEnd(ev.date) >= todayIso()
   const ref = doc(db, ...APP_THEME_DOC)
-  if (active) {
-    await setDoc(ref, {
-      christmas: { active: true, eventId: ev.id, eventName: String(ev.name || ''), until: christmasThemeEnd(ev.date) },
-      updatedAt: serverTimestamp(), updatedBy: by || '',
-    }, { merge: true })
-    return
-  }
   const snap = await getDoc(ref)
-  const cur = snap.exists() ? snap.data().christmas : null
-  if (cur?.eventId === ev.id && cur.active) {
-    await setDoc(ref, { christmas: { ...cur, active: false }, updatedAt: serverTimestamp(), updatedBy: by || '' }, { merge: true })
+  const saved = snap.exists() ? snap.data() : {}
+  const base = { active: true, eventId: ev.id, eventName: String(ev.name || '') }
+  const year = newYearOf(ev)
+  const want = {
+    christmas: ev.isPublished === true && eventChristmasThemeOn(ev) && christmasThemeEnd(ev.date) >= todayIso()
+      ? { ...base, until: christmasThemeEnd(ev.date) } : null,
+    newYear: ev.isPublished === true && eventNewYearThemeOn(ev) && newYearThemeLive({ active: true, year })
+      ? { ...base, year, until: newYearThemeEnd(year) } : null,
   }
+  const patch = {}
+  for (const [key, next] of Object.entries(want)) {
+    const cur = saved[key]
+    if (next) {
+      if (Object.keys(next).some((k) => cur?.[k] !== next[k])) patch[key] = next
+    } else if (cur?.eventId === ev.id && cur.active) patch[key] = { ...cur, active: false }
+  }
+  if (!Object.keys(patch).length) return
+  await setDoc(ref, { ...patch, updatedAt: serverTimestamp(), updatedBy: by || '' }, { merge: true })
 }
 
 // ─── Published events, app-wide (Dec 2026) ───────────────────────────────────
@@ -13582,11 +13593,11 @@ export async function syncChristmasAppTheme(ev, by) {
 // Show live (MainLayout → PublishedEventsBanner). See firestore.rules →
 // department_events (published events are readable by everyone signed in).
 
-/** Publish / unpublish one event; also switches the Christmas app theme with it. */
+/** Publish / unpublish one event; also switches the Christmas / New Year app theme with it. */
 export async function setDepartmentEventPublished(ev, publish, by = '') {
   if (!db || !ev?.id) return
   await updateDepartmentEvent(ev.id, { isPublished: !!publish, publishedBy: by })
-  syncChristmasAppTheme({ ...ev, isPublished: !!publish }, by).catch(() => {})
+  syncEventAppTheme({ ...ev, isPublished: !!publish }, by).catch(() => {})
 }
 
 /** Every published event, live (read-only view for all departments). */
