@@ -2519,6 +2519,21 @@ export async function deleteFinanceBudgetItem(id) {
   await deleteDoc(doc(db, FINANCE_BUDGET_COLLECTION, id))
 }
 
+// Founder's yearly budget per department (Accounts → Budget): finance_budget_plans/{year}
+// = { year, total, departments: [{ name, amount, percent }], updatedAt, updatedBy }.
+const FINANCE_BUDGET_PLANS = 'finance_budget_plans'
+
+export async function getDepartmentBudgetPlan(year) {
+  if (!db) return null
+  const snap = await getDoc(doc(db, FINANCE_BUDGET_PLANS, String(year)))
+  return snap.exists() ? snap.data() : null
+}
+
+export async function saveDepartmentBudgetPlan(year, { total, departments }, by = '') {
+  if (!db) throw new Error('Not connected')
+  await setDoc(doc(db, FINANCE_BUDGET_PLANS, String(year)), { year, total, departments, updatedAt: serverTimestamp(), updatedBy: by })
+}
+
 // Event spending (Event Management → Spending section)
 const EVENT_SPENDING_COLLECTION = 'event_spending'
 

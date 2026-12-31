@@ -1328,6 +1328,11 @@ service cloud.firestore {
       allow update, delete: if isSignedIn() && (isFullAccess() || !('department' in resource.data) || canAccessDept(resource.data.department));
     }
 
+    // The Founder's yearly budget per department (Accounts → Budget), one doc per year.
+    match /finance_budget_plans/{year} {
+      allow read, write: if isFullAccess();
+    }
+
     match /pastor_department_remarks/{docId} {
       allow read, write: if isSignedIn();
     }

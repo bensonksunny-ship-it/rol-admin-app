@@ -13,6 +13,7 @@ import {
 } from '../../services/firestore'
 import FinanceModal from '../../components/finance/FinanceModal'
 import StatusBadge from '../../components/finance/StatusBadge'
+import DepartmentBudgetPlan from './DepartmentBudgetPlan'
 import DateInput from '../../components/DateInput'
 
 const BUDGET_TYPES = ['Recurring', 'One-time', 'Capital']
@@ -185,6 +186,10 @@ export default function BudgetPage({ department } = {}) {
           <Plus size={16} /> New Budget Line
         </button>
       </div>
+
+      {!department && isFounder && (
+        <DepartmentBudgetPlan departments={deptOptions} by={userProfile?.displayName || userProfile?.email || 'Founder'} />
+      )}
 
       {/* Department filter pills — hidden when viewing a specific department */}
       {!department && (
