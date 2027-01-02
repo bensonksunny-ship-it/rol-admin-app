@@ -2,9 +2,10 @@
 // finance_expense, finance_savings and finance_budget for one calendar year and the
 // year before. No React here — InsightsPage.jsx renders what this returns.
 // Spec: docs/superpowers/specs/2026-12-02-finance-insights-design.md
-import { normalizeDepartmentName } from '../../../constants/roles'
+import { normalizeDepartmentName, EXPENSE_CATEGORIES, DEPARTMENT_NAME_ALIAS_NAMES } from '../../../constants/roles'
 import { SAVINGS_FUNDS } from '../../../constants/savingsFunds'
-import { isOnlineEntry } from '../income/incomeCategorize'
+import { isOnlineEntry, categorizeEntries } from '../income/incomeCategorize'
+import { DEPT_ROWS } from '../tally/selectors'
 
 export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
@@ -17,18 +18,36 @@ const pctChange = (now, before) => (before ? (now - before) / Math.abs(before) :
 
 // Expense: pending payout requests are not spending yet (same rule as Tally).
 export const countedExpense = (list) => list.filter((e) => e.status !== 'pending')
-export const expenseDept = (e) => normalizeDepartmentName(e.department || e.category) || 'Unassigned'
+// Department names are matched whatever their capitals / spacing, and by the Tally
+// sheet's other spellings ('HR', 'Missions'), so one department is never two rows.
+const plain = (s) => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase()
+const DEPT_BY_NAME = new Map([...EXPENSE_CATEGORIES, ...DEPARTMENT_NAME_ALIAS_NAMES].map((n) => [plain(n), normalizeDepartmentName(n)]))
+DEPT_ROWS.forEach(({ label, match }) => {
+  const canon = [label, ...match].map((n) => DEPT_BY_NAME.get(plain(n))).find(Boolean)
+  if (canon) [label, ...match].forEach((n) => { if (!DEPT_BY_NAME.has(plain(n))) DEPT_BY_NAME.set(plain(n), canon) })
+})
+export const expenseDept = (e) => {
+  const name = String(e.department || '').trim() || String(e.category || '').trim()
+  return DEPT_BY_NAME.get(plain(name)) || name || 'Unassigned'
+}
+/** The year an expense counts in: the month sheet it was filed under, else its date — as on the Expense tab. */
+export const expenseSheetYear = (e) => (e.sheetYear != null && e.sheetMonth != null ? Number(e.sheetYear) : yearOf(e))
 
 // Income categories → the groups the charts show (fixed order = fixed colour slot).
 export const INCOME_GROUPS = ['Tithes', 'Offerings', 'Contributions', 'Support from ROLCC', 'RSM / RFF', 'Other']
+// Grouped exactly as the Income page's sections (categorizeEntries), including the old
+// category names it still reads: 'DON U' = Support from ROLCC, 'Tithe' = Tithe - English.
+const SECTION_GROUP = {
+  titheEnglish: 'Tithes', titheTamil: 'Tithes', englishOffering: 'Offerings', tamilOffering: 'Offerings', onlineOffering: 'Offerings',
+  contribution: 'Contributions', supportFromROLCC: 'Support from ROLCC', rsm: 'RSM / RFF', otherIncome: 'Other',
+}
+const groupCache = new Map()
 export function incomeGroup(category) {
-  const c = String(category || '').toLowerCase()
-  if (c.startsWith('tithe')) return 'Tithes'
-  if (c.includes('offering')) return 'Offerings'
-  if (c === 'contribution' || c === 'contributions') return 'Contributions'
-  if (c.includes('rolcc')) return 'Support from ROLCC'
-  if (c.startsWith('rsm') || c === 'rff') return 'RSM / RFF'
-  return 'Other'
+  if (!groupCache.has(category)) {
+    const section = Object.entries(categorizeEntries([{ category }])).find(([, list]) => list.length)?.[0]
+    groupCache.set(category, SECTION_GROUP[section] || 'Other')
+  }
+  return groupCache.get(category)
 }
 const isSundayGiving = (e) => {
   const g = incomeGroup(e.category)

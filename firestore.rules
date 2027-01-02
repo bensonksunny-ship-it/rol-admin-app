@@ -328,8 +328,8 @@ service cloud.firestore {
     // the rule above); also writable by the Senior Pastor, Caring (not the Caring
     // Assistant), First Lady and SP Office — same list as canEditApplicationQuestions
     // in utils/access.js. Rules OR across matches, so the Founder keeps write too.
-    // Christmas app theme switch (services/firestore.js → syncChristmasAppTheme):
-    // Event Management turns it on/off when a Christmas event is published.
+    // Christmas app theme switch (services/firestore.js → syncEventAppTheme):
+    // Event Management turns it on/off when a Christmas or New Year event is published.
     // Everyone signed in reads it through settings/{docId} above; the login page
     // (signed out) may get it too so Santa can greet there. Holds no private data.
     match /settings/app_theme {
@@ -1331,6 +1331,12 @@ service cloud.firestore {
     // The Founder's yearly budget per department (Accounts → Budget), one doc per year.
     match /finance_budget_plans/{year} {
       allow read, write: if isFullAccess();
+    }
+    // Each department's own amount from that plan ({year}_{department}), so a department
+    // reads only its own. A missing one (nothing assigned) reads as empty.
+    match /finance_department_budgets/{docId} {
+      allow get: if isSignedIn() && (resource == null || canAccessDept(resource.data.department));
+      allow list, write: if isFullAccess();
     }
 
     match /pastor_department_remarks/{docId} {

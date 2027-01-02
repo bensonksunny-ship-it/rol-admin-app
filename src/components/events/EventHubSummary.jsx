@@ -90,8 +90,8 @@ function Modal({ title, tone = 'from-indigo-600 to-purple-600', onClose, childre
 const EMPTY_FORM = { name: '', date: '', time: '', venue: '', theme: '' }
 const INPUT = 'mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300'
 
-/** Create an event, or set an existing one's date / time / venue / theme. */
-function EventDetailsForm({ initial, onSave, onClose }) {
+/** Create an event, or edit an existing one's name / date / time / venue / theme (also used by the Events tab). */
+export function EventDetailsForm({ initial, onSave, onClose }) {
   const [form, setForm] = useState(() => ({ ...EMPTY_FORM, ...(initial || {}) }))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')

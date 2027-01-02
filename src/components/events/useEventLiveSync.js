@@ -8,7 +8,8 @@ import {
 
 /**
  * Event Management → Live Control: keeps the selected event in step with its
- * public share link (/live/{eventId}?token=…). Returns { link, live }.
+ * public share link (/live/{eventId}?token=…). Returns { link, live }
+ * (live: undefined while loading, null when the link's public record is gone).
  * When `enabled` (a signed-in editor has the event open), every volunteer change on
  * the link — START / NEXT / undo, attendance, walk-in guests — is merged into the
  * event's own record (timings + attendance only) and handed to onApply for the
@@ -50,5 +51,5 @@ export default function useEventLiveSync(eventId, { enabled, getEvent, onApply }
     })
   }, [token, enabled])
 
-  return { link, live: liveState.token === token ? liveState.live : null }
+  return { link, live: token && liveState.token === token ? liveState.live : undefined }
 }

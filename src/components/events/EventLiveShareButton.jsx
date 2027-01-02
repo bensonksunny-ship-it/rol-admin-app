@@ -6,6 +6,7 @@ import {
   refreshEventLiveRoster,
   revokeEventLiveLink,
 } from '../../services/firestore'
+import { eventLiveUrl, liveLinkExpired, defaultLiveExpiry } from '../../utils/eventLiveLink'
 
 // Event Management → Live Control header → Share Live Link. One link per event
 // (/live/{eventId}?token=…) that volunteers open on their phones with no login to
@@ -16,8 +17,6 @@ const ddmmyyyy = (iso) => {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''))
   return m ? `${m[3]}/${m[2]}/${m[1]}` : ''
 }
-const eventLiveUrl = (eventId, token) =>
-  `${window.location.origin}/live/${encodeURIComponent(eventId)}?token=${encodeURIComponent(token)}`
 
 function Toggle({ label, hint, on, onChange, disabled }) {
   return (
@@ -49,6 +48,9 @@ export default function EventLiveShareButton({ event, link, live, userProfile, c
   const by = userProfile?.displayName || userProfile?.name || userProfile?.email || ''
   const token = link?.token || ''
   const url = token && event?.id ? eventLiveUrl(event.id, token) : ''
+  const expired = liveLinkExpired(live?.expiresOn)
+  // live: undefined while loading, null when the link's public record is gone.
+  const broken = !!token && live === null
   const perms = live?.perms || { timer: true, attendance: true }
 
   const openPanel = () => {
@@ -57,7 +59,7 @@ export default function EventLiveShareButton({ event, link, live, userProfile, c
     setPinEdit('')
     setTimer(true)
     setAttendance(true)
-    setExpiresOn(event?.date || '')
+    setExpiresOn(defaultLiveExpiry(event?.date))
     setOpen(true)
   }
 
@@ -71,13 +73,14 @@ export default function EventLiveShareButton({ event, link, live, userProfile, c
 
   const generate = () => run('create', async () => {
     if (!validPin(pin)) throw new Error('The PIN must be 4 digits (or leave it empty).')
+    if (liveLinkExpired(expiresOn)) throw new Error('"Stops working after" is a past date. Choose today or later, or clear it.')
     await createEventLiveLink(event, { timer, attendance, pin, expiresOn }, by)
     setPin('')
   })
   const regenerate = () => {
     if (!window.confirm('Make a new link? The current link stops working at once; share the new one with your volunteers. Any PIN is cleared.')) return
     run('regen', () => createEventLiveLink(event, {
-      timer: perms.timer, attendance: perms.attendance, pin: '', expiresOn: live?.expiresOn ?? event?.date ?? '',
+      timer: perms.timer, attendance: perms.attendance, pin: '', expiresOn: live && !expired ? live.expiresOn || '' : defaultLiveExpiry(event?.date),
     }, by))
   }
   const revoke = () => {
@@ -102,7 +105,9 @@ export default function EventLiveShareButton({ event, link, live, userProfile, c
       <button type="button" onClick={openPanel}
         className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-full text-sm font-bold transition ${className}`}>
         <Share2 size={16} /> {token ? 'Live Link' : 'Share Live Link'}
-        {token && <span className="w-2 h-2 rounded-full bg-emerald-400" aria-label="link active" />}
+        {token && (expired || broken
+          ? <span className="w-2 h-2 rounded-full bg-red-500" aria-label="link not working" />
+          : <span className="w-2 h-2 rounded-full bg-emerald-400" aria-label="link active" />)}
       </button>
 
       {open && (
@@ -140,6 +145,13 @@ export default function EventLiveShareButton({ event, link, live, userProfile, c
               </div>
             ) : (
               <div className="space-y-3">
+                {(expired || broken) && (
+                  <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                    {expired
+                      ? `This link stopped working after ${ddmmyyyy(live.expiresOn)}. Choose a later date below to turn it back on.`
+                      : 'This link no longer works. Press Regenerate and share the new one.'}
+                  </p>
+                )}
                 <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3">
                   <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-500 mb-1">Link</p>
                   <p className="text-xs font-mono break-all text-slate-700">{url}</p>
@@ -153,7 +165,7 @@ export default function EventLiveShareButton({ event, link, live, userProfile, c
                   </div>
                 </div>
 
-                {!live ? (
+                {broken ? null : !live ? (
                   <p className="text-xs text-slate-500">Loading link settings…</p>
                 ) : (
                   <>
@@ -180,7 +192,7 @@ export default function EventLiveShareButton({ event, link, live, userProfile, c
                       <input type="date" value={live.expiresOn || ''} disabled={!!busy}
                         onChange={(e) => run('exp', () => updateEventLiveSettings(token, { expiresOn: e.target.value }))}
                         className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 text-sm" />
-                      <span className="block mt-1 text-xs text-slate-500">{live.expiresOn ? `Works until the end of ${ddmmyyyy(live.expiresOn)}.` : 'No expiry: works until you revoke it.'}</span>
+                      <span className="block mt-1 text-xs text-slate-500">{expired ? `Stopped working after ${ddmmyyyy(live.expiresOn)}.` : live.expiresOn ? `Works until the end of ${ddmmyyyy(live.expiresOn)}.` : 'No expiry: works until you revoke it.'}</span>
                     </label>
                     <button type="button" disabled={!!busy} onClick={() => run('roster', () => refreshEventLiveRoster(token))}
                       className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50">

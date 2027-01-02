@@ -13,6 +13,7 @@ import {
 } from '../../services/firestore'
 import FinanceModal from '../../components/finance/FinanceModal'
 import StatusBadge from '../../components/finance/StatusBadge'
+import AssignedBudgetCard from './AssignedBudgetCard'
 import DepartmentBudgetPlan from './DepartmentBudgetPlan'
 import DateInput from '../../components/DateInput'
 
@@ -187,8 +188,9 @@ export default function BudgetPage({ department } = {}) {
         </button>
       </div>
 
+      {(department || !isFounder) && <AssignedBudgetCard department={department || 'Accounts'} />}
       {!department && isFounder && (
-        <DepartmentBudgetPlan departments={deptOptions} by={userProfile?.displayName || userProfile?.email || 'Founder'} />
+        <DepartmentBudgetPlan departments={deptOptions} requests={items} by={userProfile?.displayName || userProfile?.email || 'Founder'} />
       )}
 
       {/* Department filter pills — hidden when viewing a specific department */}

@@ -18,6 +18,7 @@ import NonCellAttendeesCard from './NonCellAttendeesCard'
 import EventLiveShareButton from './EventLiveShareButton'
 import EventPublishButton from './EventPublishButton'
 import useEventLiveSync from './useEventLiveSync'
+import { EventDetailsForm } from './EventHubSummary'
 import { isNewYearEvent, eventNewYearThemeOn } from '../../utils/newYearTheme'
 import { CalendarDays, CheckCircle2, ClipboardPaste, Clock, Pencil, PartyPopper, Play, RotateCcw, SkipForward, Timer as TimerIcon, ListChecks, Plus, Radio, Sparkles, Trash2, Users, Wallet } from 'lucide-react'
 
@@ -95,6 +96,7 @@ export default function EventManagementTabs({ activeTab, department, canEdit, us
   })
   const [newEventModalOpen, setNewEventModalOpen] = useState(false)
   const [newEventName, setNewEventName] = useState('')
+  const [editDetailsOpen, setEditDetailsOpen] = useState(false)
 
   // Live Control
   const [liveControlTab, setLiveControlTab] = useState('timer')
@@ -127,6 +129,15 @@ export default function EventManagementTabs({ activeTab, department, canEdit, us
       setDeptEvents((prev) => prev.map((ev) => (ev.id === selectedEventId ? { ...ev, ...merged } : ev)))
     },
   })
+  // Edit event: name, date, time, venue, theme. Typed-but-unsaved budget / team text is kept.
+  const saveEventDetails = async ({ id, name, date, time, venue, theme }) => {
+    const patch = { name: name.trim(), date, time, venue: venue.trim(), theme: theme.trim() }
+    await updateDepartmentEvent(id, patch)
+    const next = { ...selectedEventFull, ...eventForm, ...patch, id }
+    setDeptEvents((prev) => prev.map((e) => (e.id === id ? { ...e, ...next } : e)))
+    // The app theme follows the event's name and date.
+    if (next.isPublished) syncEventAppTheme(next, userProfile?.displayName || userProfile?.name || '').catch(() => {})
+  }
   const openEditProgram = (p) => {
     setEventProgramEditingId(p.id || null)
     setEventProgramForm({
@@ -395,13 +406,13 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                       {canEdit && <p className="text-xs text-slate-500">Use + Add Event to create the first one.</p>}
                     </div>
                   ) : (
-                      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-3 sm:p-4">
-                        <label className="min-w-0 flex flex-col gap-1">
+                      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-3 sm:p-4 flex items-end gap-2">
+                        <label className="flex-1 sm:max-w-md min-w-0 flex flex-col gap-1">
                           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Event</span>
                           <select
                             value={selectedEventId || ''}
                             onChange={(e) => setSelectedEventId(e.target.value || null)}
-                            className="w-full sm:max-w-md min-w-0 min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                            className="w-full min-w-0 min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-400"
                           >
                             {!selectedEventId && <option value="" disabled>Choose an event…</option>}
                             {deptEvents.map((ev) => {
@@ -414,7 +425,20 @@ function plannedSegmentEndHHmm(sortedPrograms, anchorHHmm, index) {
                             })}
                           </select>
                         </label>
+                        {canEdit && selectedEventFull && (
+                          <button type="button" onClick={() => setEditDetailsOpen(true)}
+                            className="flex-shrink-0 inline-flex items-center gap-1.5 px-3.5 min-h-[44px] rounded-xl border border-indigo-200 bg-white text-indigo-700 text-sm font-semibold hover:bg-indigo-50">
+                            <Pencil size={15} aria-hidden /> Edit
+                          </button>
+                        )}
                       </div>
+                  )}
+                  {editDetailsOpen && canEdit && selectedEventFull && (
+                    <EventDetailsForm
+                      initial={{ id: selectedEventFull.id, name: selectedEventFull.name || '', date: selectedEventFull.date || '', time: selectedEventFull.time || '', venue: selectedEventFull.venue || '', theme: selectedEventFull.theme || '' }}
+                      onSave={saveEventDetails}
+                      onClose={() => setEditDetailsOpen(false)}
+                    />
                   )}
                   <div className="w-full min-w-0 bg-white rounded-2xl border border-slate-200 shadow-sm p-3 sm:p-6">
                     {!selectedEventId ? (

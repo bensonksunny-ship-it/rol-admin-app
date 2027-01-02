@@ -2523,8 +2523,13 @@ export async function deleteFinanceBudgetItem(id) {
 }
 
 // Founder's yearly budget per department (Accounts → Budget): finance_budget_plans/{year}
-// = { year, total, departments: [{ name, amount, percent }], updatedAt, updatedBy }.
+// = { year, total, departments: [{ name, amount, percent }],
+// expectedIncome: [{ source, amount }], shared, updatedAt, updatedBy }.
+// Founder only. Each department's own amount is copied to finance_department_budgets/
+// {year}_{department}, once per stored spelling of its name ('Cell', 'Cell Ministry').
 const FINANCE_BUDGET_PLANS = 'finance_budget_plans'
+const FINANCE_DEPARTMENT_BUDGETS = 'finance_department_budgets'
+const departmentBudgetRef = (year, name) => doc(db, FINANCE_DEPARTMENT_BUDGETS, `${year}_${String(name).replace(/\//g, '-')}`)
 
 export async function getDepartmentBudgetPlan(year) {
   if (!db) return null
@@ -2532,9 +2537,35 @@ export async function getDepartmentBudgetPlan(year) {
   return snap.exists() ? snap.data() : null
 }
 
-export async function saveDepartmentBudgetPlan(year, { total, departments }, by = '') {
+/**
+ * Save the year's plan and every department's own copy together. `cleared` = departments left
+ * without a budget. If only the copies are refused (their rule is not deployed), the plan is
+ * still saved, marked not shared. Returns whether departments can see their amounts.
+ */
+export async function saveDepartmentBudgetPlan(year, { total, departments, expectedIncome = [], cleared = [] }, by = '') {
   if (!db) throw new Error('Not connected')
-  await setDoc(doc(db, FINANCE_BUDGET_PLANS, String(year)), { year, total, departments, updatedAt: serverTimestamp(), updatedBy: by })
+  const planRef = doc(db, FINANCE_BUDGET_PLANS, String(year))
+  const plan = { year, total, departments, expectedIncome, updatedAt: serverTimestamp(), updatedBy: by }
+  const batch = writeBatch(db)
+  batch.set(planRef, { ...plan, shared: true })
+  cleared.forEach((name) => departmentNameVariants(name).forEach((v) => batch.delete(departmentBudgetRef(year, v))))
+  departments.forEach(({ name, amount }) => departmentNameVariants(name).forEach((v) =>
+    batch.set(departmentBudgetRef(year, v), { year, department: v, amount, updatedAt: serverTimestamp() })))
+  try {
+    await batch.commit()
+    return true
+  } catch (e) {
+    if (e?.code !== 'permission-denied') throw e
+    await setDoc(planRef, { ...plan, shared: false })
+    return false
+  }
+}
+
+/** One department's assigned budget: [{ year, amount }], amount 0 when none is assigned. */
+export async function getAssignedBudgets(department, years) {
+  if (!db || !department) return []
+  const snaps = await Promise.all(years.map((y) => getDoc(departmentBudgetRef(y, department))))
+  return years.map((year, i) => ({ year, amount: Number(snaps[i].data()?.amount) || 0 }))
 }
 
 // Event spending (Event Management → Spending section)
