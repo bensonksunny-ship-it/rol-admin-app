@@ -1,9 +1,10 @@
 import { useEffect, useRef, useMemo, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { getDepartmentBudgetPlan, saveDepartmentBudgetPlan } from '../../services/firestore'
+import DepartmentBudgetWindow from './DepartmentBudgetWindow'
 import IncomeShare from './IncomeShare'
 import { BudgetTiles, PointsToCheck, YearBars } from './BudgetIndicators'
-import { PLAIN_NUMBER, noScrollChange, changeText, departmentSpending, incomeBySource, inr, num, pointsToCheck, requestsByDept, reservesNow, shareText, sumOf } from './budgetPlanData'
+import { changeText, departmentSpending, incomeBySource, inr, num, pointsToCheck, requestsByDept, reservesNow, shareText, sumOf } from './budgetPlanData'
 import { INCOME_GROUPS, expenseDept } from './insights/financeInsights'
 
 const pctText = (amount, total) => (total > 0 && amount > 0 ? String(Math.round((amount / total) * 10000) / 100) : '')
@@ -37,6 +38,7 @@ export default function DepartmentBudgetPlan({ departments, requests, by }) {
   const [attempt, setAttempt] = useState(0)
   const [dirty, setDirty] = useState(false)
   const [unshared, setUnshared] = useState(false) // saved before departments could see theirs
+  const [entering, setEntering] = useState(false) // the full-screen entry window
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState(null) // { ok, text }
 
@@ -176,6 +178,23 @@ export default function DepartmentBudgetPlan({ departments, requests, by }) {
         <ChevronDown size={18} className={`shrink-0 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
 
+      {entering && (
+        <DepartmentBudgetWindow year={year} names={names} rows={rows} total={total} usedTotal={usedTotal} assigned={assigned}
+          disabled={saving || state !== 'ready'} saving={saving} canSave={!saving && (dirty || unshared) && state === 'ready'} message={message}
+          hint={(n) => (spentIn(n, baseYear) ? `${baseYear}: ${inr(spentIn(n, baseYear))} · ${share(n, baseYear)}` : spending?.byDept ? `No ${baseYear} expense` : '')}
+          details={(n) => [
+            ...spentYears.map((y) => `${y} expense: ${inr(spentIn(n, y))} (${share(n, y)})`),
+            lastBudget(n) > 0 && `${year - 1} budget: ${inr(lastBudget(n))}, ${usedOf(n)}`,
+            asked[n] > 0 && `Asked for: ${inr(asked[n])}`,
+            num(rows[n]?.amount) > 0 && changeText(num(rows[n].amount), spentIn(n, baseYear), baseYear),
+          ].filter(Boolean)}
+          startFrom={!assigned && baseExpense > 0 ? { label: `Start from ${baseYear} spending`, run: startFromSpending } : null}
+          onTotalFocus={() => { rowsBefore.current = rows }} onTotal={applyTotal} onUseAssigned={totalFromAmounts}
+          onAmount={(n, v) => edit(n, { amount: v, percent: pctText(num(v), usedTotal) })}
+          onPercent={(n, v) => edit(n, { percent: v, amount: amountText(v, usedTotal) })}
+          onSave={save} onClose={() => setEntering(false)} />
+      )}
+
       {open && (
         <div className="border-t border-slate-100 p-4 space-y-4">
           <label className="flex items-center gap-3">
@@ -220,18 +239,10 @@ export default function DepartmentBudgetPlan({ departments, requests, by }) {
             <>
               <div className="flex flex-wrap items-end justify-between gap-3 pt-2">
                 <h3 className="text-sm font-bold text-slate-800">Department budgets for {year}</h3>
-                {!assigned && baseExpense > 0 && state === 'ready' && (
-                  <button type="button" disabled={saving} onClick={startFromSpending} className="min-h-[40px] px-3 rounded-lg border border-indigo-200 bg-white text-indigo-700 text-xs font-semibold hover:bg-indigo-50 disabled:opacity-50">Start from {baseYear} spending</button>
-                )}
+                <button type="button" disabled={state !== 'ready'} onClick={() => { setMessage(null); setEntering(true) }} className="min-h-[44px] px-5 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50">
+                  {assigned ? 'Change department budgets' : 'Enter department budgets'}
+                </button>
               </div>
-              <label className="block sm:max-w-xs">
-                <span className="block text-xs font-medium text-slate-500 mb-1">Total budget for {year} (₹)</span>
-                <input type="number" min="0" onWheel={noScrollChange} inputMode="numeric" value={total} disabled={state !== 'ready' || saving} placeholder="e.g. 5000000"
-                  onFocus={() => { rowsBefore.current = rows }} onChange={(e) => applyTotal(e.target.value)} className={`${inp} ${PLAIN_NUMBER} text-right`} />
-              </label>
-              <p className="text-xs text-slate-500">
-                {state === 'error' ? '' : usedTotal ? 'Enter an amount or a percentage for each department; the other fills in by itself. Changing the total keeps the percentages.' : 'Enter the total budget to use percentages, or enter only the amounts and use their sum as the total.'}
-              </p>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="text-xs text-slate-500">
@@ -240,8 +251,8 @@ export default function DepartmentBudgetPlan({ departments, requests, by }) {
                       {spentYears.map((y) => <th key={y} className="hidden sm:table-cell text-right font-medium px-2 whitespace-nowrap">{y} expense</th>)}
                       {showLast && <th className="hidden sm:table-cell text-right font-medium px-2 whitespace-nowrap">{year - 1} budget</th>}
                       {showAsked && <th className="hidden sm:table-cell text-right font-medium px-2 whitespace-nowrap">Asked for</th>}
-                      <th className="text-right font-medium px-1 w-32 sm:w-40">Amount (₹)</th>
-                      <th className="text-right font-medium pl-1 w-20 sm:w-28">%</th>
+                      <th className="text-right font-medium px-2 whitespace-nowrap">{year} budget</th>
+                      <th className="text-right font-medium pl-2 w-16">%</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -257,11 +268,9 @@ export default function DepartmentBudgetPlan({ departments, requests, by }) {
                           {spentYears.map((y) => <td key={y} className="hidden sm:table-cell text-right px-2 tabular-nums text-slate-600 whitespace-nowrap">{inr(spentIn(n, y))}<span className="block text-xs font-semibold text-indigo-600">{share(n, y)}</span></td>)}
                           {showLast && <td className="hidden sm:table-cell text-right px-2 tabular-nums text-slate-600 whitespace-nowrap">{lastBudget(n) ? inr(lastBudget(n)) : '–'}{lastBudget(n) > 0 && <span className={`block text-xs font-semibold ${spentIn(n, year - 1) > lastBudget(n) ? 'text-red-700' : 'text-slate-500'}`}>{usedOf(n)}</span>}</td>}
                           {showAsked && <td className="hidden sm:table-cell text-right px-2 tabular-nums text-slate-600 whitespace-nowrap">{asked[n] ? inr(asked[n]) : '–'}</td>}
-                          <td className="py-1.5 px-1 align-top"><input type="number" min="0" onWheel={noScrollChange} inputMode="numeric" aria-label={`${n} amount`} value={r.amount} disabled={saving || state !== 'ready'}
-                            onChange={(e) => edit(n, { amount: e.target.value, percent: pctText(num(e.target.value), usedTotal) })} className={`${inp} ${PLAIN_NUMBER} text-right`} />
-                            {num(r.amount) > 0 && <span className="block text-right text-[11px] text-slate-500">{changeText(num(r.amount), spentIn(n, baseYear), baseYear)}</span>}</td>
-                          <td className="py-1.5 pl-1 align-top"><input type="number" min="0" onWheel={noScrollChange} step="any" inputMode="decimal" aria-label={`${n} percentage`} value={r.percent} disabled={saving || !usedTotal || state !== 'ready'}
-                            onChange={(e) => edit(n, { percent: e.target.value, amount: amountText(e.target.value, usedTotal) })} className={`${inp} ${PLAIN_NUMBER} text-right`} /></td>
+                          <td className="py-1.5 px-2 text-right tabular-nums font-semibold text-slate-900 whitespace-nowrap">{num(r.amount) ? inr(r.amount) : '–'}
+                            {num(r.amount) > 0 && <span className="block text-[11px] font-normal text-slate-500">{changeText(num(r.amount), spentIn(n, baseYear), baseYear)}</span>}</td>
+                          <td className="py-1.5 pl-2 text-right tabular-nums font-semibold text-slate-900">{num(r.percent) ? `${num(r.percent)}%` : '–'}</td>
                         </tr>
                       )
                     })}
@@ -275,7 +284,7 @@ export default function DepartmentBudgetPlan({ departments, requests, by }) {
                         {spentYears.map((y) => <td key={y} className="hidden sm:table-cell text-right px-2 tabular-nums whitespace-nowrap">{inr(yearTotal[y])}{yearTotal[y] > 0 && <span className="block text-xs text-indigo-600">100%</span>}</td>)}
                         {showLast && <td className="hidden sm:table-cell text-right px-2 tabular-nums whitespace-nowrap">{inr(names.reduce((t, n) => t + lastBudget(n), 0))}</td>}
                         {showAsked && <td className="hidden sm:table-cell text-right px-2 tabular-nums whitespace-nowrap">{inr(sumOf(asked))}</td>}
-                        <td className="text-right px-1 tabular-nums">{inr(assigned)}</td>
+                        <td className="text-right px-2 tabular-nums">{inr(assigned)}</td>
                         <td className="text-right pl-1 tabular-nums">{usedTotal > 0 ? `${pctText(assigned, usedTotal) || 0}%` : ''}</td>
                       </tr>
                     </tfoot>
